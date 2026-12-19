@@ -1,0 +1,10 @@
+{
+  "name": "Hallstat",
+  "short_name": "Hallstat",
+  "description": "Three-pillar landscape hallway weather and Tesla Powerwall dashboard by Medusko.",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#101216",
+  "theme_color": "#101216",
+  "start_url": "./index.html"
+}

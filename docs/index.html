@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Hallstat | Medusko Hallway Weather &amp; Powerwall Dashboard</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="top-bar">
+      <div class="top-left">
+        <span class="brand-title">Hallstat</span>
+        <button id="modeBadge" class="status-pill" type="button" title="Configure Powerwall connection">
+          <span class="status-dot"></span>
+          <span id="modeBadgeText">DEMO</span>
+        </button>
+        <button id="idlePill" class="idle-pill hidden" type="button" title="Return to Current Location">
+          Home in <span id="idleCountdown">60</span>s
+        </button>
+      </div>
+
+      <div class="top-center">
+        <span id="clockTime" class="clock-time">--:--</span>
+        <span id="clockDate" class="clock-date">---</span>
+      </div>
+
+      <div class="top-right">
+        <button id="btnUnit" class="pill-btn unit-btn" type="button" title="Toggle temperature units">°F</button>
+        <button id="btnRefresh" class="pill-btn" type="button" title="Refresh weather and Powerwall">↻</button>
+        <span class="top-divider"></span>
+        <button id="btnAbout" class="pill-btn" type="button" title="About Hallstat">i</button>
+        <button id="btnTheme" class="pill-btn" type="button" title="Toggle dark and light theme">☀</button>
+        <button id="btnSettings" class="pill-btn" type="button" title="Open settings">⚙</button>
+      </div>
+    </header>
+
+    <!-- Three-Pillar Landscape Grid -->
+    <main class="pillars">
+      <!-- LEFT PILLAR: 5 Locations -->
+      <section class="pillar pillar-left" aria-label="Locations selector">
+        <div class="pillar-header">
+          <span class="section-label">LOCATIONS</span>
+          <button id="btnEditLocations" class="inline-link-btn" type="button">Edit</button>
+        </div>
+        <div id="locationsList" class="locations-list"></div>
+      </section>
+
+      <!-- CENTER PILLAR: Active Weather Hero + Rest-of-Day + Next Days -->
+      <section class="pillar pillar-center surface-card" aria-label="Weather forecast">
+        <div class="weather-hero">
+          <div class="hero-left">
+            <div class="hero-title-row">
+              <h1 id="heroCity" class="hero-city">Detecting...</h1>
+              <span id="heroProvider" class="mini-badge">Open-Meteo</span>
+            </div>
+            <div id="heroSubtitle" class="hero-subtitle">Current Location</div>
+          </div>
+          <div class="hero-right">
+            <span id="heroIcon" class="hero-icon">⛅</span>
+            <div class="hero-temp-stack">
+              <div id="heroTemp" class="hero-temp">--°</div>
+              <div id="heroCondition" class="hero-condition">Loading</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="metrics-strip">
+          <div class="metric-item"><span class="m-label">Feels</span><span id="mFeels" class="m-val">--°</span></div>
+          <div class="metric-item"><span class="m-label">Wind</span><span id="mWind" class="m-val">--</span></div>
+          <div class="metric-item"><span class="m-label">Humid</span><span id="mHumidity" class="m-val">--%</span></div>
+          <div class="metric-item"><span class="m-label">UV</span><span id="mUv" class="m-val">--</span></div>
+          <div class="metric-item"><span class="m-label">Sunset</span><span id="mSunset" class="m-val">--</span></div>
+        </div>
+
+        <div class="forecast-section">
+          <div class="section-label">REST OF DAY</div>
+          <div id="hourlyRow" class="hourly-row"></div>
+        </div>
+
+        <div class="forecast-section forecast-daily-wrap">
+          <div class="section-label">NEXT DAYS</div>
+          <div id="dailyList" class="daily-list"></div>
+        </div>
+      </section>
+
+      <!-- RIGHT PILLAR: Tesla Powerwall Stats -->
+      <section class="pillar pillar-right" aria-label="Tesla Powerwall telemetry">
+        <div class="pillar-header">
+          <span class="section-label">POWERWALL</span>
+          <button id="btnPowerwallSetup" class="inline-link-btn" type="button">Setup</button>
+        </div>
+
+        <div class="surface-card pw-battery-card">
+          <div class="pw-top-row">
+            <div class="pw-soc-group">
+              <span class="pw-bolt-badge">⚡</span>
+              <div>
+                <div id="pwPercent" class="pw-percent">--%</div>
+                <div id="pwReserve" class="pw-reserve">Reserve 20%</div>
+              </div>
+            </div>
+            <span id="pwGridBadge" class="grid-badge">Grid Connected</span>
+          </div>
+
+          <div class="pw-bar-track">
+            <div id="pwBarFill" class="pw-bar-fill"></div>
+            <div id="pwReserveMark" class="pw-reserve-mark"></div>
+          </div>
+
+          <div class="pw-activity-row">
+            <span id="pwActivityDot" class="activity-dot"></span>
+            <span id="pwActivityText" class="pw-activity-text">Connecting...</span>
+          </div>
+        </div>
+
+        <div class="pw-grid">
+          <div class="surface-card pw-tile">
+            <div class="pw-tile-top"><span class="label-house">HOUSE</span><span>⌂</span></div>
+            <div class="pw-tile-val"><span id="pwHouseVal">0.00</span><small>kW</small></div>
+            <div class="pw-tile-sub">Pulling</div>
+          </div>
+          <div class="surface-card pw-tile">
+            <div class="pw-tile-top"><span class="label-solar">SOLAR</span><span>☀</span></div>
+            <div class="pw-tile-val"><span id="pwSolarVal">0.00</span><small>kW</small></div>
+            <div id="pwSolarSub" class="pw-tile-sub">Idle</div>
+          </div>
+          <div class="surface-card pw-tile">
+            <div class="pw-tile-top"><span class="label-battery">BATTERY</span><span>⚡</span></div>
+            <div class="pw-tile-val"><span id="pwBatteryVal">0.00</span><small>kW</small></div>
+            <div id="pwBatterySub" class="pw-tile-sub">Standby</div>
+          </div>
+          <div class="surface-card pw-tile">
+            <div class="pw-tile-top"><span class="label-grid">GRID</span><span>⌁</span></div>
+            <div class="pw-tile-val"><span id="pwGridVal">0.00</span><small>kW</small></div>
+            <div id="pwGridSub" class="pw-tile-sub">Balanced</div>
+          </div>
+        </div>
+
+        <div class="surface-card pw-footer-card">
+          <div class="pw-footer-top">
+            <span class="m-label">Self-Powered</span>
+            <span id="pwSelfPowered" class="self-powered-pct">0%</span>
+          </div>
+          <div class="self-bar-track">
+            <div id="pwSelfBar" class="self-bar-fill"></div>
+          </div>
+          <div class="pw-footer-meta">
+            <span id="pwSourceLabel">Simulated Powerwall</span>
+            <span id="pwElecMeta">240V • 60.0Hz</span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Hallstat Settings</h2>
+        <div class="modal-tabs">
+          <button class="tab-btn active" data-tab="locations" type="button">Locations</button>
+          <button class="tab-btn" data-tab="powerwall" type="button">Powerwall</button>
+          <button class="tab-btn" data-tab="display" type="button">Display &amp; Feeds</button>
+          <button id="btnCloseSettings" class="pill-btn" type="button">✕</button>
+        </div>
+      </div>
+
+      <div class="modal-body">
+        <!-- Locations Tab -->
+        <div id="tab-locations" class="tab-panel active">
+          <p class="helper-text">Slot 1 automatically tracks your current location. Select Slots 2 through 5 below and search via Open-Meteo Geocoding.</p>
+          <div id="slotPickerRow" class="slot-picker-row"></div>
+          <div class="field-group">
+            <label for="citySearchInput">Search City for Selected Slot</label>
+            <input id="citySearchInput" type="text" placeholder="Type city name (e.g. Seattle, London, Zurich)">
+          </div>
+          <div id="citySearchResults" class="search-results"></div>
+        </div>
+
+        <!-- Powerwall Tab -->
+        <div id="tab-powerwall" class="tab-panel">
+          <p class="helper-text">Settings are stored locally inside your browser (<code>localStorage</code>). For direct LAN connections without browser CORS or self-signed TLS blocks, run <code>python3 server/hallstat_server.py</code>.</p>
+          <div class="field-group">
+            <label for="pwModeSelect">Connection Mode</label>
+            <select id="pwModeSelect">
+              <option value="demo">Live Demo Simulation</option>
+              <option value="proxy">Companion Proxy / pypowerwall (Recommended for Web &amp; PW3)</option>
+              <option value="gateway">Direct Local Gateway HTTPS (PW2 / PW+)</option>
+            </select>
+          </div>
+          <div id="pwProxyFields" class="field-group hidden">
+            <label for="pwProxyUrl">Proxy Base URL</label>
+            <input id="pwProxyUrl" type="text" placeholder="http://localhost:8787 or http://192.168.1.20:8675">
+          </div>
+          <div id="pwGatewayFields" class="gateway-fields hidden">
+            <div class="field-row">
+              <div class="field-group">
+                <label for="pwGatewayHost">Gateway IP</label>
+                <input id="pwGatewayHost" type="text" placeholder="192.168.1.50">
+              </div>
+              <div class="field-group">
+                <label for="pwGatewayEmail">Tesla Email (Optional)</label>
+                <input id="pwGatewayEmail" type="email" placeholder="owner@example.com">
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="pwGatewayPassword">Gateway Customer Password (last 5 of sticker)</label>
+              <input id="pwGatewayPassword" type="password" placeholder="Password">
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btnSavePowerwall" class="primary-btn" type="button">Save &amp; Apply</button>
+            <button id="btnTestPowerwall" class="secondary-btn" type="button">Test Connection</button>
+          </div>
+          <div id="pwTestMsg" class="test-msg"></div>
+        </div>
+
+        <!-- Display & Feeds Tab -->
+        <div id="tab-display" class="tab-panel">
+          <div class="field-group">
+            <label for="feedSelect">Free Weather Feed</label>
+            <select id="feedSelect">
+              <option value="open-meteo">Open-Meteo (Global Free, No API Key)</option>
+              <option value="noaa">NOAA / NWS (US Grid Enrichment + Open-Meteo)</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <div class="field-group">
+              <label for="unitSelect">Units</label>
+              <select id="unitSelect">
+                <option value="F">Fahrenheit (°F, mph)</option>
+                <option value="C">Celsius (°C, km/h)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="themeSelect">Theme</label>
+              <select id="themeSelect">
+                <option value="dark">Dark Obsidian</option>
+                <option value="light">Warm Linen Light</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="idleSelect">Auto-Return to Current Location</label>
+            <select id="idleSelect">
+              <option value="30">30 seconds</option>
+              <option value="60">60 seconds</option>
+              <option value="120">2 minutes</option>
+              <option value="0">Never</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- About Modal -->
+  <div id="aboutModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>About Hallstat</h2>
+        <button id="btnCloseAbout" class="pill-btn" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="helper-text">Three-pillar landscape hallway dashboard for multi-location weather and direct Tesla Powerwall telemetry. Engineered with Medusko local-first privacy, zero ads, and free weather feeds.</p>
+        <div class="about-links">
+          <div><strong>Website:</strong> <a href="https://medusko.com" target="_blank" rel="noopener">medusko.com</a></div>
+          <div><strong>Support:</strong> <a href="mailto:support@medusko.com">support@medusko.com</a></div>
+          <div><strong>Social:</strong> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener">@meduskodev</a></div>
+          <div><strong>Repo:</strong> <a href="https://github.com/medusko/Hallstat" target="_blank" rel="noopener">github.com/medusko/Hallstat</a></div>
+        </div>
+        <p class="version-line">Hallstat Web v1.0.0-beta.1 • Medusko Software</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

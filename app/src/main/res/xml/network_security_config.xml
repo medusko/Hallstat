@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Allow LAN HTTP/HTTPS for local Powerwall Gateway and pypowerwall proxy servers -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Enforce strict HTTPS on external weather, geocoding, and Medusko domains -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">open-meteo.com</domain>
+        <domain includeSubdomains="true">weather.gov</domain>
+        <domain includeSubdomains="true">geojs.io</domain>
+        <domain includeSubdomains="true">bigdatacloud.net</domain>
+        <domain includeSubdomains="true">medusko.com</domain>
+        <domain includeSubdomains="true">github.com</domain>
+    </domain-config>
+</network-security-config>
