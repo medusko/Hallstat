@@ -445,8 +445,18 @@ public enum HallstatDefaults {
     public static let defaultPowerwallHost = "192.168.0.55"
     public static let defaultWallConnectorHost = "192.168.0.42"
     public static let defaultSubnetPrefix = "192.168.0"
-    public static let versionName = "1.0.0-beta.3"
-    public static let buildNumber = 3
+    public static var versionName: String {
+        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty, !v.contains("$(") {
+            return v
+        }
+        return "1.0.0-rc.1"
+    }
+    public static var buildNumber: Int {
+        if let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String, let parsed = Int(b) {
+            return parsed
+        }
+        return 4
+    }
 
     public static let defaultLocations: [LocationSlot] = [
         LocationSlot(id: currentLocationId, isCurrentLocation: true, name: "Current Location", region: "Detecting...", latitude: 37.7749, longitude: -122.4194),

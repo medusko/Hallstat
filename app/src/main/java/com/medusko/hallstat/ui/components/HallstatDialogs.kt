@@ -1609,7 +1609,7 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
                     }
 
                     Text(
-                        text = "Hallstat v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) | Beta | Engineered by Medusko",
+                        text = "Hallstat v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) | Engineered by Medusko",
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
