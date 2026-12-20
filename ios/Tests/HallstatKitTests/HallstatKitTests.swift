@@ -169,4 +169,15 @@ final class HallstatKitTests: XCTestCase {
         let (store, _) = makeStore()
         XCTAssertFalse(store.allowIpFallback)
     }
+
+    func testBlackThemePersistenceAndPalette() {
+        let (store, _) = makeStore()
+        store.themeMode = .black
+        XCTAssertEqual(store.themeMode, .black)
+        let oledPalette = HallstatPalette(isDark: true, isBlack: true)
+        XCTAssertTrue(oledPalette.isDark)
+        XCTAssertTrue(oledPalette.isBlack)
+        XCTAssertEqual(oledPalette.background, .black)
+        XCTAssertEqual(oledPalette.surface, .black)
+    }
 }

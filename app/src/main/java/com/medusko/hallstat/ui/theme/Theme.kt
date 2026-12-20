@@ -27,6 +27,21 @@ private val DarkColorScheme = darkColorScheme(
     onSurfaceVariant = DarkTextSecondary
 )
 
+private val BlackColorScheme = darkColorScheme(
+    primary = MeduskoSky,
+    secondary = BatteryEmerald,
+    tertiary = SolarAmber,
+    background = BlackBackground,
+    surface = BlackSurface,
+    surfaceVariant = BlackSurfaceVariant,
+    outline = BlackBorder,
+    onPrimary = Color(0xFF0B0D11),
+    onSecondary = Color(0xFF06281E),
+    onBackground = DarkTextPrimary,
+    onSurface = DarkTextPrimary,
+    onSurfaceVariant = DarkTextSecondary
+)
+
 private val LightColorScheme = lightColorScheme(
     primary = MeduskoCobalt,
     secondary = BatteryEmeraldDark,
@@ -45,9 +60,15 @@ private val LightColorScheme = lightColorScheme(
 @Composable
 fun HallstatTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    pureBlack: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = when {
+        pureBlack -> BlackColorScheme
+        darkTheme -> DarkColorScheme
+        else -> LightColorScheme
+    }
+    val isDarkAppearance = pureBlack || darkTheme
     val view = LocalView.current
 
     if (!view.isInEditMode) {
@@ -60,8 +81,8 @@ fun HallstatTheme(
                 window.navigationBarColor = colorScheme.background.toArgb()
             }
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !darkTheme
-                isAppearanceLightNavigationBars = !darkTheme
+                isAppearanceLightStatusBars = !isDarkAppearance
+                isAppearanceLightNavigationBars = !isDarkAppearance
             }
         }
     }

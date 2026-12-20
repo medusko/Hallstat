@@ -10,6 +10,12 @@ val DarkBorder = Color(0xFF2E3342)
 val DarkTextPrimary = Color(0xFFF1F3F8)
 val DarkTextSecondary = Color(0xFF9EA3B2)
 
+// Medusko Pure Black OLED Palette
+val BlackBackground = Color(0xFF000000)
+val BlackSurface = Color(0xFF000000)
+val BlackSurfaceVariant = Color(0xFF0D1016)
+val BlackBorder = Color(0xFF222631)
+
 // Medusko Warm Cream / Linen Light Palette
 val LightBackground = Color(0xFFF6F1E8)
 val LightSurface = Color(0xFFFFFDF9)

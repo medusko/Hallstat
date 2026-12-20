@@ -20,6 +20,27 @@
   --pill-light-text: #E2E8F0;
 }
 
+[data-theme="black"] {
+  --bg: #000000;
+  --surface: #000000;
+  --surface-var: #0D1016;
+  --border: #222631;
+  --text: #F1F3F8;
+  --text-muted: #9EA3B2;
+  --accent: #60A5FA;
+  --accent-solid: #2E6BD9;
+  --solar: #FBBF24;
+  --battery: #10B981;
+  --house: #38BDF8;
+  --grid: #C084FC;
+  --ev: #2DD4BF;
+  --danger: #EF4444;
+  --selected-bg: rgba(96, 165, 250, 0.16);
+  --pill-light-bg: #141821;
+  --pill-light-border: #333C4D;
+  --pill-light-text: #E2E8F0;
+}
+
 [data-theme="light"] {
   --bg: #F6F1E8;
   --surface: #FFFDF9;

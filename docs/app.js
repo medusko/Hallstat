@@ -246,6 +246,7 @@
     snow: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--text-muted)"/><circle cx="9" cy="18" r="1.4" fill="var(--house)"/><circle cx="13" cy="19.5" r="1.4" fill="var(--house)"/><circle cx="16.5" cy="18" r="1.4" fill="var(--house)"/></svg>`,
     storm: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 13h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 6.8 3.2 3.2 0 0 0 7 13z" fill="var(--text-muted)"/><path d="M13 13l-2.5 4h2l-1 4 3.5-5h-2l1.5-3z" fill="var(--solar)"/></svg>`,
     moon: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>`,
+    oledBlack: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="8"/></svg>`,
     themeSun: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
     grip: `<svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><circle cx="5" cy="4" r="1.3"/><circle cx="11" cy="4" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="12" r="1.3"/><circle cx="11" cy="12" r="1.3"/></svg>`,
     bolt: `<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>`,
@@ -808,7 +809,15 @@
     document.documentElement.setAttribute("data-fullscreen", String(Boolean(state.settings.fullScreen)));
     const scale = Math.max(100, Math.min(200, Number(state.settings.fontScalePercent) || 100)) / 100;
     document.querySelector(".pillars").style.fontSize = `${Math.round(scale * 100)}%`;
-    document.getElementById("btnTheme").innerHTML = state.settings.theme === "dark" ? SVG.themeSun : SVG.moon;
+    document.getElementById("btnTheme").innerHTML = state.settings.theme === "dark"
+      ? SVG.oledBlack
+      : (state.settings.theme === "black" ? SVG.themeSun : SVG.moon);
+    const drwThemeEl = document.getElementById("drwTheme");
+    if (drwThemeEl) {
+      drwThemeEl.textContent = state.settings.theme === "dark"
+        ? "Black Theme (OLED)"
+        : (state.settings.theme === "black" ? "Light Theme" : "Dark Theme");
+    }
     document.getElementById("btnUnit").textContent = `°${state.settings.unit}`;
     document.getElementById("drawerTrigger").classList.toggle("hidden", !state.settings.fullScreen);
     document.getElementById("embeddedClockRow").classList.toggle("hidden", !state.settings.fullScreen);
@@ -1214,7 +1223,13 @@
 
   const toggleUnit = () => { state.settings.unit = state.settings.unit === "F" ? "C" : "F"; saveSettings(); applyDisplayState(); renderLocations(); renderCenterWeather(); };
   const toggleLayout = () => { state.settings.layout = state.settings.layout === "landscape" ? "portrait" : "landscape"; saveSettings(); applyDisplayState(); };
-  const toggleTheme = () => { state.settings.theme = state.settings.theme === "dark" ? "light" : "dark"; saveSettings(); applyDisplayState(); };
+  const toggleTheme = () => {
+    state.settings.theme = state.settings.theme === "dark"
+      ? "black"
+      : (state.settings.theme === "black" ? "light" : "dark");
+    saveSettings();
+    applyDisplayState();
+  };
   const toggleFull = () => { state.settings.fullScreen = !state.settings.fullScreen; saveSettings(); applyDisplayState(); };
 
   document.getElementById("btnUnit").addEventListener("click", toggleUnit);

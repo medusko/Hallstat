@@ -64,13 +64,14 @@ class MainActivity : ComponentActivity() {
             }
 
             val systemDark = isSystemInDarkTheme()
+            val isPureBlack = state.themeMode == ThemeMode.BLACK
             val isDark = when (state.themeMode) {
-                ThemeMode.DARK -> true
+                ThemeMode.DARK, ThemeMode.BLACK -> true
                 ThemeMode.LIGHT -> false
                 ThemeMode.SYSTEM -> systemDark
             }
 
-            HallstatTheme(darkTheme = isDark) {
+            HallstatTheme(darkTheme = isDark, pureBlack = isPureBlack) {
                 HallstatScreen(
                     state = state,
                     isDarkTheme = isDark,

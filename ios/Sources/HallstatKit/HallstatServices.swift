@@ -629,6 +629,7 @@ public final class HallstatNetworkClient {
 
     private static func privateConfiguration(_ base: URLSessionConfiguration, timeout: TimeInterval) -> URLSessionConfiguration {
         base.timeoutIntervalForRequest = timeout
+        base.timeoutIntervalForResource = max(timeout * 2.0, 10.0)
         base.urlCache = nil
         base.httpCookieStorage = nil
         base.requestCachePolicy = .reloadIgnoringLocalCacheData

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Brightness2
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DragIndicator
@@ -88,6 +89,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -106,6 +109,7 @@ import com.medusko.hallstat.model.PowerwallActivityState
 import com.medusko.hallstat.model.PowerwallConnectionMode
 import com.medusko.hallstat.model.PowerwallStats
 import com.medusko.hallstat.model.TempUnit
+import com.medusko.hallstat.model.ThemeMode
 import com.medusko.hallstat.model.WallConnectorStats
 import com.medusko.hallstat.model.WeatherMetricToggles
 import com.medusko.hallstat.ui.components.weatherVisualForCode
@@ -188,6 +192,7 @@ fun HallstatScreen(
                         powerwallMode = state.powerwallConfig.mode,
                         powerwallHasError = state.powerwallStats.errorMessage != null,
                         tempUnit = state.tempUnit,
+                        themeMode = state.themeMode,
                         isDarkTheme = isDarkTheme,
                         isRefreshing = state.isRefreshing,
                         onToggleUnit = onToggleUnit,
@@ -321,6 +326,7 @@ fun HallstatScreen(
                                 powerwallMode = state.powerwallConfig.mode,
                                 powerwallHasError = state.powerwallStats.errorMessage != null,
                                 tempUnit = state.tempUnit,
+                                themeMode = state.themeMode,
                                 isDarkTheme = isDarkTheme,
                                 isRefreshing = state.isRefreshing,
                                 onClose = { onSetDrawerOpen(false) },
@@ -368,6 +374,7 @@ private fun FullScreenControlDrawer(
     powerwallMode: PowerwallConnectionMode,
     powerwallHasError: Boolean,
     tempUnit: TempUnit,
+    themeMode: ThemeMode,
     isDarkTheme: Boolean,
     isRefreshing: Boolean,
     onClose: () -> Unit,
@@ -435,9 +442,21 @@ private fun FullScreenControlDrawer(
                 DrawerActionRow(Icons.Rounded.Thermostat, "Units (${tempUnit.symbol})", onToggleUnit)
                 DrawerActionRow(Icons.Rounded.Refresh, if (isRefreshing) "Refreshing..." else "Refresh Now", onRefresh)
                 DrawerActionRow(Icons.Rounded.ScreenRotation, "Flip Orientation", onToggleOrientation)
+                val nextThemeIcon = when (themeMode) {
+                    ThemeMode.DARK -> Icons.Rounded.Brightness2
+                    ThemeMode.BLACK -> Icons.Rounded.LightMode
+                    ThemeMode.LIGHT -> Icons.Rounded.DarkMode
+                    ThemeMode.SYSTEM -> Icons.Rounded.Brightness2
+                }
+                val nextThemeLabel = when (themeMode) {
+                    ThemeMode.DARK -> "Black Theme (OLED)"
+                    ThemeMode.BLACK -> "Light Theme"
+                    ThemeMode.LIGHT -> "Dark Theme"
+                    ThemeMode.SYSTEM -> "Black Theme (OLED)"
+                }
                 DrawerActionRow(
-                    if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                    if (isDarkTheme) "Light Theme" else "Dark Theme",
+                    nextThemeIcon,
+                    nextThemeLabel,
                     onToggleTheme
                 )
                 DrawerActionRow(Icons.Rounded.LocationOn, "Locations", onOpenLocationsSettings)
@@ -699,6 +718,7 @@ private fun HallstatTopBar(
     powerwallMode: PowerwallConnectionMode,
     powerwallHasError: Boolean,
     tempUnit: TempUnit,
+    themeMode: ThemeMode,
     isDarkTheme: Boolean,
     isRefreshing: Boolean,
     onToggleUnit: () -> Unit,
@@ -744,6 +764,7 @@ private fun HallstatTopBar(
                 }
                 TopControlButtons(
                     tempUnit = tempUnit,
+                    themeMode = themeMode,
                     isDarkTheme = isDarkTheme,
                     isRefreshing = isRefreshing,
                     compact = true,
@@ -828,6 +849,7 @@ private fun HallstatTopBar(
             ) {
                 TopControlButtons(
                     tempUnit = tempUnit,
+                    themeMode = themeMode,
                     isDarkTheme = isDarkTheme,
                     isRefreshing = isRefreshing,
                     compact = false,
@@ -878,6 +900,7 @@ private fun ModeStatusPill(text: String, color: Color, onClick: () -> Unit) {
 @Composable
 private fun TopControlButtons(
     tempUnit: TempUnit,
+    themeMode: ThemeMode,
     isDarkTheme: Boolean,
     isRefreshing: Boolean,
     compact: Boolean,
@@ -906,8 +929,14 @@ private fun TopControlButtons(
                 .background(MaterialTheme.colorScheme.outline)
         )
         TopBarIconPill(Icons.Rounded.Info, "About", btnSize, false, onOpenAbout)
+        val themeIcon = when (themeMode) {
+            ThemeMode.DARK -> Icons.Rounded.Brightness2
+            ThemeMode.BLACK -> Icons.Rounded.LightMode
+            ThemeMode.LIGHT -> Icons.Rounded.DarkMode
+            ThemeMode.SYSTEM -> if (isDarkTheme) Icons.Rounded.Brightness2 else Icons.Rounded.DarkMode
+        }
         TopBarIconPill(
-            if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+            themeIcon,
             "Toggle theme",
             btnSize,
             false,
@@ -1416,7 +1445,7 @@ private fun WeatherCenterPillar(
 
         Column(
             modifier = contentModifier,
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             // Full Screen Mode: Clock & Date placed cleanly on top of Current Weather
             if (showEmbeddedClock) {
@@ -1580,15 +1609,15 @@ private fun WeatherCenterPillar(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (metricToggles.showSunrise || metricToggles.showSunset) {
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (metricToggles.showSunrise) {
                                     MiniWeatherMetric(Icons.Rounded.WbTwilight, "Sunrise", sunriseLabel)
@@ -1601,7 +1630,7 @@ private fun WeatherCenterPillar(
                         if (metricToggles.showFeelsLike || metricToggles.showHumidity) {
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (metricToggles.showFeelsLike) {
                                     MiniWeatherMetric(Icons.Rounded.Thermostat, "Feels", tempUnit.formatTemp(weather.feelsLikeF))
@@ -1614,7 +1643,7 @@ private fun WeatherCenterPillar(
                         if (metricToggles.showWind || metricToggles.showUv) {
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (metricToggles.showWind) {
                                     MiniWeatherMetric(Icons.Rounded.Air, "Wind", "${tempUnit.formatWind(weather.windSpeedMph)} ${weather.windCardinal}")
@@ -1629,11 +1658,11 @@ private fun WeatherCenterPillar(
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         if (metricToggles.showSunrise) {
                             MiniWeatherMetric(Icons.Rounded.WbTwilight, "Sunrise", sunriseLabel)
@@ -1657,19 +1686,20 @@ private fun WeatherCenterPillar(
                 }
             }
 
-            // 3. Rest-of-Day Horizontally Scrolling Forecast Widget (squeezed horizontally)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // 3. Rest-of-Day Horizontally Scrolling Forecast Widget (compact)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "REST OF DAY",
-                    fontSize = 9.5.sp,
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 0.8.sp,
                     color = MaterialTheme.colorScheme.primary
                 )
                 LazyRow(
                     state = hourlyListState,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(end = 4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    contentPadding = PaddingValues(end = 2.dp)
                 ) {
                     items(weather.hourlyRestOfDay) { hour ->
                         HourlyForecastTile(
@@ -1721,33 +1751,36 @@ private fun WeatherCenterPillar(
 
 @Composable
 private fun MiniWeatherMetric(icon: ImageVector, label: String, value: String) {
+    val compactTextStyle = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.padding(end = 4.dp)
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        modifier = Modifier.padding(end = 2.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(11.dp)
         )
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(0.5.dp)) {
             Text(
                 text = label,
-                fontSize = 9.5.sp,
+                style = compactTextStyle,
+                fontSize = 7.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 10.sp,
+                lineHeight = 8.5.sp,
                 maxLines = 1,
                 softWrap = false
             )
             Text(
                 text = value,
-                fontSize = 13.sp,
+                style = compactTextStyle,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface,
-                lineHeight = 14.sp,
+                lineHeight = 11.sp,
                 maxLines = 1,
                 softWrap = false
             )
@@ -1762,6 +1795,7 @@ private fun HourlyForecastTile(
     use24HourTime: Boolean,
     isDarkTheme: Boolean
 ) {
+    val compactTextStyle = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
     val visual = weatherVisualForCode(item.weatherCode, isDarkTheme)
     val bg = if (item.isNow) {
         MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkTheme) 0.18f else 0.12f)
@@ -1771,19 +1805,21 @@ private fun HourlyForecastTile(
     val border = if (item.isNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
 
     Surface(
-        shape = RoundedCornerShape(9.dp),
+        shape = RoundedCornerShape(7.dp),
         color = bg,
         border = BorderStroke(1.dp, border),
-        modifier = Modifier.width(51.dp)
+        modifier = Modifier.width(42.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 3.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             Text(
                 text = item.formattedTime(use24HourTime),
-                fontSize = 9.sp,
+                style = compactTextStyle,
+                fontSize = 8.sp,
+                lineHeight = 9.sp,
                 fontWeight = if (item.isNow) FontWeight.Black else FontWeight.SemiBold,
                 color = if (item.isNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1793,11 +1829,13 @@ private fun HourlyForecastTile(
                 imageVector = visual.icon,
                 contentDescription = item.condition,
                 tint = visual.tint,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(13.dp)
             )
             Text(
                 text = tempUnit.formatTemp(item.tempF),
-                fontSize = 13.5.sp,
+                style = compactTextStyle,
+                fontSize = 11.5.sp,
+                lineHeight = 12.sp,
                 fontWeight = FontWeight.Black,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -1805,7 +1843,9 @@ private fun HourlyForecastTile(
             )
             Text(
                 text = if (item.precipProbPercent > 0) "${item.precipProbPercent}%" else item.condition,
-                fontSize = 8.sp,
+                style = compactTextStyle,
+                fontSize = 7.sp,
+                lineHeight = 8.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (item.precipProbPercent >= 25) {
                     MaterialTheme.colorScheme.primary

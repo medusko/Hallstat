@@ -13,24 +13,36 @@ struct HallstatSettingsSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Settings Tab", selection: $viewModel.settingsTab) {
-                    Text("Locations").tag(0)
-                    Text("Display & Feeds").tag(1)
-                    Text("Powerwall & EV").tag(2)
+                HStack(spacing: 8) {
+                    settingsTabButton("Locations", tag: 0, icon: "mappin.and.ellipse")
+                    settingsTabButton("Display & Feeds", tag: 1, icon: "slider.horizontal.3")
+                    settingsTabButton("Powerwall & EV", tag: 2, icon: "bolt.fill")
                 }
-                .pickerStyle(.segmented)
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(palette.surface)
 
-                if viewModel.settingsTab == 0 {
-                    locationsTab
-                } else if viewModel.settingsTab == 1 {
-                    displayTab
-                } else {
-                    powerwallTab
+                Rectangle()
+                    .fill(palette.border)
+                    .frame(height: 1)
+
+                Group {
+                    if viewModel.settingsTab == 0 {
+                        locationsTab
+                    } else if viewModel.settingsTab == 1 {
+                        displayTab
+                    } else {
+                        powerwallTab
+                    }
                 }
+                .scrollContentBackground(.hidden)
+                .background(palette.background)
             }
             .background(palette.background)
             .navigationTitle("Hallstat Settings")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
@@ -44,8 +56,37 @@ struct HallstatSettingsSheet: View {
             }
             .sheet(isPresented: $showPowerwallGuide) {
                 PowerwallSetupGuideSheet(palette: palette)
+                    .preferredColorScheme(palette.colorScheme)
             }
         }
+        .preferredColorScheme(palette.colorScheme)
+    }
+
+    private func settingsTabButton(_ title: String, tag: Int, icon: String) -> some View {
+        let selected = viewModel.settingsTab == tag
+        return Button {
+            viewModel.settingsTab = tag
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .bold))
+                Text(title)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundColor(selected ? Color.white : palette.textPrimary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .padding(.horizontal, 8)
+            .background(selected ? palette.tabSelectedBg : palette.pillBg)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(selected ? palette.tabSelectedBg : palette.pillBorder, lineWidth: selected ? 1.5 : 1)
+            )
+            .cornerRadius(10)
+        }
+        .buttonStyle(.plain)
     }
 
     private var locationsTab: some View {
@@ -118,18 +159,53 @@ struct HallstatSettingsSheet: View {
     private var displayTab: some View {
         Form {
             Section("Text Scaling (100% to 200%)") {
-                VStack(alignment: .leading) {
-                    Text("Dashboard Font Scale: \(viewModel.fontScalePercent)%")
-                        .font(.subheadline.bold())
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Dashboard Font Scale")
+                            .font(.subheadline.bold())
+                        Spacer()
+                        Text("\(viewModel.fontScalePercent)%")
+                            .font(.subheadline.weight(.black))
+                            .foregroundColor(palette.accent)
+                    }
                     Slider(
                         value: Binding(
                             get: { Double(viewModel.fontScalePercent) },
-                            set: { viewModel.fontScalePercent = HallstatStore.snapFontScale(Int($0.rounded())) }
+                            set: { newVal in
+                                let snapped = HallstatStore.snapFontScale(Int(newVal.rounded()))
+                                if viewModel.fontScalePercent != snapped {
+                                    viewModel.fontScalePercent = snapped
+                                }
+                            }
                         ),
                         in: 100...200,
                         step: 25
                     )
+                    .tint(palette.accent)
+
+                    HStack(spacing: 6) {
+                        ForEach([100, 125, 150, 175, 200], id: \.self) { pct in
+                            let isCurrent = viewModel.fontScalePercent == pct
+                            Button {
+                                viewModel.fontScalePercent = pct
+                            } label: {
+                                Text("\(pct)%")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(isCurrent ? Color.white : palette.textPrimary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(isCurrent ? palette.tabSelectedBg : palette.pillBg)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(isCurrent ? palette.tabSelectedBg : palette.pillBorder, lineWidth: 1)
+                                    )
+                                    .cornerRadius(8)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
+                .padding(.vertical, 4)
             }
 
             Section("Auto-Refresh Interval") {
@@ -183,6 +259,12 @@ struct HallstatSettingsSheet: View {
         .onChange(of: viewModel.use24HourTime) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.fontScalePercent) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.isPortraitOverride) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.themeMode) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.tempUnit) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.weatherProvider) { _, _ in
+            viewModel.persistDisplayPrefs()
+            Task { await viewModel.refreshAll() }
+        }
         .onChange(of: viewModel.approximateLocationPrivacy) { _, _ in viewModel.locationPrivacySettingsChanged() }
         .onChange(of: viewModel.allowIpFallback) { _, _ in viewModel.locationPrivacySettingsChanged() }
     }

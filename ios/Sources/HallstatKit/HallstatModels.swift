@@ -2,6 +2,7 @@ import Foundation
 
 public enum ThemeMode: String, Codable, CaseIterable, Identifiable {
     case dark = "Dark"
+    case black = "Black"
     case light = "Light"
     case system = "System"
     public var id: String { rawValue }

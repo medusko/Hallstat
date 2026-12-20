@@ -407,7 +407,12 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleTheme() {
-        val next = if (_uiState.value.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
+        val next = when (_uiState.value.themeMode) {
+            ThemeMode.DARK -> ThemeMode.BLACK
+            ThemeMode.BLACK -> ThemeMode.LIGHT
+            ThemeMode.LIGHT -> ThemeMode.DARK
+            ThemeMode.SYSTEM -> ThemeMode.BLACK
+        }
         prefs.themeMode = next
         _uiState.update { it.copy(themeMode = next) }
     }

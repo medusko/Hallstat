@@ -8,6 +8,7 @@ import kotlin.math.roundToInt
 
 enum class ThemeMode(val label: String) {
     DARK("Dark"),
+    BLACK("Black"),
     LIGHT("Light"),
     SYSTEM("System")
 }

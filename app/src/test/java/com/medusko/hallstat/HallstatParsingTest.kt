@@ -10,6 +10,7 @@ import com.medusko.hallstat.model.PowerwallActivityState
 import com.medusko.hallstat.model.PowerwallConnectionMode
 import com.medusko.hallstat.model.RefreshInterval
 import com.medusko.hallstat.model.TempUnit
+import com.medusko.hallstat.model.ThemeMode
 import com.medusko.hallstat.model.WeatherMetricToggles
 import com.medusko.hallstat.model.WmoWeatherCodes
 import org.junit.Assert.assertEquals
@@ -179,6 +180,7 @@ class HallstatParsingTest {
         assertEquals("68°", TempUnit.FAHRENHEIT.formatTemp(68.0))
         assertEquals("20°", TempUnit.CELSIUS.formatTemp(68.0))
         assertEquals("Clear Sky", WmoWeatherCodes.labelFor(0))
+        assertEquals("Black", ThemeMode.BLACK.label)
     }
 
     @Test
