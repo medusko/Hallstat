@@ -40,6 +40,11 @@ public final class HallstatViewModel: ObservableObject {
     private let client: HallstatNetworkClient
     private var pollTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
+    private var refreshInFlight = false
+    private var pendingForcedRefresh = false
+    private var weatherStale = true
+    private var lastRefreshFinishedAt: Date?
+    private var lastWeatherFetchAt: Date?
 
     public init(store: HallstatStore = HallstatStore(), client: HallstatNetworkClient? = nil) {
         self.store = store
@@ -70,8 +75,10 @@ public final class HallstatViewModel: ObservableObject {
         weatherById[selectedLocationId] ?? weatherById[HallstatDefaults.currentLocationId]
     }
 
+    /// Starts polling. A no-op when polling is already active (for example onAppear followed by scenePhase .active).
     public func start() {
-        restartPolling()
+        guard pollTask == nil else { return }
+        startPollingLoop()
     }
 
     public func stopPolling() {
@@ -83,16 +90,86 @@ public final class HallstatViewModel: ObservableObject {
 
     public func restartPolling() {
         pollTask?.cancel()
+        pollTask = nil
+        startPollingLoop()
+    }
+
+    /// Weather, AQI, and alerts change slowly, so they refresh at most every 10 minutes unless forced.
+    public static let weatherMinInterval: TimeInterval = 600
+    /// When resuming, skip the immediate refresh if the last one finished this recently.
+    public static let resumeRefreshGrace: TimeInterval = 30
+
+    private var weatherInterval: TimeInterval {
+        max(TimeInterval(refreshInterval.rawValue), Self.weatherMinInterval)
+    }
+
+    private func startPollingLoop() {
         pollTask = Task {
             while !Task.isCancelled {
-                await refreshAll()
-                try? await Task.sleep(nanoseconds: UInt64(refreshInterval.rawValue) * 1_000_000_000)
+                var delay = TimeInterval(refreshInterval.rawValue)
+                if let last = lastRefreshFinishedAt,
+                   Date().timeIntervalSince(last) < Self.resumeRefreshGrace {
+                    delay = max(1, delay - Date().timeIntervalSince(last))
+                } else if await !performRefresh(forceWeather: false) {
+                    // Another refresh is in flight; check again shortly.
+                    delay = 0.5
+                }
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
         }
     }
 
+    /// Manual refresh: energy plus a forced weather update.
     public func refreshAll() async {
+        await performRefresh(forceWeather: true)
+    }
+
+    /// Forces the next refresh pass to include weather (settings change, location add, and similar).
+    public func markWeatherStale() {
+        weatherStale = true
+    }
+
+    @discardableResult
+    private func performRefresh(forceWeather: Bool) async -> Bool {
+        if forceWeather { weatherStale = true }
+        guard !refreshInFlight else {
+            if forceWeather { pendingForcedRefresh = true }
+            return false
+        }
+        refreshInFlight = true
         isRefreshing = true
+        repeat {
+            pendingForcedRefresh = false
+            await runRefreshPass()
+        } while pendingForcedRefresh && !Task.isCancelled
+        refreshInFlight = false
+        isRefreshing = false
+        return true
+    }
+
+    private func runRefreshPass() async {
+        let config = powerwallConfig
+        let weatherDue = weatherStale
+            || (lastWeatherFetchAt.map { Date().timeIntervalSince($0) >= weatherInterval } ?? true)
+
+        async let pwResult = client.fetchPowerwall(config: config, store: store)
+        async let wcResult = client.fetchWallConnector(config: config)
+        if weatherDue {
+            await refreshWeather()
+        }
+        let pw = await pwResult
+        let wc = await wcResult
+
+        // A cancelled pass (app backgrounded) must not publish offline results.
+        guard !Task.isCancelled else { return }
+        if config == powerwallConfig {
+            powerwallStats = pw
+            wallConnectorStats = wc
+        }
+        lastRefreshFinishedAt = Date()
+    }
+
+    private func refreshWeather() async {
         if !hideCurrentLocation {
             let currentFallback = locations.first(where: { $0.isCurrentLocation }) ?? HallstatDefaults.defaultLocations[0]
             let resolvedCurrent = await client.resolveCurrentLocation(
@@ -100,15 +177,19 @@ public final class HallstatViewModel: ObservableObject {
                 approximatePrivacy: approximateLocationPrivacy,
                 fallback: currentFallback
             )
-            let customs = locations.filter { !$0.isCurrentLocation }.prefix(HallstatDefaults.maxVisibleSlots - 1)
-            locations = [resolvedCurrent] + Array(customs)
-            store.saveLocations(locations)
+            guard !Task.isCancelled else { return }
+            if !hideCurrentLocation {
+                let customs = locations.filter { !$0.isCurrentLocation }.prefix(HallstatDefaults.maxVisibleSlots - 1)
+                updateLocations([resolvedCurrent] + Array(customs))
+            }
         }
 
         let approx = approximateLocationPrivacy
         let groups = Dictionary(grouping: locations) {
             HallstatPrivacy.gridKey(lat: $0.latitude, lon: $0.longitude, approximate: approx)
         }
+        var results: [String: LocationWeather] = [:]
+        var failures = 0
         await withTaskGroup(of: ([String], LocationWeather?).self) { group in
             for (_, slots) in groups {
                 guard let first = slots.first else { continue }
@@ -117,15 +198,27 @@ public final class HallstatViewModel: ObservableObject {
             }
             for await (ids, weather) in group {
                 if let weather {
-                    for id in ids {
-                        weatherById[id] = weather
-                    }
+                    for id in ids { results[id] = weather }
+                } else {
+                    failures += 1
                 }
             }
         }
-        powerwallStats = await client.fetchPowerwall(config: powerwallConfig, store: store)
-        wallConnectorStats = await client.fetchWallConnector(config: powerwallConfig)
-        isRefreshing = false
+        guard !Task.isCancelled else { return }
+        for (id, weather) in results {
+            weatherById[id] = weather
+        }
+        if failures == 0 {
+            weatherStale = false
+            lastWeatherFetchAt = Date()
+        }
+    }
+
+    /// Publishes and persists locations only when they actually changed.
+    private func updateLocations(_ newValue: [LocationSlot]) {
+        guard newValue != locations else { return }
+        locations = newValue
+        store.saveLocations(newValue)
     }
 
     public func onLocationTapped(_ id: String) {
@@ -166,17 +259,16 @@ public final class HallstatViewModel: ObservableObject {
         store.hideCurrentLocation = hide
         let customs = locations.filter { !$0.isCurrentLocation }
         if hide {
-            locations = customs.isEmpty
+            updateLocations(customs.isEmpty
                 ? Array(HallstatDefaults.defaultLocations.filter { !$0.isCurrentLocation }.prefix(HallstatDefaults.maxVisibleSlots))
-                : Array(customs.prefix(HallstatDefaults.maxVisibleSlots))
+                : Array(customs.prefix(HallstatDefaults.maxVisibleSlots)))
         } else {
             let cur = locations.first(where: { $0.isCurrentLocation }) ?? HallstatDefaults.defaultLocations[0]
-            locations = [cur] + Array(customs.prefix(HallstatDefaults.maxVisibleSlots - 1))
+            updateLocations([cur] + Array(customs.prefix(HallstatDefaults.maxVisibleSlots - 1)))
         }
         if !locations.contains(where: { $0.id == selectedLocationId }), let first = locations.first {
             selectedLocationId = first.id
         }
-        store.saveLocations(locations)
         if !hide {
             Task { await refreshAll() }
         }
@@ -192,8 +284,7 @@ public final class HallstatViewModel: ObservableObject {
             latitude: city.latitude,
             longitude: city.longitude
         )
-        locations.append(newSlot)
-        store.saveLocations(locations)
+        updateLocations(locations + [newSlot])
         citySearchResults = []
         Task {
             if let weather = await client.fetchWeather(for: newSlot, approximatePrivacy: approximateLocationPrivacy) {
@@ -203,47 +294,79 @@ public final class HallstatViewModel: ObservableObject {
     }
 
     public func removeLocation(_ id: String) {
-        guard id != HallstatDefaults.currentLocationId else { return }
-        locations.removeAll { $0.id == id }
+        guard id != HallstatDefaults.currentLocationId,
+              locations.contains(where: { $0.id == id }) else { return }
+        updateLocations(locations.filter { $0.id != id })
         weatherById.removeValue(forKey: id)
         if selectedLocationId == id { selectedLocationId = HallstatDefaults.currentLocationId }
-        store.saveLocations(locations)
     }
 
+    /// Runs a city search. Callers debounce; stale (cancelled) searches never publish results.
     public func searchCities(_ query: String) async {
-        citySearchResults = await client.searchCities(query: query)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else {
+            citySearchResults = []
+            return
+        }
+        let results = await client.searchCities(query: trimmed)
+        guard !Task.isCancelled else { return }
+        citySearchResults = results
     }
 
     public func savePowerwallConfig(_ config: PowerwallConfig) {
-        if powerwallConfig.gatewayHost != config.gatewayHost {
-            store.setGatewayTlsPin("", for: "")
-        }
+        let previous = powerwallConfig
         powerwallConfig = config
-        store.cachedGatewayToken = ""
         store.savePowerwallConfig(config)
-        Task {
-            powerwallStats = await client.fetchPowerwall(config: config, store: store)
-            wallConnectorStats = await client.fetchWallConnector(config: config)
+        let hostChanged = HallstatEnergyParser.normalizeHost(previous.gatewayHost).lowercased()
+            != HallstatEnergyParser.normalizeHost(config.gatewayHost).lowercased()
+        if hostChanged || previous.gatewayPassword != config.gatewayPassword || previous.gatewayEmail != config.gatewayEmail {
+            // Credentials changed: force a fresh login. TLS pins stay keyed per host and are kept.
+            store.setCachedGatewayToken("", for: config.gatewayHost)
+            if hostChanged {
+                store.setCachedGatewayToken("", for: previous.gatewayHost)
+            }
         }
+        refreshEnergyNow()
     }
 
     public func clearPowerwallCredentials() {
         store.clearPowerwallCredentials()
         powerwallConfig = store.loadPowerwallConfig()
-        powerwallTestMessage = "Cleared saved password, token, and TLS pin."
+        powerwallTestMessage = "Cleared saved password, tokens, and TLS pins."
+        refreshEnergyNow()
+    }
+
+    private func refreshEnergyNow() {
+        let config = powerwallConfig
         Task {
-            powerwallStats = await client.fetchPowerwall(config: powerwallConfig, store: store)
-            wallConnectorStats = await client.fetchWallConnector(config: powerwallConfig)
+            async let pw = client.fetchPowerwall(config: config, store: store)
+            async let wc = client.fetchWallConnector(config: config)
+            let pwStats = await pw
+            let wcStats = await wc
+            guard config == powerwallConfig else { return }
+            powerwallStats = pwStats
+            wallConnectorStats = wcStats
         }
     }
 
+    /// Tests a draft configuration without reading or persisting any cached Gateway token.
     public func testPowerwallConfig(_ config: PowerwallConfig) async {
-        store.cachedGatewayToken = ""
-        let pw = await client.fetchPowerwall(config: config, store: store)
-        let wc = await client.fetchWallConnector(config: config)
-        let pwTxt = pw.errorMessage != nil ? "Powerwall failed: \(pw.errorMessage!)" : "Powerwall OK (\(Int(pw.batteryPercent))% SoC)"
+        async let pwResult = client.fetchPowerwall(config: config, store: store, persistToken: false)
+        async let wcResult = client.fetchWallConnector(config: config)
+        let pw = await pwResult
+        let wc = await wcResult
+        let pwTxt = pw.errorMessage.map { "Powerwall failed: \($0)" } ?? "Powerwall OK (\(Int(pw.batteryPercent))% SoC)"
         let wcTxt = !config.showWallCharger ? "Wall Connector hidden" : (wc.isReachable ? "Wall Connector OK (\(wc.statusLabel))" : "Wall Connector unreachable")
         powerwallTestMessage = "\(pwTxt) | \(wcTxt)"
+    }
+
+    /// Location privacy settings changed: persist, drop cached IP location if disabled, and refetch weather.
+    public func locationPrivacySettingsChanged() {
+        persistDisplayPrefs()
+        if !allowIpFallback {
+            client.clearIpLocationCache()
+        }
+        Task { await refreshAll() }
     }
 
     public func scanLan(subnetPrefix: String) async {

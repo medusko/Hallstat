@@ -5,10 +5,6 @@ import Security
 import CryptoKit
 #endif
 
-#if canImport(CoreLocation)
-import CoreLocation
-#endif
-
 public enum HallstatWeatherParser {
     public static func parseGeocoding(data: Data) -> [GeocodedCity] {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -295,6 +291,51 @@ public enum HallstatEnergyParser {
         return "\(octets[0]).\(octets[1]).\(octets[2])"
     }
 
+    /// Returns a user-facing error when the proxy base URL is unsafe or malformed, or nil when it is acceptable.
+    /// Rules: http or https only; no embedded credentials, query, or fragment; plain http only for private LAN hosts.
+    public static func proxyBaseUrlError(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Enter the proxy base URL in Settings." }
+        guard let comps = URLComponents(string: trimmed),
+              let scheme = comps.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return "Proxy URL must start with http:// or https://."
+        }
+        guard let host = comps.host, !host.isEmpty else {
+            return "Proxy URL is missing a host."
+        }
+        if host.contains(where: { $0 == "@" || $0 == "\\" || $0.isWhitespace }) {
+            return "Proxy URL host is invalid."
+        }
+        guard comps.user == nil, comps.password == nil else {
+            return "Proxy URL must not contain a username or password."
+        }
+        guard comps.query == nil, comps.fragment == nil else {
+            return "Proxy URL must not contain a query string or fragment."
+        }
+        if let port = comps.port, !(1...65535).contains(port) {
+            return "Proxy URL port is out of range."
+        }
+        if scheme == "http" && !isPrivateLanHost(host) {
+            return "Plain http:// is only allowed for private LAN hosts. Use https:// for remote proxies."
+        }
+        return nil
+    }
+
+    /// Normalized proxy base URL (no trailing slash), or nil when `proxyBaseUrlError` reports a problem.
+    public static func validatedProxyBaseUrl(_ raw: String) -> URL? {
+        guard proxyBaseUrlError(raw) == nil,
+              var comps = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return nil
+        }
+        comps.scheme = comps.scheme?.lowercased()
+        comps.host = comps.host?.lowercased()
+        var path = comps.path
+        while path.hasSuffix("/") { path.removeLast() }
+        comps.path = path
+        return comps.url
+    }
+
     public static func parsePowerwall(
         soeData: Data,
         aggregatesData: Data,
@@ -468,17 +509,49 @@ public enum HallstatEnergyParser {
 final class LanTrustDelegate: NSObject, URLSessionDelegate {
     private let pinStore: HallstatStore?
     private let enforcePinning: Bool
-    private var lastMismatchMessage: String?
+    private let allowPublicSystemTrust: Bool
+    private let lock = NSLock()
+    private var mismatchByKey: [String: String] = [:]
 
-    init(pinStore: HallstatStore?, enforcePinning: Bool) {
+    /// - Parameters:
+    ///   - pinStore: Store holding the host-keyed TLS pin map. Required when `enforcePinning` is true.
+    ///   - enforcePinning: Trust-on-first-use pinning for self-signed private LAN certificates.
+    ///   - allowPublicSystemTrust: Public hosts fall back to normal system trust evaluation
+    ///     (used for https proxies on the internet). When false, public hosts are refused.
+    init(pinStore: HallstatStore?, enforcePinning: Bool, allowPublicSystemTrust: Bool = false) {
         self.pinStore = pinStore
-        self.enforcePinning = enforcePinning
+        self.enforcePinning = enforcePinning && pinStore != nil
+        self.allowPublicSystemTrust = allowPublicSystemTrust
     }
 
+    static func pinKey(for url: URL) -> String {
+        HallstatStore.tlsPinKey(host: url.host ?? "", port: url.port ?? 443)
+    }
+
+    func clearMismatchMessage(for key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        mismatchByKey.removeValue(forKey: key.lowercased())
+    }
+
+    func consumeMismatchMessage(for key: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return mismatchByKey.removeValue(forKey: key.lowercased())
+    }
+
+    /// Consumes any pending mismatch message regardless of host.
     func consumeMismatchMessage() -> String? {
-        let msg = lastMismatchMessage
-        lastMismatchMessage = nil
-        return msg
+        lock.lock()
+        defer { lock.unlock() }
+        guard let key = mismatchByKey.keys.first else { return nil }
+        return mismatchByKey.removeValue(forKey: key)
+    }
+
+    private func recordMismatch(_ message: String, for key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        mismatchByKey[key.lowercased()] = message
     }
 
     func urlSession(
@@ -493,29 +566,43 @@ final class LanTrustDelegate: NSObject, URLSessionDelegate {
         }
         let host = challenge.protectionSpace.host.lowercased()
         guard HallstatEnergyParser.isPrivateLanHost(host) else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
+            // Self-signed certificates are only accepted on the private LAN.
+            completionHandler(allowPublicSystemTrust ? .performDefaultHandling : .cancelAuthenticationChallenge, nil)
             return
         }
 
-        if enforcePinning, let store = pinStore {
+        if enforcePinning {
             #if canImport(CryptoKit)
+            guard let store = pinStore else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
             let chain = (SecTrustCopyCertificateChain(trust) as? [SecCertificate]) ?? []
             guard let leaf = chain.first else {
                 completionHandler(.cancelAuthenticationChallenge, nil)
                 return
             }
             let derData = SecCertificateCopyData(leaf) as Data
-            let digest = SHA256.hash(data: derData)
-            let fingerprint = digest.map { String(format: "%02x", $0) }.joined()
-            let existing = store.gatewayTlsPin(for: host)
-            if !existing.isEmpty && existing != fingerprint {
-                lastMismatchMessage = "TLS certificate changed for \(host). Tap Clear Credentials in Settings if you replaced your Gateway."
+            let fingerprint = SHA256.hash(data: derData).map { String(format: "%02x", $0) }.joined()
+            let key = HallstatStore.tlsPinKey(host: host, port: challenge.protectionSpace.port)
+            switch store.pinTlsIfAbsent(fingerprint, for: key) {
+            case .pinned, .matched:
+                break
+            case .mismatch:
+                recordMismatch(
+                    "TLS certificate changed for \(key). Tap Clear Credentials in Settings if you replaced this device.",
+                    for: key
+                )
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            case .failed:
+                recordMismatch("Unable to save the TLS pin for \(key) to the Keychain.", for: key)
                 completionHandler(.cancelAuthenticationChallenge, nil)
                 return
             }
-            if existing.isEmpty {
-                store.setGatewayTlsPin(fingerprint, for: host)
-            }
+            #else
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
             #endif
         }
 
@@ -529,46 +616,101 @@ public final class HallstatNetworkClient {
     private let lanDelegate: LanTrustDelegate
     private let wanSession: URLSession
 
+    public static let ipLocationCacheTtl: TimeInterval = 3600
+    private struct IpLocationCacheEntry {
+        let latitude: Double
+        let longitude: Double
+        let city: String
+        let region: String
+        let fetchedAt: Date
+    }
+    private let ipCacheLock = NSLock()
+    private var ipLocationCache: IpLocationCacheEntry?
+
+    private static func privateConfiguration(_ base: URLSessionConfiguration, timeout: TimeInterval) -> URLSessionConfiguration {
+        base.timeoutIntervalForRequest = timeout
+        base.urlCache = nil
+        base.httpCookieStorage = nil
+        base.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return base
+    }
+
     public init(store: HallstatStore? = nil) {
-        let lanCfg = URLSessionConfiguration.ephemeral
-        lanCfg.timeoutIntervalForRequest = 4.5
-        lanDelegate = LanTrustDelegate(pinStore: store, enforcePinning: store != nil)
+        let lanCfg = Self.privateConfiguration(.ephemeral, timeout: 4.5)
+        lanDelegate = LanTrustDelegate(pinStore: store, enforcePinning: store != nil, allowPublicSystemTrust: true)
         lanSession = URLSession(configuration: lanCfg, delegate: lanDelegate, delegateQueue: nil)
 
-        let scanCfg = URLSessionConfiguration.ephemeral
-        scanCfg.timeoutIntervalForRequest = 1.5
-        lanScanSession = URLSession(configuration: scanCfg, delegate: LanTrustDelegate(pinStore: nil, enforcePinning: false), delegateQueue: nil)
+        let scanCfg = Self.privateConfiguration(.ephemeral, timeout: 1.5)
+        lanScanSession = URLSession(
+            configuration: scanCfg,
+            delegate: LanTrustDelegate(pinStore: nil, enforcePinning: false, allowPublicSystemTrust: false),
+            delegateQueue: nil
+        )
 
-        let wanCfg = URLSessionConfiguration.default
-        wanCfg.timeoutIntervalForRequest = 8.0
+        let wanCfg = Self.privateConfiguration(.ephemeral, timeout: 8.0)
+        wanCfg.httpShouldSetCookies = false
         wanSession = URLSession(configuration: wanCfg)
     }
 
+    public func clearIpLocationCache() {
+        writeIpLocationCache(nil)
+    }
+
+    private func readIpLocationCache() -> IpLocationCacheEntry? {
+        ipCacheLock.lock()
+        defer { ipCacheLock.unlock() }
+        return ipLocationCache
+    }
+
+    private func writeIpLocationCache(_ entry: IpLocationCacheEntry?) {
+        ipCacheLock.lock()
+        defer { ipCacheLock.unlock() }
+        ipLocationCache = entry
+    }
+
+    /// Resolves the "current location" slot. When IP fallback is enabled, the public IP is sent to
+    /// geojs.io at most once per `ipLocationCacheTtl`; results are cached in memory only.
     public func resolveCurrentLocation(
         allowIpFallback: Bool,
         approximatePrivacy: Bool = true,
         fallback: LocationSlot
     ) async -> LocationSlot {
-        if allowIpFallback, let url = URL(string: "https://get.geojs.io/v1/ip/geo.json") {
-            if let (data, resp) = try? await wanSession.data(from: url),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let rawLat = Double((obj["latitude"] as? String) ?? ""),
-               let rawLon = Double((obj["longitude"] as? String) ?? "") {
-                let city = (obj["city"] as? String) ?? "Current Location"
-                let region = [(obj["region"] as? String) ?? "", (obj["country_code"] as? String) ?? ""]
-                    .filter { !$0.isEmpty }.joined(separator: ", ")
-                return LocationSlot(
-                    id: HallstatDefaults.currentLocationId,
-                    isCurrentLocation: true,
-                    name: city,
-                    region: region.isEmpty ? "IP Location" : region,
-                    latitude: HallstatPrivacy.roundCoord(rawLat, approximate: approximatePrivacy),
-                    longitude: HallstatPrivacy.roundCoord(rawLon, approximate: approximatePrivacy)
-                )
-            }
+        guard allowIpFallback else {
+            clearIpLocationCache()
+            return fallback
         }
-        return fallback
+        var entry = readIpLocationCache()
+        if let cached = entry, Date().timeIntervalSince(cached.fetchedAt) >= Self.ipLocationCacheTtl {
+            entry = nil
+        }
+        if entry == nil,
+           let url = URL(string: "https://get.geojs.io/v1/ip/geo.json"),
+           let (data, resp) = try? await wanSession.data(from: url),
+           (resp as? HTTPURLResponse)?.statusCode == 200,
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let rawLat = Double((obj["latitude"] as? String) ?? ""),
+           let rawLon = Double((obj["longitude"] as? String) ?? "") {
+            let region = [(obj["region"] as? String) ?? "", (obj["country_code"] as? String) ?? ""]
+                .filter { !$0.isEmpty }.joined(separator: ", ")
+            let fresh = IpLocationCacheEntry(
+                latitude: rawLat,
+                longitude: rawLon,
+                city: (obj["city"] as? String) ?? "Current Location",
+                region: region,
+                fetchedAt: Date()
+            )
+            writeIpLocationCache(fresh)
+            entry = fresh
+        }
+        guard let resolved = entry else { return fallback }
+        return LocationSlot(
+            id: HallstatDefaults.currentLocationId,
+            isCurrentLocation: true,
+            name: resolved.city,
+            region: resolved.region.isEmpty ? "IP Location" : resolved.region,
+            latitude: HallstatPrivacy.roundCoord(resolved.latitude, approximate: approximatePrivacy),
+            longitude: HallstatPrivacy.roundCoord(resolved.longitude, approximate: approximatePrivacy)
+        )
     }
 
     public func searchCities(query: String) async -> [GeocodedCity] {
@@ -628,24 +770,40 @@ public final class HallstatNetworkClient {
         return parsed
     }
 
-    public func fetchPowerwall(config: PowerwallConfig, store: HallstatStore) async -> PowerwallStats {
+    /// Fetches Powerwall telemetry.
+    /// - Parameter persistToken: When false (Test Connection), the cached token is neither read nor written,
+    ///   so a draft host never leaks a token into the saved configuration.
+    public func fetchPowerwall(config: PowerwallConfig, store: HallstatStore, persistToken: Bool = true) async -> PowerwallStats {
         switch config.mode {
         case .demo:
             return HallstatEnergyParser.buildDemoStats()
         case .pypowerwallProxy:
-            let base = config.proxyBaseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-            guard !base.isEmpty,
-                  let soeUrl = URL(string: "\(base)/soe"),
-                  let aggUrl = URL(string: "\(base)/aggregates"),
-                  let (soeData, _) = try? await lanSession.data(from: soeUrl),
-                  let (aggData, _) = try? await lanSession.data(from: aggUrl),
+            guard let base = HallstatEnergyParser.validatedProxyBaseUrl(config.proxyBaseUrl) else {
+                let msg = HallstatEnergyParser.proxyBaseUrlError(config.proxyBaseUrl) ?? "Invalid proxy URL."
+                return offlineStats(mode: .pypowerwallProxy, source: "Blocked", msg: msg)
+            }
+            let label = base.absoluteString
+            let pinKey = LanTrustDelegate.pinKey(for: base)
+            let isTls = base.scheme == "https"
+            if isTls { lanDelegate.clearMismatchMessage(for: pinKey) }
+            let soeUrl = base.appendingPathComponent("soe")
+            let aggUrl = base.appendingPathComponent("aggregates")
+            async let soePair = try? lanSession.data(from: soeUrl)
+            async let aggPair = try? lanSession.data(from: aggUrl)
+            let soeResult = await soePair
+            let aggResult = await aggPair
+            guard let (soeData, soeResp) = soeResult,
+                  (soeResp as? HTTPURLResponse)?.statusCode == 200,
+                  let (aggData, aggResp) = aggResult,
+                  (aggResp as? HTTPURLResponse)?.statusCode == 200,
                   let stats = HallstatEnergyParser.parsePowerwall(
                     soeData: soeData,
                     aggregatesData: aggData,
                     mode: .pypowerwallProxy,
                     sourceLabel: "Proxy"
                   ) else {
-                return offlineStats(mode: .pypowerwallProxy, source: base, msg: "Unable to reach proxy at \(base).")
+                let mismatch = isTls ? lanDelegate.consumeMismatchMessage(for: pinKey) : nil
+                return offlineStats(mode: .pypowerwallProxy, source: label, msg: mismatch ?? "Unable to reach proxy at \(label).")
             }
             return stats
         case .localGateway:
@@ -656,57 +814,46 @@ public final class HallstatNetworkClient {
             guard HallstatEnergyParser.isPrivateLanHost(host) else {
                 return offlineStats(mode: .localGateway, source: "Blocked", msg: "Direct Gateway mode only connects to private LAN IPv4 or .local hostnames.")
             }
-            _ = lanDelegate.consumeMismatchMessage()
-            var token = store.cachedGatewayToken
+            guard let soeUrl = URL(string: "https://\(host)/api/system_status/soe"),
+                  let aggUrl = URL(string: "https://\(host)/api/meters/aggregates"),
+                  let loginUrl = URL(string: "https://\(host)/api/login/Basic") else {
+                return offlineStats(mode: .localGateway, source: host, msg: "Invalid Gateway URL.")
+            }
+            let pinKey = LanTrustDelegate.pinKey(for: soeUrl)
+            lanDelegate.clearMismatchMessage(for: pinKey)
+            let password = config.gatewayPassword.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var token = persistToken ? store.cachedGatewayToken(for: host) : ""
+            let usedCachedToken = !token.isEmpty
             var loginStatus = 0
-            if token.isEmpty && !config.gatewayPassword.isEmpty,
-               let loginUrl = URL(string: "https://\(host)/api/login/Basic") {
-                let trimmed = config.gatewayPassword.trimmingCharacters(in: .whitespacesAndNewlines)
-                let candidates = trimmed.count > 5 ? [trimmed, String(trimmed.suffix(5))] : [trimmed]
-                for cand in candidates {
-                    var req = URLRequest(url: loginUrl)
-                    req.httpMethod = "POST"
-                    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                    let body: [String: Any] = [
-                        "username": "customer",
-                        "password": cand,
-                        "email": config.gatewayEmail.isEmpty ? "owner@local.lan" : config.gatewayEmail,
-                        "force_sm_off": false
-                    ]
-                    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-                    if let (lData, lResp) = try? await lanSession.data(for: req) {
-                        loginStatus = (lResp as? HTTPURLResponse)?.statusCode ?? 0
-                        if (200...299).contains(loginStatus),
-                           let lObj = try? JSONSerialization.jsonObject(with: lData) as? [String: Any],
-                           let newToken = lObj["token"] as? String, !newToken.isEmpty {
-                            token = newToken
-                            store.cachedGatewayToken = newToken
-                            break
-                        }
-                        if loginStatus != 401 { break }
+            if token.isEmpty && !password.isEmpty {
+                (token, loginStatus) = await gatewayLogin(url: loginUrl, password: password, email: config.gatewayEmail)
+                if persistToken && !token.isEmpty {
+                    store.setCachedGatewayToken(token, for: host)
+                }
+            }
+
+            var soeResult = await authorizedGet(soeUrl, token: token)
+            if usedCachedToken, let code = soeResult?.status, code == 401 || code == 403 {
+                // The cached token was rejected: drop it and retry login once.
+                store.setCachedGatewayToken("", for: host)
+                token = ""
+                if !password.isEmpty {
+                    (token, loginStatus) = await gatewayLogin(url: loginUrl, password: password, email: config.gatewayEmail)
+                    if !token.isEmpty {
+                        store.setCachedGatewayToken(token, for: host)
+                        soeResult = await authorizedGet(soeUrl, token: token)
                     }
                 }
             }
-            guard let soeUrl = URL(string: "https://\(host)/api/system_status/soe"),
-                  let aggUrl = URL(string: "https://\(host)/api/meters/aggregates") else {
-                return offlineStats(mode: .localGateway, source: host, msg: "Invalid Gateway URL.")
-            }
-            var sReq = URLRequest(url: soeUrl)
-            var aReq = URLRequest(url: aggUrl)
-            if !token.isEmpty {
-                sReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-                aReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-                sReq.setValue("AuthCookie=\(token)", forHTTPHeaderField: "Cookie")
-                aReq.setValue("AuthCookie=\(token)", forHTTPHeaderField: "Cookie")
-            }
-            guard let (sData, sResp) = try? await lanSession.data(for: sReq) else {
-                let msg = lanDelegate.consumeMismatchMessage() ?? "No HTTPS response from \(host):443."
+
+            guard let (sData, sCode) = soeResult else {
+                let msg = lanDelegate.consumeMismatchMessage(for: pinKey) ?? "No HTTPS response from \(host)."
                 return offlineStats(mode: .localGateway, source: host, msg: msg)
             }
-            let sCode = (sResp as? HTTPURLResponse)?.statusCode ?? 0
             if sCode != 200 {
                 let diag: String
-                if config.gatewayPassword.isEmpty && (sCode == 401 || sCode == 403) {
+                if password.isEmpty && (sCode == 401 || sCode == 403) {
                     diag = "Gateway \(host) is online (HTTP \(sCode)); enter last 5 chars of leader Powerwall 3 QR sticker."
                 } else if loginStatus == 401 {
                     diag = "Gateway \(host) rejected password (HTTP 401). Check last 5 chars of internal QR sticker and test both LAN IPs."
@@ -717,8 +864,8 @@ public final class HallstatNetworkClient {
                 }
                 return offlineStats(mode: .localGateway, source: host, msg: diag)
             }
-            guard let (aData, aResp) = try? await lanSession.data(for: aReq),
-                  (aResp as? HTTPURLResponse)?.statusCode == 200,
+            guard let (aData, aCode) = await authorizedGet(aggUrl, token: token),
+                  aCode == 200,
                   let parsed = HallstatEnergyParser.parsePowerwall(
                     soeData: sData,
                     aggregatesData: aData,
@@ -729,6 +876,42 @@ public final class HallstatNetworkClient {
             }
             return parsed
         }
+    }
+
+    private func gatewayLogin(url: URL, password: String, email: String) async -> (token: String, status: Int) {
+        let candidates = password.count > 5 ? [password, String(password.suffix(5))] : [password]
+        var status = 0
+        for cand in candidates {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let body: [String: Any] = [
+                "username": "customer",
+                "password": cand,
+                "email": email.isEmpty ? "owner@local.lan" : email,
+                "force_sm_off": false
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            guard let (data, resp) = try? await lanSession.data(for: req) else { break }
+            status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if (200...299).contains(status),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let newToken = obj["token"] as? String, !newToken.isEmpty {
+                return (newToken, status)
+            }
+            if status != 401 { break }
+        }
+        return ("", status)
+    }
+
+    private func authorizedGet(_ url: URL, token: String) async -> (data: Data, status: Int)? {
+        var req = URLRequest(url: url)
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("AuthCookie=\(token)", forHTTPHeaderField: "Cookie")
+        }
+        guard let (data, resp) = try? await lanSession.data(for: req) else { return nil }
+        return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
     public func fetchWallConnector(config: PowerwallConfig) async -> WallConnectorStats {

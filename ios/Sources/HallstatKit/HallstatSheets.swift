@@ -49,8 +49,14 @@ struct HallstatSettingsSheet: View {
             Section("Add a City") {
                 TextField("Search Open-Meteo cities", text: $searchQuery)
                     .disabled(viewModel.locations.count >= HallstatDefaults.maxVisibleSlots)
-                    .onChange(of: searchQuery) { _, newValue in
-                        Task { await viewModel.searchCities(newValue) }
+                    .task(id: searchQuery) {
+                        // Debounce typing; a new keystroke cancels this task and any in-flight search.
+                        let query = searchQuery
+                        if query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            guard !Task.isCancelled else { return }
+                        }
+                        await viewModel.searchCities(query)
                     }
                 Toggle("Remove Current Location (5 custom cities)", isOn: Binding(
                     get: { viewModel.hideCurrentLocation },
@@ -143,7 +149,7 @@ struct HallstatSettingsSheet: View {
                 Toggle("Sunset", isOn: $viewModel.metricToggles.showSunset)
             }
 
-            Section("Display & Feeds") {
+            Section {
                 Picker("Weather Feed", selection: $viewModel.weatherProvider) {
                     ForEach(WeatherFeedProvider.allCases) { feed in
                         Text(feed.label).tag(feed)
@@ -163,7 +169,9 @@ struct HallstatSettingsSheet: View {
                     }
                 }
                 Toggle("Approximate Location Privacy (~1 km)", isOn: $viewModel.approximateLocationPrivacy)
-                Toggle("Allow IP Geolocation Fallback", isOn: $viewModel.allowIpFallback)
+                Toggle("IP-Based Current Location", isOn: $viewModel.allowIpFallback)
+            } footer: {
+                Text("IP-based location is off by default. When on, Hallstat sends your public IP address to geojs.io (at most once per hour) to estimate your city. Off keeps the last saved current location.")
             }
         }
         .onChange(of: viewModel.metricToggles) { _, _ in viewModel.persistDisplayPrefs() }
@@ -171,7 +179,8 @@ struct HallstatSettingsSheet: View {
         .onChange(of: viewModel.use24HourTime) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.fontScalePercent) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.isPortraitOverride) { _, _ in viewModel.persistDisplayPrefs() }
-        .onChange(of: viewModel.approximateLocationPrivacy) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.approximateLocationPrivacy) { _, _ in viewModel.locationPrivacySettingsChanged() }
+        .onChange(of: viewModel.allowIpFallback) { _, _ in viewModel.locationPrivacySettingsChanged() }
     }
 
     private var powerwallTab: some View {
@@ -223,6 +232,14 @@ struct HallstatSettingsSheet: View {
                     SecureField("Customer Password (last 5 of sticker)", text: $draftConfig.gatewayPassword)
                 } else if draftConfig.mode == .pypowerwallProxy {
                     TextField("Proxy Base URL", text: $draftConfig.proxyBaseUrl)
+                        .textContentType(.URL)
+                        .autocorrectionDisabled()
+                    if !draftConfig.proxyBaseUrl.isEmpty,
+                       let proxyError = HallstatEnergyParser.proxyBaseUrlError(draftConfig.proxyBaseUrl) {
+                        Text(proxyError)
+                            .font(.caption)
+                            .foregroundColor(.red)
+                    }
                 }
             }
 

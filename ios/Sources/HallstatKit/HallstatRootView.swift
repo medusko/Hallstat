@@ -35,7 +35,6 @@ public struct HallstatRootView: View {
     @ObservedObject var viewModel: HallstatViewModel
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.scenePhase) private var scenePhase
-    @State private var now = Date()
 
     public init(viewModel: HallstatViewModel) {
         self.viewModel = viewModel
@@ -49,18 +48,6 @@ public struct HallstatRootView: View {
         case .system: dark = systemScheme == .dark
         }
         return HallstatPalette(isDark: dark)
-    }
-
-    private var timeText: String {
-        let f = DateFormatter()
-        f.dateFormat = viewModel.use24HourTime ? "HH:mm" : "h:mm a"
-        return f.string(from: now)
-    }
-
-    private var dateText: String {
-        let f = DateFormatter()
-        f.dateFormat = "EEE, MMM d"
-        return f.string(from: now)
     }
 
     public var body: some View {
@@ -126,14 +113,10 @@ public struct HallstatRootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                now = Date()
                 viewModel.start()
             } else if phase == .background {
                 viewModel.stopPolling()
             }
-        }
-        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { tick in
-            now = tick
         }
     }
 
@@ -167,14 +150,12 @@ public struct HallstatRootView: View {
                 Spacer()
 
                 if !isPortrait {
-                    HStack(spacing: 8) {
-                        Text(timeText)
-                            .font(.system(size: 21, weight: .black, design: .monospaced))
-                            .foregroundColor(palette.textPrimary)
-                        Text(dateText)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(palette.textSecondary)
-                    }
+                    HallstatClockView(
+                        use24Hour: viewModel.use24HourTime,
+                        timeSize: 21,
+                        dateSize: 14,
+                        palette: palette
+                    )
                     Spacer()
                 }
 
@@ -207,14 +188,12 @@ public struct HallstatRootView: View {
             }
 
             if isPortrait {
-                HStack(spacing: 8) {
-                    Text(timeText)
-                        .font(.system(size: 22, weight: .black, design: .monospaced))
-                        .foregroundColor(palette.textPrimary)
-                    Text(dateText)
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundColor(palette.textSecondary)
-                }
+                HallstatClockView(
+                    use24Hour: viewModel.use24HourTime,
+                    timeSize: 22,
+                    dateSize: 14.5,
+                    palette: palette
+                )
             }
         }
         .padding(.horizontal, 12)
@@ -486,14 +465,13 @@ public struct HallstatRootView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if viewModel.isFullScreenMode {
-                    HStack(spacing: 10) {
-                        Text(timeText)
-                            .font(.system(size: 23, weight: .black, design: .monospaced))
-                            .foregroundColor(palette.textPrimary)
-                        Text(dateText)
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundColor(palette.textSecondary)
-                    }
+                    HallstatClockView(
+                        use24Hour: viewModel.use24HourTime,
+                        timeSize: 23,
+                        dateSize: 14.5,
+                        palette: palette,
+                        spacing: 10
+                    )
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 4)
                     Rectangle().fill(palette.border).frame(height: 1)
@@ -885,6 +863,46 @@ public struct HallstatRootView: View {
                 .background(palette.pillBg)
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(palette.pillBorder, lineWidth: 1))
                 .cornerRadius(7)
+        }
+    }
+}
+
+/// Minute-accurate clock that re-renders only itself, using cached formatters.
+struct HallstatClockView: View {
+    let use24Hour: Bool
+    let timeSize: CGFloat
+    let dateSize: CGFloat
+    let palette: HallstatPalette
+    var spacing: CGFloat = 8
+
+    private static let time12Formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "h:mm a"
+        return f
+    }()
+
+    private static let time24Formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEE, MMM d"
+        return f
+    }()
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            HStack(spacing: spacing) {
+                Text((use24Hour ? Self.time24Formatter : Self.time12Formatter).string(from: context.date))
+                    .font(.system(size: timeSize, weight: .black, design: .monospaced))
+                    .foregroundColor(palette.textPrimary)
+                Text(Self.dateFormatter.string(from: context.date))
+                    .font(.system(size: dateSize, weight: .semibold))
+                    .foregroundColor(palette.textSecondary)
+            }
         }
     }
 }

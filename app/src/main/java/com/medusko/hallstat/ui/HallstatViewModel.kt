@@ -59,7 +59,7 @@ data class HallstatUiState(
     val showHazardsDialog: Boolean = false,
     val refreshInterval: RefreshInterval = RefreshInterval.ONE_MINUTE,
     val metricToggles: WeatherMetricToggles = WeatherMetricToggles(),
-    val allowIpLocationFallback: Boolean = true,
+    val allowIpLocationFallback: Boolean = false,
     val approximateLocationPrivacy: Boolean = true,
     val weatherProvider: WeatherFeedProvider = WeatherFeedProvider.OPEN_METEO,
     val citySearchResults: List<GeocodedCity> = emptyList(),
@@ -109,16 +109,16 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     private var initialized = false
     private var isForeground = true
     private var lastRefreshCompletedMs = 0L
+    private var lastWeatherRefreshMs = 0L
+    private var refreshJob: Job? = null
 
+    /**
+     * Records the permission state. Polling is started by [onAppForegrounded] (called from onStart,
+     * which always follows onCreate), so we never launch two overlapping refreshes at startup.
+     */
     fun initialize(locationPermissionGranted: Boolean) {
         hasLocationPermission = locationPermissionGranted
-        if (!initialized) {
-            initialized = true
-            isForeground = true
-            restartUnifiedPollingLoop(initialDelayMs = 0L)
-        } else {
-            refreshAll()
-        }
+        initialized = true
     }
 
     fun onAppForegrounded() {
@@ -159,24 +159,35 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 delay(initialDelayMs)
             }
             while (isActive && isForeground) {
-                refreshAllInternal()
+                refreshAllInternal(forceWeather = false)
                 delay(_uiState.value.refreshInterval.intervalMs)
             }
         }
     }
 
     fun refreshAll() {
-        viewModelScope.launch {
-            refreshAllInternal()
+        // Manual refresh: ignore taps while a refresh is already in flight
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
+            refreshAllInternal(forceWeather = true)
         }
     }
 
-    private suspend fun refreshAllInternal() {
+    /**
+     * Energy telemetry follows the user's refresh interval. Weather, AQI, and alerts change far
+     * more slowly upstream, so they refresh at most every [WEATHER_MIN_REFRESH_MS] unless forced.
+     * This cuts third-party requests (and the location data they carry) by up to 10x on the
+     * default 1 minute interval.
+     */
+    private suspend fun refreshAllInternal(forceWeather: Boolean) {
+        val now = System.currentTimeMillis()
+        val weatherDue = forceWeather || lastWeatherRefreshMs == 0L ||
+            now - lastWeatherRefreshMs >= WEATHER_MIN_REFRESH_MS
         _uiState.update { it.copy(isRefreshing = true) }
         coroutineScope {
-            val weatherTask = async { refreshWeatherInternal() }
+            val weatherTask = if (weatherDue) async { refreshWeatherInternal() } else null
             val energyTask = async { refreshEnergyInternal() }
-            weatherTask.await()
+            weatherTask?.await()
             energyTask.await()
         }
         lastRefreshCompletedMs = System.currentTimeMillis()
@@ -207,7 +218,9 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         } else {
             currentState.locations.filterNot { it.isCurrentLocation }.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
         }
-        prefs.saveLocationsOrder(updatedLocations)
+        if (updatedLocations != currentState.locations) {
+            prefs.saveLocationsOrder(updatedLocations)
+        }
         _uiState.update { state ->
             val validSelected = if (updatedLocations.any { it.id == state.selectedLocationId }) {
                 state.selectedLocationId
@@ -249,8 +262,14 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+        lastWeatherRefreshMs = System.currentTimeMillis()
         _uiState.update { state ->
-            state.copy(weatherById = state.weatherById + fetched)
+            // Keep the last good reading when a refresh fails instead of showing placeholder values
+            val merged = fetched.mapValues { (id, fresh) ->
+                val previous = state.weatherById[id]
+                if (fresh.isError && previous != null && !previous.isError) previous else fresh
+            }
+            state.copy(weatherById = state.weatherById + merged)
         }
     }
 
@@ -353,14 +372,11 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(idleSecondsRemaining = 0) }
             return
         }
+        // A single delay instead of a 1 Hz countdown: the countdown value is not rendered, and
+        // publishing it every second forced a full-screen recomposition for the whole idle window.
         _uiState.update { it.copy(idleSecondsRemaining = configured) }
         idleTimerJob = viewModelScope.launch {
-            var remaining = configured
-            while (remaining > 0 && isActive) {
-                delay(1000L)
-                remaining -= 1
-                _uiState.update { it.copy(idleSecondsRemaining = remaining) }
-            }
+            delay(configured * 1000L)
             val latestHomeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
             if (isActive && _uiState.value.selectedLocationId != latestHomeId) {
                 _uiState.update {
@@ -628,11 +644,12 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
 
     fun savePowerwallConfig(config: PowerwallConfig) {
         val prev = _uiState.value.powerwallConfig
-        if (prev.gatewayHost != config.gatewayHost) {
-            prefs.setGatewayTlsPin("", "")
-        }
-        if (prev.gatewayHost != config.gatewayHost || prev.gatewayPassword != config.gatewayPassword) {
-            prefs.cachedGatewayToken = ""
+        // TLS pins are stored per host, so switching hosts never needs to discard an existing pin
+        if (prev.gatewayHost != config.gatewayHost || prev.gatewayPassword != config.gatewayPassword ||
+            prev.proxyBaseUrl != config.proxyBaseUrl || prev.mode != config.mode ||
+            prev.companionApiToken != config.companionApiToken
+        ) {
+            prefs.clearGatewayToken()
             powerwallClient.resetSessionState()
         }
         prefs.savePowerwallConfig(config)
@@ -656,13 +673,13 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     fun testPowerwallConfig(config: PowerwallConfig) {
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingPowerwall = true, powerwallTestMessage = null) }
-            if (_uiState.value.powerwallConfig.gatewayHost != config.gatewayHost) {
-                prefs.setGatewayTlsPin("", "")
-            }
-            prefs.cachedGatewayToken = ""
+            prefs.clearGatewayToken()
             powerwallClient.resetSessionState()
-            val pw = powerwallClient.fetchStats(config)
-            val wc = powerwallClient.fetchWallConnectorStats(config)
+            val (pw, wc) = coroutineScope {
+                val pwTask = async { powerwallClient.fetchStats(config) }
+                val wcTask = async { powerwallClient.fetchWallConnectorStats(config) }
+                pwTask.await() to wcTask.await()
+            }
             val pwMsg = if (pw.errorMessage != null) {
                 "Powerwall failed: ${pw.errorMessage}"
             } else {
@@ -684,6 +701,10 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 )
             }
         }
+    }
+
+    companion object {
+        private const val WEATHER_MIN_REFRESH_MS = 10L * 60L * 1000L
     }
 
     fun defaultSubnetPrefix(): String {

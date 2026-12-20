@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http:; object-src 'none'; base-uri 'self'; form-action 'none';">
+  <!-- Keep connect-src in sync with CSP_HEADER in server/hallstat_server.py. http: stays open for LAN proxies and Wall Connectors; https is limited to the weather/geocoding APIs and .local hosts. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://geocoding-api.open-meteo.com https://api.weather.gov https://api.bigdatacloud.net https://get.geojs.io https://*.local http:; object-src 'none'; base-uri 'self'; form-action 'none';">
   <title>Hallstat | Medusko Hallway Weather &amp; Powerwall Dashboard</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -242,7 +243,7 @@
 
           <div class="field-row">
             <div class="field-group">
-              <label for="refreshSelect">Auto-Refresh Interval (Weather, Hazards &amp; Powerwall)</label>
+              <label for="refreshSelect">Auto-Refresh Interval (Powerwall; weather &amp; hazards at most every 10 minutes)</label>
               <select id="refreshSelect">
                 <option value="60000">1 minute</option>
                 <option value="300000">5 minutes</option>
@@ -321,14 +322,14 @@
           </label>
 
           <label class="toggle-row">
-            <input id="allowIpFallbackToggle" type="checkbox" checked>
-            <span>Allow IP geolocation fallback when browser geolocation is unavailable</span>
+            <input id="allowIpFallbackToggle" type="checkbox">
+            <span>Allow IP geolocation fallback when browser geolocation is unavailable (off by default; sends your IP to get.geojs.io, cached 6 hours)</span>
           </label>
         </div>
 
         <!-- Powerwall & EV Tab (Last) -->
         <div id="tab-powerwall" class="tab-panel">
-          <p class="helper-text">Settings are saved locally in your browser. Powerwall passwords stay strictly in volatile session memory and are never written to <code>localStorage</code>. Run <code>python3 server/hallstat_server.py</code> for LAN discovery and CORS-free polling.</p>
+          <p class="helper-text">Settings are saved locally in your browser. Powerwall passwords, Tesla email, and the companion API token are never written to <code>localStorage</code>. Run <code>python3 server/hallstat_server.py</code> for LAN discovery and CORS-free polling.</p>
 
           <div class="surface-subcard">
             <div class="section-label">AUTO-DISCOVER TESLA DEVICES ON LAN</div>
@@ -348,12 +349,16 @@
             <select id="pwModeSelect">
               <option value="demo">Live Demo Simulation</option>
               <option value="proxy">Companion Proxy / pypowerwall (Web &amp; PW3)</option>
-              <option value="gateway">Direct Local Gateway HTTPS (PW2 / PW+)</option>
+              <option value="gateway">Direct Local Gateway HTTPS (advanced: .local hosts with CORS only)</option>
             </select>
           </div>
           <div id="pwProxyFields" class="field-group hidden">
             <label for="pwProxyUrl">Proxy Base URL</label>
             <input id="pwProxyUrl" type="text" placeholder="http://127.0.0.1:8787 or http://192.168.0.20:8675">
+          </div>
+          <div class="field-group">
+            <label for="companionTokenInput">Companion API Token (only when the server runs with a LAN --bind; kept for this tab only)</label>
+            <input id="companionTokenInput" type="password" autocomplete="off" placeholder="Printed by hallstat_server.py or set via HALLSTAT_TOKEN">
           </div>
           <div id="pwGatewayFields" class="gateway-fields hidden">
             <div class="field-row">
@@ -362,7 +367,7 @@
                 <input id="pwGatewayHost" type="text" placeholder="192.168.0.55">
               </div>
               <div class="field-group">
-                <label for="pwGatewayEmail">Tesla Email (Optional)</label>
+                <label for="pwGatewayEmail">Tesla Email (Optional, session only)</label>
                 <input id="pwGatewayEmail" type="email" placeholder="owner@example.com">
               </div>
             </div>

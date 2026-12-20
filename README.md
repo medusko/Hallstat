@@ -50,10 +50,14 @@ xcodegen generate   # Generates Hallstat.xcodeproj for iPhone and iPad
 
 ### Standalone Web App & Powerwall Companion Proxy
 ```bash
-python3 server/hallstat_server.py --bind 127.0.0.1 --port 8787 \
+POWERWALL_PASSWORD=XXXXX python3 server/hallstat_server.py --bind 127.0.0.1 --port 8787 \
   --gateway-ip 192.168.0.55 \
   --wall-connector-ip 192.168.0.42
 ```
+
+- The Gateway password comes from the `POWERWALL_PASSWORD` environment variable or `--prompt-password` (hidden input). The old `--password` flag was removed because command-line values are visible in `ps` and shell history.
+- Every `/api/*` request must send `X-Hallstat: 1`, and the `Host` header must match the server, which blocks DNS rebinding and cross-site requests.
+- Binding to a LAN address (for example `--bind 0.0.0.0`) requires an API token from `HALLSTAT_TOKEN` or `--api-token` (one is generated and printed if missing). Enter it as **Companion API Token** in the Android app or the web dashboard.
 
 ## Contact
 

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -57,6 +58,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -119,6 +122,7 @@ fun HallstatSettingsDialog(
 ) {
     // Tab order: 0 = Locations, 1 = Display & Feeds (middle), 2 = Powerwall & EV (last)
     var activeTab by remember(state.settingsInitialTab) { mutableIntStateOf(state.settingsInitialTab) }
+    var showPowerwallHelp by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var isDraggingLocation by remember { mutableStateOf(false) }
 
@@ -127,6 +131,7 @@ fun HallstatSettingsDialog(
     var pwEmail by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.gatewayEmail) }
     var pwPassword by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.gatewayPassword) }
     var pwProxyUrl by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.proxyBaseUrl) }
+    var pwCompanionToken by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.companionApiToken) }
     var showWallCharger by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.showWallCharger) }
     var wallConnectorHost by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.wallConnectorHost) }
     var subnetPrefix by remember(defaultSubnetPrefix) { mutableStateOf(defaultSubnetPrefix) }
@@ -449,7 +454,7 @@ fun HallstatSettingsDialog(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Used when GPS permission is unavailable. Disable for strict device-only location.",
+                                        text = "Off by default. When location permission is unavailable, sends your public IP to get.geojs.io (cached 1 hour) to estimate your city.",
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -462,11 +467,43 @@ fun HallstatSettingsDialog(
                         }
 
                         2 -> {
-                            Text(
-                                text = "Configure Tesla Powerwall and Gen 3 Wall Connector endpoints. Credentials stay encrypted on this device inside Android Keystore.",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Configure Tesla Powerwall and Gen 3 Wall Connector endpoints. Credentials stay encrypted on this device inside Android Keystore.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                    modifier = Modifier.clickable { showPowerwallHelp = true }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Info,
+                                            contentDescription = "Powerwall 2 and 3 setup instructions",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Setup Guide",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
 
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -571,6 +608,11 @@ fun HallstatSettingsDialog(
                                     onValueChange = { pwPassword = it },
                                     label = { Text("Gateway Customer Password (last 5 of sticker)", fontSize = 11.sp) },
                                     visualTransformation = PasswordVisualTransformation(),
+                                    // Password keyboard type keeps the IME from learning or suggesting the secret
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        autoCorrectEnabled = false
+                                    ),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -579,6 +621,21 @@ fun HallstatSettingsDialog(
                                     value = pwProxyUrl,
                                     onValueChange = { pwProxyUrl = it },
                                     label = { Text("Proxy Base URL (e.g. http://192.168.0.20:8675 or :8787)", fontSize = 11.sp) },
+                                    supportingText = { Text("http:// is LAN-only. Remote proxies must use https://.", fontSize = 10.sp) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = pwCompanionToken,
+                                    onValueChange = { pwCompanionToken = it },
+                                    label = { Text("Companion API Token (optional)", fontSize = 11.sp) },
+                                    supportingText = { Text("Required when hallstat_server.py is bound to a LAN address.", fontSize = 10.sp) },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        autoCorrectEnabled = false
+                                    ),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -635,6 +692,7 @@ fun HallstatSettingsDialog(
                                 gatewayEmail = pwEmail,
                                 gatewayPassword = pwPassword,
                                 proxyBaseUrl = pwProxyUrl,
+                                companionApiToken = pwCompanionToken.trim(),
                                 showWallCharger = showWallCharger,
                                 wallConnectorHost = wallConnectorHost
                             )
@@ -662,6 +720,7 @@ fun HallstatSettingsDialog(
                                 OutlinedButton(
                                     onClick = {
                                         pwPassword = ""
+                                        pwCompanionToken = ""
                                         pwMode = PowerwallConnectionMode.DEMO
                                         onClearCredentials()
                                     },
@@ -681,6 +740,159 @@ fun HallstatSettingsDialog(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showPowerwallHelp) {
+        PowerwallSetupInstructionsDialog(
+            isPortrait = isPortrait,
+            onDismiss = { showPowerwallHelp = false }
+        )
+    }
+}
+
+@Composable
+private fun PowerwallSetupInstructionsDialog(
+    isPortrait: Boolean,
+    onDismiss: () -> Unit
+) {
+    val uriHandler = LocalUriHandler.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(if (isPortrait) 0.94f else 0.80f)
+                .fillMaxHeight(if (isPortrait) 0.82f else 0.86f),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Powerwall 2 & 3 Setup Guide",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Local Gateway, sticker password, and pypowerwall proxy instructions",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SetupGuideCard(
+                        title = "POWERWALL 2 / BACKUP GATEWAY 2",
+                        bullets = listOf(
+                            "Mode & IP" to "Select Local Gateway HTTPS (PW2/+). Tap Scan Network or enter your Gateway IP.",
+                            "Where to find the password" to "Open the hinged white Backup Gateway 2 door by hand (no tools, no exposed wiring). Read the QR sticker on the inside of the door and enter the last 5 characters of its password (or paste the full sticker password).",
+                            "First connection security" to "Hallstat pins the Gateway TLS certificate fingerprint on first connect (TOFU) and stores your password in hardware-backed Android Keystore."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "POWERWALL 3 (DIRECT STICKER PASSWORD)",
+                        bullets = listOf(
+                            "Safety notice" to "Do not unscrew the Powerwall 3 front cover yourself. Removing it exposes energized internal hardware.",
+                            "Where to get the password" to "Check your installer handover folder or commissioning PDF for a duplicate peel-off QR sticker (TeslaPW_xxxxxx and its password), or request it from your installer or Tesla Powerwall Support via the Tesla App (Support menu) with your system serial number.",
+                            "Leader unit & firmware" to "If Scan Network finds multiple units, test each IP because only the Leader accepts login. Newer Powerwall 3 firmware can block direct LAN REST reads (HTTP 403 or 404); if so, use Proxy mode below."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "POWERWALL 3 VIA PROXY (RECOMMENDED, NO STICKER)",
+                        bullets = listOf(
+                            "Install pypowerwall" to "Run pypowerwall on an always-on computer or Raspberry Pi on your home network: pip install pypowerwall, then pypowerwall setup using your Tesla account login.",
+                            "Configure Hallstat" to "Switch to pypowerwall / Proxy (PW3) mode and enter http://<host-ip>:8675 (LAN-only http://; use https:// for remote proxies).",
+                            "Companion server token" to "If using hallstat_server.py bound to a LAN address, paste the Companion API Token printed at startup (or set via HALLSTAT_TOKEN)."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "WALL CONNECTOR & TROUBLESHOOTING",
+                        bullets = listOf(
+                            "Gen 3 Wall Connector" to "No password is required. Tap Scan Network or enter its local IP to display live charging status from /api/1/vitals.",
+                            "HTTP 401 / HTTP 429" to "HTTP 401 means the password was rejected (use the sticker password, not your Tesla account password) or you targeted a Follower IP. On HTTP 429, wait 60 seconds before retrying.",
+                            "TLS certificate changed" to "If you replace your Gateway or reset its certificate, tap Clear Credentials in Powerwall & EV and reconnect."
+                        )
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ResourceLinkPill("pypowerwall Setup") {
+                            uriHandler.openUri("https://github.com/jasonacox/pypowerwall")
+                        }
+                        ResourceLinkPill("Tesla Powerwall Support") {
+                            uriHandler.openUri("https://www.tesla.com/support/energy/powerwall")
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupGuideCard(
+    title: String,
+    bullets: List<Pair<String, String>>
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            bullets.forEach { (heading, body) ->
+                InfoBullet(heading, body)
             }
         }
     }
@@ -964,6 +1176,159 @@ private fun LocationsSettingsTab(
             }
         }
     }
+
+    if (showPowerwallHelp) {
+        PowerwallSetupInstructionsDialog(
+            isPortrait = isPortrait,
+            onDismiss = { showPowerwallHelp = false }
+        )
+    }
+}
+
+@Composable
+private fun PowerwallSetupInstructionsDialog(
+    isPortrait: Boolean,
+    onDismiss: () -> Unit
+) {
+    val uriHandler = LocalUriHandler.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(if (isPortrait) 0.94f else 0.80f)
+                .fillMaxHeight(if (isPortrait) 0.82f else 0.86f),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Powerwall 2 & 3 Setup Guide",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Local Gateway, sticker password, and pypowerwall proxy instructions",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SetupGuideCard(
+                        title = "POWERWALL 2 / BACKUP GATEWAY 2",
+                        bullets = listOf(
+                            "Mode & IP" to "Select Local Gateway HTTPS (PW2/+). Tap Scan Network or enter your Gateway IP.",
+                            "Where to find the password" to "Open the hinged white Backup Gateway 2 door by hand (no tools, no exposed wiring). Read the QR sticker on the inside of the door and enter the last 5 characters of its password (or paste the full sticker password).",
+                            "First connection security" to "Hallstat pins the Gateway TLS certificate fingerprint on first connect (TOFU) and stores your password in hardware-backed Android Keystore."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "POWERWALL 3 (DIRECT STICKER PASSWORD)",
+                        bullets = listOf(
+                            "Safety notice" to "Do not unscrew the Powerwall 3 front cover yourself. Removing it exposes energized internal hardware.",
+                            "Where to get the password" to "Check your installer handover folder or commissioning PDF for a duplicate peel-off QR sticker (TeslaPW_xxxxxx and its password), or request it from your installer or Tesla Powerwall Support via the Tesla App (Support menu) with your system serial number.",
+                            "Leader unit & firmware" to "If Scan Network finds multiple units, test each IP because only the Leader accepts login. Newer Powerwall 3 firmware can block direct LAN REST reads (HTTP 403 or 404); if so, use Proxy mode below."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "POWERWALL 3 VIA PROXY (RECOMMENDED, NO STICKER)",
+                        bullets = listOf(
+                            "Install pypowerwall" to "Run pypowerwall on an always-on computer or Raspberry Pi on your home network: pip install pypowerwall, then pypowerwall setup using your Tesla account login.",
+                            "Configure Hallstat" to "Switch to pypowerwall / Proxy (PW3) mode and enter http://<host-ip>:8675 (LAN-only http://; use https:// for remote proxies).",
+                            "Companion server token" to "If using hallstat_server.py bound to a LAN address, paste the Companion API Token printed at startup (or set via HALLSTAT_TOKEN)."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "WALL CONNECTOR & TROUBLESHOOTING",
+                        bullets = listOf(
+                            "Gen 3 Wall Connector" to "No password is required. Tap Scan Network or enter its local IP to display live charging status from /api/1/vitals.",
+                            "HTTP 401 / HTTP 429" to "HTTP 401 means the password was rejected (use the sticker password, not your Tesla account password) or you targeted a Follower IP. On HTTP 429, wait 60 seconds before retrying.",
+                            "TLS certificate changed" to "If you replace your Gateway or reset its certificate, tap Clear Credentials in Powerwall & EV and reconnect."
+                        )
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ResourceLinkPill("pypowerwall Setup") {
+                            uriHandler.openUri("https://github.com/jasonacox/pypowerwall")
+                        }
+                        ResourceLinkPill("Tesla Powerwall Support") {
+                            uriHandler.openUri("https://www.tesla.com/support/energy/powerwall")
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupGuideCard(
+    title: String,
+    bullets: List<Pair<String, String>>
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            bullets.forEach { (heading, body) ->
+                InfoBullet(heading, body)
+            }
+        }
+    }
 }
 
 @Composable
@@ -1161,6 +1526,159 @@ fun LocationHazardsDialog(
                 ) {
                     Text("Close", fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+    }
+
+    if (showPowerwallHelp) {
+        PowerwallSetupInstructionsDialog(
+            isPortrait = isPortrait,
+            onDismiss = { showPowerwallHelp = false }
+        )
+    }
+}
+
+@Composable
+private fun PowerwallSetupInstructionsDialog(
+    isPortrait: Boolean,
+    onDismiss: () -> Unit
+) {
+    val uriHandler = LocalUriHandler.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(if (isPortrait) 0.94f else 0.80f)
+                .fillMaxHeight(if (isPortrait) 0.82f else 0.86f),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Powerwall 2 & 3 Setup Guide",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Local Gateway, sticker password, and pypowerwall proxy instructions",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SetupGuideCard(
+                        title = "POWERWALL 2 / BACKUP GATEWAY 2",
+                        bullets = listOf(
+                            "Mode & IP" to "Select Local Gateway HTTPS (PW2/+). Tap Scan Network or enter your Gateway IP.",
+                            "Where to find the password" to "Open the hinged white Backup Gateway 2 door by hand (no tools, no exposed wiring). Read the QR sticker on the inside of the door and enter the last 5 characters of its password (or paste the full sticker password).",
+                            "First connection security" to "Hallstat pins the Gateway TLS certificate fingerprint on first connect (TOFU) and stores your password in hardware-backed Android Keystore."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "POWERWALL 3 (DIRECT STICKER PASSWORD)",
+                        bullets = listOf(
+                            "Safety notice" to "Do not unscrew the Powerwall 3 front cover yourself. Removing it exposes energized internal hardware.",
+                            "Where to get the password" to "Check your installer handover folder or commissioning PDF for a duplicate peel-off QR sticker (TeslaPW_xxxxxx and its password), or request it from your installer or Tesla Powerwall Support via the Tesla App (Support menu) with your system serial number.",
+                            "Leader unit & firmware" to "If Scan Network finds multiple units, test each IP because only the Leader accepts login. Newer Powerwall 3 firmware can block direct LAN REST reads (HTTP 403 or 404); if so, use Proxy mode below."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "POWERWALL 3 VIA PROXY (RECOMMENDED, NO STICKER)",
+                        bullets = listOf(
+                            "Install pypowerwall" to "Run pypowerwall on an always-on computer or Raspberry Pi on your home network: pip install pypowerwall, then pypowerwall setup using your Tesla account login.",
+                            "Configure Hallstat" to "Switch to pypowerwall / Proxy (PW3) mode and enter http://<host-ip>:8675 (LAN-only http://; use https:// for remote proxies).",
+                            "Companion server token" to "If using hallstat_server.py bound to a LAN address, paste the Companion API Token printed at startup (or set via HALLSTAT_TOKEN)."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "WALL CONNECTOR & TROUBLESHOOTING",
+                        bullets = listOf(
+                            "Gen 3 Wall Connector" to "No password is required. Tap Scan Network or enter its local IP to display live charging status from /api/1/vitals.",
+                            "HTTP 401 / HTTP 429" to "HTTP 401 means the password was rejected (use the sticker password, not your Tesla account password) or you targeted a Follower IP. On HTTP 429, wait 60 seconds before retrying.",
+                            "TLS certificate changed" to "If you replace your Gateway or reset its certificate, tap Clear Credentials in Powerwall & EV and reconnect."
+                        )
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ResourceLinkPill("pypowerwall Setup") {
+                            uriHandler.openUri("https://github.com/jasonacox/pypowerwall")
+                        }
+                        ResourceLinkPill("Tesla Powerwall Support") {
+                            uriHandler.openUri("https://www.tesla.com/support/energy/powerwall")
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupGuideCard(
+    title: String,
+    bullets: List<Pair<String, String>>
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            bullets.forEach { (heading, body) ->
+                InfoBullet(heading, body)
             }
         }
     }
@@ -1411,6 +1929,159 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
                 ) {
                     Text("Close", fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+    }
+
+    if (showPowerwallHelp) {
+        PowerwallSetupInstructionsDialog(
+            isPortrait = isPortrait,
+            onDismiss = { showPowerwallHelp = false }
+        )
+    }
+}
+
+@Composable
+private fun PowerwallSetupInstructionsDialog(
+    isPortrait: Boolean,
+    onDismiss: () -> Unit
+) {
+    val uriHandler = LocalUriHandler.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(if (isPortrait) 0.94f else 0.80f)
+                .fillMaxHeight(if (isPortrait) 0.82f else 0.86f),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Powerwall 2 & 3 Setup Guide",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Local Gateway, sticker password, and pypowerwall proxy instructions",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SetupGuideCard(
+                        title = "POWERWALL 2 / BACKUP GATEWAY 2",
+                        bullets = listOf(
+                            "Mode & IP" to "Select Local Gateway HTTPS (PW2/+). Tap Scan Network or enter your Gateway IP.",
+                            "Where to find the password" to "Open the hinged white Backup Gateway 2 door by hand (no tools, no exposed wiring). Read the QR sticker on the inside of the door and enter the last 5 characters of its password (or paste the full sticker password).",
+                            "First connection security" to "Hallstat pins the Gateway TLS certificate fingerprint on first connect (TOFU) and stores your password in hardware-backed Android Keystore."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "POWERWALL 3 (DIRECT STICKER PASSWORD)",
+                        bullets = listOf(
+                            "Safety notice" to "Do not unscrew the Powerwall 3 front cover yourself. Removing it exposes energized internal hardware.",
+                            "Where to get the password" to "Check your installer handover folder or commissioning PDF for a duplicate peel-off QR sticker (TeslaPW_xxxxxx and its password), or request it from your installer or Tesla Powerwall Support via the Tesla App (Support menu) with your system serial number.",
+                            "Leader unit & firmware" to "If Scan Network finds multiple units, test each IP because only the Leader accepts login. Newer Powerwall 3 firmware can block direct LAN REST reads (HTTP 403 or 404); if so, use Proxy mode below."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "POWERWALL 3 VIA PROXY (RECOMMENDED, NO STICKER)",
+                        bullets = listOf(
+                            "Install pypowerwall" to "Run pypowerwall on an always-on computer or Raspberry Pi on your home network: pip install pypowerwall, then pypowerwall setup using your Tesla account login.",
+                            "Configure Hallstat" to "Switch to pypowerwall / Proxy (PW3) mode and enter http://<host-ip>:8675 (LAN-only http://; use https:// for remote proxies).",
+                            "Companion server token" to "If using hallstat_server.py bound to a LAN address, paste the Companion API Token printed at startup (or set via HALLSTAT_TOKEN)."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "WALL CONNECTOR & TROUBLESHOOTING",
+                        bullets = listOf(
+                            "Gen 3 Wall Connector" to "No password is required. Tap Scan Network or enter its local IP to display live charging status from /api/1/vitals.",
+                            "HTTP 401 / HTTP 429" to "HTTP 401 means the password was rejected (use the sticker password, not your Tesla account password) or you targeted a Follower IP. On HTTP 429, wait 60 seconds before retrying.",
+                            "TLS certificate changed" to "If you replace your Gateway or reset its certificate, tap Clear Credentials in Powerwall & EV and reconnect."
+                        )
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ResourceLinkPill("pypowerwall Setup") {
+                            uriHandler.openUri("https://github.com/jasonacox/pypowerwall")
+                        }
+                        ResourceLinkPill("Tesla Powerwall Support") {
+                            uriHandler.openUri("https://www.tesla.com/support/energy/powerwall")
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupGuideCard(
+    title: String,
+    bullets: List<Pair<String, String>>
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            bullets.forEach { (heading, body) ->
+                InfoBullet(heading, body)
             }
         }
     }

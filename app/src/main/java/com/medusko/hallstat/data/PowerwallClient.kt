@@ -19,10 +19,12 @@ import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 import kotlin.math.PI
@@ -61,7 +63,7 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         val raw = httpRequest(
             urlStr = "http://$host/api/1/vitals",
             method = "GET",
-            headers = mapOf("Accept" to "application/json")
+            headers = ACCEPT_JSON
         )
         if (!raw.isNullOrBlank()) {
             parseWallConnectorVitals(raw, host)?.let { return@withContext it }
@@ -88,41 +90,66 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         val lastStatusCode: Int = -1
     )
 
+    /** Gateway session cookies, bound to the host that issued them so they never leak elsewhere. */
+    @Volatile
     private var sessionCookies: String = ""
     @Volatile
-    private var activeTlsPinHost: String = ""
+    private var sessionCookiesHost: String = ""
     @Volatile
     private var tlsPinMismatchMessage: String? = null
+    @Volatile
+    private var loginBackoffHost: String = ""
+    @Volatile
+    private var loginBackoffUntilMs: Long = 0L
 
-    private val lanSslContext: SSLContext by lazy {
-        val trustManager = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-                val leaf = chain?.firstOrNull() ?: throw CertificateException("Missing peer TLS certificate")
-                val targetHost = activeTlsPinHost
-                if (targetHost.isBlank()) return
-                val fingerprint = sha256Hex(leaf.encoded)
-                val existingPin = prefs?.getGatewayTlsPin(targetHost).orEmpty()
-                if (existingPin.isNotEmpty() && existingPin != fingerprint) {
-                    val msg = "TLS certificate changed for $targetHost. Tap Clear Credentials in Settings if you replaced your Gateway."
-                    tlsPinMismatchMessage = msg
-                    throw CertificateException(msg)
+    /** In-memory pin store used when no preferences vault is available (unit tests). */
+    private val memoryPins = ConcurrentHashMap<String, String>()
+
+    /**
+     * One trust-on-first-use (TOFU) socket factory per LAN host. Each factory is bound to its own
+     * host, so concurrent Gateway, proxy, and Wall Connector requests can never verify against the
+     * wrong pin. Reusing the same factory instance also lets the platform connection pool keep
+     * TLS sessions alive between polls instead of performing a full handshake every refresh.
+     */
+    private val pinnedFactories = ConcurrentHashMap<String, SSLSocketFactory>()
+
+    private fun pinnedSocketFactory(pinHost: String): SSLSocketFactory =
+        pinnedFactories.getOrPut(pinHost) {
+            val trustManager = object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                    throw CertificateException("Client certificate authentication is not supported")
                 }
-                if (existingPin.isEmpty()) {
-                    prefs?.setGatewayTlsPin(targetHost, fingerprint)
+
+                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                    val leaf = chain?.firstOrNull() ?: throw CertificateException("Missing peer TLS certificate")
+                    val fingerprint = sha256Hex(leaf.encoded)
+                    val existingPin = prefs?.getTlsPin(pinHost) ?: memoryPins[pinHost].orEmpty()
+                    if (existingPin.isNotEmpty() && existingPin != fingerprint) {
+                        val msg = "TLS certificate changed for $pinHost. Tap Clear Credentials in Settings if you replaced this device."
+                        tlsPinMismatchMessage = msg
+                        throw CertificateException(msg)
+                    }
+                    if (existingPin.isEmpty()) {
+                        if (prefs != null) prefs.setTlsPin(pinHost, fingerprint) else memoryPins[pinHost] = fingerprint
+                    }
                 }
+
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
             }
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            SSLContext.getInstance("TLS").apply {
+                init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
+            }.socketFactory
         }
-        SSLContext.getInstance("TLS").apply {
-            init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
-        }
-    }
 
     fun resetSessionState() {
         sessionCookies = ""
-        activeTlsPinHost = ""
+        sessionCookiesHost = ""
         tlsPinMismatchMessage = null
+        loginBackoffHost = ""
+        loginBackoffUntilMs = 0L
+        memoryPins.clear()
+        // Dropping the factories also evicts their pooled keep-alive connections
+        pinnedFactories.clear()
     }
 
     private fun fetchLocalGatewayStats(config: PowerwallConfig): PowerwallStats {
@@ -142,21 +169,19 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
             )
         }
         tlsPinMismatchMessage = null
-        activeTlsPinHost = host.substringBefore(":").lowercase(Locale.US)
-        val allowSelfSigned = true
-        var token = prefs?.cachedGatewayToken.orEmpty()
-        var cookies = sessionCookies
+        val pinHost = host.substringBefore(":").lowercase(Locale.US)
+        var token = prefs?.getGatewayToken(pinHost).orEmpty()
+        var cookies = if (sessionCookiesHost == pinHost) sessionCookies else ""
         var lastCode = -1
 
         if (token.isBlank() && cookies.isBlank() && config.gatewayPassword.isNotBlank()) {
-            val login = loginLocalGateway(host, config.gatewayEmail, config.gatewayPassword, allowSelfSigned)
+            val login = loginWithBackoff(host, config.gatewayEmail, config.gatewayPassword, pinHost)
             lastCode = login.lastStatusCode
             if (login.token.isNotBlank() || login.cookies.isNotBlank()) {
                 token = login.token
                 cookies = login.cookies
-                prefs?.cachedGatewayToken = token
-                sessionCookies = cookies
-            } else if (lastCode == 401 || lastCode == 429 || lastCode == -1) {
+                rememberSession(pinHost, token, cookies)
+            } else if (lastCode == 401 || lastCode == 429 || lastCode == -1 || lastCode == LOGIN_BACKOFF_CODE) {
                 return errorStats(
                     mode = PowerwallConnectionMode.LOCAL_GATEWAY,
                     source = host,
@@ -165,20 +190,19 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
             }
         }
 
-        val firstTry = queryLocalGatewayEndpoints(host, token, cookies, allowSelfSigned)
+        val firstTry = queryLocalGatewayEndpoints(host, token, cookies, pinHost)
         if (firstTry.first != null) return firstTry.first!!
         lastCode = firstTry.second
 
         var loginSucceeded = token.isNotBlank() || cookies.isNotBlank()
         if ((lastCode == 401 || lastCode == 403) && config.gatewayPassword.isNotBlank()) {
-            val login = loginLocalGateway(host, config.gatewayEmail, config.gatewayPassword, allowSelfSigned)
+            val login = loginWithBackoff(host, config.gatewayEmail, config.gatewayPassword, pinHost)
             if (login.token.isNotBlank() || login.cookies.isNotBlank()) {
                 loginSucceeded = true
                 token = login.token
                 cookies = login.cookies
-                prefs?.cachedGatewayToken = token
-                sessionCookies = cookies
-                val retry = queryLocalGatewayEndpoints(host, token, cookies, allowSelfSigned)
+                rememberSession(pinHost, token, cookies)
+                val retry = queryLocalGatewayEndpoints(host, token, cookies, pinHost)
                 if (retry.first != null) return retry.first!!
                 lastCode = retry.second
             } else {
@@ -203,6 +227,32 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         )
     }
 
+    /**
+     * Wraps the Gateway login with a cool-down after a rejected password (HTTP 401/429), so a bad
+     * password does not hammer the Gateway every poll and trigger Tesla's login lockout.
+     */
+    private fun loginWithBackoff(host: String, email: String, password: String, pinHost: String): GatewaySession {
+        val now = System.currentTimeMillis()
+        if (loginBackoffHost == pinHost && now < loginBackoffUntilMs) {
+            return GatewaySession(lastStatusCode = LOGIN_BACKOFF_CODE)
+        }
+        val session = loginLocalGateway(host, email, password, pinHost)
+        val failed = session.token.isBlank() && session.cookies.isBlank()
+        if (failed && (session.lastStatusCode == 401 || session.lastStatusCode == 429)) {
+            loginBackoffHost = pinHost
+            loginBackoffUntilMs = now + LOGIN_BACKOFF_MS
+        } else if (!failed) {
+            loginBackoffUntilMs = 0L
+        }
+        return session
+    }
+
+    private fun rememberSession(pinHost: String, token: String, cookies: String) {
+        prefs?.setGatewayToken(pinHost, token)
+        sessionCookies = cookies
+        sessionCookiesHost = pinHost
+    }
+
     private fun diagnoseGatewayError(
         host: String,
         statusCode: Int,
@@ -210,6 +260,8 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         hasPassword: Boolean
     ): String {
         return when {
+            statusCode == LOGIN_BACKOFF_CODE ->
+                "Gateway $host rejected the last login. Hallstat pauses login attempts for 5 minutes to avoid a Tesla lockout. Update the password or tap Test Connection."
             statusCode == -1 ->
                 "No HTTPS response from $host:443. Check Wi-Fi subnet and Gateway IP."
             statusCode == 429 ->
@@ -231,7 +283,7 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         host: String,
         token: String,
         cookies: String,
-        allowSelfSigned: Boolean
+        pinHost: String
     ): Pair<PowerwallStats?, Int> {
         val headers = mutableMapOf("Accept" to "application/json")
         if (token.isNotBlank()) {
@@ -246,14 +298,14 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
             headers["Cookie"] = cookieHeader
         }
 
-        val soeResp = httpRequestDetailed("https://$host/api/system_status/soe", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
+        val soeResp = httpRequestDetailed("https://$host/api/system_status/soe", "GET", headers = headers, pinHost = pinHost)
         if (!soeResp.isSuccess || soeResp.body.isBlank()) return null to soeResp.code
 
-        val aggResp = httpRequestDetailed("https://$host/api/meters/aggregates", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
+        val aggResp = httpRequestDetailed("https://$host/api/meters/aggregates", "GET", headers = headers, pinHost = pinHost)
         if (!aggResp.isSuccess || aggResp.body.isBlank()) return null to aggResp.code
 
-        val gridResp = httpRequestDetailed("https://$host/api/system_status/grid_status", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
-        val opResp = httpRequestDetailed("https://$host/api/operation", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
+        val gridResp = httpRequestDetailed("https://$host/api/system_status/grid_status", "GET", headers = headers, pinHost = pinHost)
+        val opResp = httpRequestDetailed("https://$host/api/operation", "GET", headers = headers, pinHost = pinHost)
 
         val stats = parsePowerwallTelemetry(
             soeJson = soeResp.body,
@@ -270,7 +322,7 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         host: String,
         email: String,
         password: String,
-        allowSelfSigned: Boolean
+        pinHost: String
     ): GatewaySession {
         val trimmed = password.trim()
         val candidates = if (trimmed.length > 5) {
@@ -291,7 +343,7 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
                 method = "POST",
                 body = payload.toString(),
                 headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
-                allowSelfSignedLan = allowSelfSigned
+                pinHost = pinHost
             )
             lastCode = resp.code
             if (resp.isSuccess) {
@@ -310,40 +362,58 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
     }
 
     private fun fetchProxyStats(config: PowerwallConfig): PowerwallStats {
-        val baseUrl = config.proxyBaseUrl.trim().trimEnd('/')
-        if (baseUrl.isBlank()) {
+        val rawBase = config.proxyBaseUrl.trim()
+        if (rawBase.isBlank()) {
             return errorStats(
                 mode = PowerwallConnectionMode.PYPOWERWALL_PROXY,
                 source = "Proxy Not Configured",
                 message = "Enter your pypowerwall or Hallstat companion server URL in Settings."
             )
         }
-
-        val allowSelfSigned = isPrivateLanHost(baseUrl.removePrefix("https://").removePrefix("http://"))
-        if (allowSelfSigned) {
-            activeTlsPinHost = ""
+        val target = parseProxyBaseUrl(rawBase)
+            ?: return errorStats(
+                mode = PowerwallConnectionMode.PYPOWERWALL_PROXY,
+                source = "Invalid Proxy URL",
+                message = "Proxy URL must look like http://192.168.0.20:8675 (no credentials, query strings, or fragments)."
+            )
+        if (!target.isHttps && !target.isLan) {
+            return errorStats(
+                mode = PowerwallConnectionMode.PYPOWERWALL_PROXY,
+                source = "Blocked Cleartext Proxy",
+                message = "Cleartext http:// is only allowed for private LAN proxies. Use https:// for remote proxies."
+            )
         }
+        val baseUrl = target.baseUrl
+        // Self-signed LAN proxies are pinned (TOFU) per host:port. Public HTTPS uses system CAs.
+        val pinHost = if (target.isHttps && target.isLan) target.hostPort else null
 
-        // Try Hallstat companion unified endpoint first
+        // Try Hallstat companion unified endpoint first. The companion requires X-Hallstat (forces a
+        // CORS preflight for browsers) and, when bound to a LAN address, a shared API token.
+        val companionHeaders = buildMap {
+            put("Accept", "application/json")
+            put("X-Hallstat", "1")
+            val token = config.companionApiToken.trim()
+            if (token.isNotEmpty() && token.none { it == '\r' || it == '\n' }) put("X-Hallstat-Token", token)
+        }
         val unifiedRaw = httpRequest(
             urlStr = "$baseUrl/api/powerwall/status",
             method = "GET",
-            headers = mapOf("Accept" to "application/json"),
-            allowSelfSignedLan = allowSelfSigned
+            headers = companionHeaders,
+            pinHost = pinHost
         )
         if (!unifiedRaw.isNullOrBlank()) {
             parseUnifiedProxyJson(unifiedRaw, baseUrl)?.let { return it }
         }
 
         // Next try standard pypowerwall endpoints (/soe + /aggregates)
-        val soe = httpRequest("$baseUrl/soe", "GET", allowSelfSignedLan = allowSelfSigned)
-            ?: httpRequest("$baseUrl/api/system_status/soe", "GET", allowSelfSignedLan = allowSelfSigned)
-        val aggregates = httpRequest("$baseUrl/aggregates", "GET", allowSelfSignedLan = allowSelfSigned)
-            ?: httpRequest("$baseUrl/api/meters/aggregates", "GET", allowSelfSignedLan = allowSelfSigned)
+        val soe = httpRequest("$baseUrl/soe", "GET", headers = ACCEPT_JSON, pinHost = pinHost)
+            ?: httpRequest("$baseUrl/api/system_status/soe", "GET", headers = ACCEPT_JSON, pinHost = pinHost)
+        val aggregates = httpRequest("$baseUrl/aggregates", "GET", headers = ACCEPT_JSON, pinHost = pinHost)
+            ?: httpRequest("$baseUrl/api/meters/aggregates", "GET", headers = ACCEPT_JSON, pinHost = pinHost)
 
         if (soe != null && aggregates != null) {
-            val grid = httpRequest("$baseUrl/api/system_status/grid_status", "GET", allowSelfSignedLan = allowSelfSigned)
-            val operation = httpRequest("$baseUrl/api/operation", "GET", allowSelfSignedLan = allowSelfSigned)
+            val grid = httpRequest("$baseUrl/api/system_status/grid_status", "GET", headers = ACCEPT_JSON, pinHost = pinHost)
+            val operation = httpRequest("$baseUrl/api/operation", "GET", headers = ACCEPT_JSON, pinHost = pinHost)
             parsePowerwallTelemetry(
                 soeJson = soe,
                 aggregatesJson = aggregates,
@@ -357,7 +427,7 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         return errorStats(
             mode = PowerwallConnectionMode.PYPOWERWALL_PROXY,
             source = baseUrl,
-            message = "Unable to fetch Powerwall data from $baseUrl."
+            message = tlsPinMismatchMessage ?: "Unable to fetch Powerwall data from $baseUrl."
         )
     }
 
@@ -386,9 +456,9 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         method: String,
         body: String? = null,
         headers: Map<String, String> = emptyMap(),
-        allowSelfSignedLan: Boolean = false
+        pinHost: String? = null
     ): String? {
-        val resp = httpRequestDetailed(urlStr, method, body, headers, allowSelfSignedLan)
+        val resp = httpRequestDetailed(urlStr, method, body, headers, pinHost)
         return if (resp.isSuccess) resp.body else null
     }
 
@@ -397,7 +467,7 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         method: String,
         body: String? = null,
         headers: Map<String, String> = emptyMap(),
-        allowSelfSignedLan: Boolean = false
+        pinHost: String? = null
     ): HttpResponse {
         var conn: HttpURLConnection? = null
         return try {
@@ -407,13 +477,16 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
                 connectTimeout = 5000
                 readTimeout = 5000
                 doInput = true
+                useCaches = false
+                // Never follow redirects: a LAN device must not bounce auth headers or cookies elsewhere
+                instanceFollowRedirects = false
                 setRequestProperty("Accept-Encoding", "gzip")
                 headers.forEach { (k, v) -> setRequestProperty(k, v) }
             }
 
-            if (conn is HttpsURLConnection && allowSelfSignedLan) {
-                conn.sslSocketFactory = lanSslContext.socketFactory
-                conn.hostnameVerifier = HostnameVerifier { hostname, _ -> isPrivateLanHost(hostname) }
+            if (conn is HttpsURLConnection && pinHost != null) {
+                conn.sslSocketFactory = pinnedSocketFactory(pinHost)
+                conn.hostnameVerifier = LAN_HOSTNAME_VERIFIER
             }
 
             if (body != null && (method == "POST" || method == "PUT")) {
@@ -441,17 +514,65 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
             } else {
                 ""
             }
+            // Body stream is fully consumed and closed by readBoundedUtf8. We intentionally skip
+            // disconnect() on success so the socket (and TLS session) returns to the keep-alive pool.
             HttpResponse(code = code, body = text, cookies = cookies)
         } catch (_: Exception) {
-            HttpResponse(code = -1, body = "")
-        } finally {
             conn?.disconnect()
+            HttpResponse(code = -1, body = "")
         }
     }
 
+    data class ProxyTarget(
+        val baseUrl: String,
+        val hostPort: String,
+        val isHttps: Boolean,
+        val isLan: Boolean
+    )
+
     companion object {
         const val MAX_RESPONSE_CHARS = 512 * 1024
+        private const val LOGIN_BACKOFF_CODE = -2
+        private const val LOGIN_BACKOFF_MS = 5L * 60L * 1000L
         private val MDNS_LOCAL_REGEX = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.local$")
+        private val PUBLIC_HOST_REGEX = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*$")
+        private val ACCEPT_JSON = mapOf("Accept" to "application/json")
+        private val HEX = "0123456789abcdef".toCharArray()
+        private val LAN_HOSTNAME_VERIFIER = HostnameVerifier { hostname, _ -> isPrivateLanHost(hostname) }
+
+        /**
+         * Validates a user-entered proxy base URL. Only http/https with a plain host[:port] and an
+         * optional path are accepted. Missing schemes default to http:// (LAN pypowerwall default).
+         */
+        fun parseProxyBaseUrl(raw: String): ProxyTarget? {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return null
+            val lower = trimmed.lowercase(Locale.US)
+            val (isHttps, rest) = when {
+                lower.startsWith("https://") -> true to trimmed.substring(8)
+                lower.startsWith("http://") -> false to trimmed.substring(7)
+                lower.contains("://") -> return null
+                else -> false to trimmed
+            }
+            if (rest.isEmpty() || rest.any { it == '@' || it == '\\' || it == '?' || it == '#' || it.isWhitespace() }) {
+                return null
+            }
+            val hostPort = rest.substringBefore('/').lowercase(Locale.US)
+            val path = rest.substring(hostPort.length)
+            val host = hostPort.substringBefore(':')
+            if (host.isEmpty() || !PUBLIC_HOST_REGEX.matches(host)) return null
+            if (hostPort.contains(':')) {
+                val port = hostPort.substringAfter(':').toIntOrNull() ?: return null
+                if (port !in 1..65535) return null
+            }
+            val scheme = if (isHttps) "https" else "http"
+            return ProxyTarget(
+                baseUrl = "$scheme://$hostPort$path",
+                hostPort = hostPort,
+                isHttps = isHttps,
+                isLan = isPrivateLanHost(hostPort)
+            )
+        }
 
         fun readBoundedUtf8(stream: java.io.InputStream, maxChars: Int = MAX_RESPONSE_CHARS): String {
             BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
@@ -469,11 +590,13 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
 
         fun sha256Hex(bytes: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-            val sb = StringBuilder(digest.size * 2)
-            for (b in digest) {
-                sb.append(String.format(Locale.US, "%02x", b))
+            val out = CharArray(digest.size * 2)
+            for (i in digest.indices) {
+                val v = digest[i].toInt() and 0xFF
+                out[i * 2] = HEX[v ushr 4]
+                out[i * 2 + 1] = HEX[v and 0x0F]
             }
-            return sb.toString()
+            return String(out)
         }
 
         fun normalizeHost(raw: String): String {

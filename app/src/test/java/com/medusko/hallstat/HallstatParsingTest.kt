@@ -245,4 +245,45 @@ class HallstatParsingTest {
         assertEquals(58, aqi.usAqi)
         assertEquals("Moderate", aqi.categoryLabel)
     }
+
+    @Test
+    fun parseProxyBaseUrl_enforcesSchemeAndHostRules() {
+        val lan = PowerwallClient.parseProxyBaseUrl("http://192.168.0.20:8675/")
+        requireNotNull(lan)
+        assertEquals("http://192.168.0.20:8675", lan.baseUrl)
+        assertEquals("192.168.0.20:8675", lan.hostPort)
+        assertTrue(lan.isLan)
+        assertFalse(lan.isHttps)
+
+        val bare = PowerwallClient.parseProxyBaseUrl("pw.local:8675")
+        requireNotNull(bare)
+        assertEquals("http://pw.local:8675", bare.baseUrl)
+
+        val remote = PowerwallClient.parseProxyBaseUrl("HTTPS://Proxy.Example.com/pw")
+        requireNotNull(remote)
+        assertTrue(remote.isHttps)
+        assertFalse(remote.isLan)
+        assertEquals("https://proxy.example.com/pw", remote.baseUrl)
+
+        assertEquals(null, PowerwallClient.parseProxyBaseUrl("http://user:pw@192.168.0.20"))
+        assertEquals(null, PowerwallClient.parseProxyBaseUrl("http://192.168.0.20/?x=1"))
+        assertEquals(null, PowerwallClient.parseProxyBaseUrl("ftp://192.168.0.20"))
+        assertEquals(null, PowerwallClient.parseProxyBaseUrl("http://192.168.0.20:99999"))
+        assertEquals(null, PowerwallClient.parseProxyBaseUrl("http://bad host"))
+    }
+
+    @Test
+    fun normalizeKeyHost_bindsPinsAndTokensPerHost() {
+        assertEquals("192.168.0.55", HallstatPreferences.normalizeKeyHost(" https://192.168.0.55:443/ "))
+        assertEquals("192.168.0.20:8675", HallstatPreferences.normalizeKeyHost("http://192.168.0.20:8675/api"))
+        assertEquals("pw.local", HallstatPreferences.normalizeKeyHost("PW.local"))
+    }
+
+    @Test
+    fun sha256Hex_matchesKnownVector() {
+        assertEquals(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            PowerwallClient.sha256Hex("abc".toByteArray())
+        )
+    }
 }

@@ -85,4 +85,88 @@ final class HallstatKitTests: XCTestCase {
         XCTAssertEqual(HallstatPrivacy.gridKey(lat: 37.7749, lon: -122.4194, approximate: true), "37.77,-122.42")
         XCTAssertEqual(HallstatPrivacy.gridKey(lat: 37.7749, lon: -122.4194, approximate: false), "37.7749,-122.4194")
     }
+
+    func testProxyBaseUrlValidation() {
+        XCTAssertNil(HallstatEnergyParser.proxyBaseUrlError("http://192.168.0.20:8675"))
+        XCTAssertNil(HallstatEnergyParser.proxyBaseUrlError("http://pypowerwall.local:8675/"))
+        XCTAssertNil(HallstatEnergyParser.proxyBaseUrlError("https://10.0.0.5:8443"))
+        XCTAssertNil(HallstatEnergyParser.proxyBaseUrlError("https://proxy.example.com/pw"))
+
+        XCTAssertNotNil(HallstatEnergyParser.proxyBaseUrlError(""))
+        XCTAssertNotNil(HallstatEnergyParser.proxyBaseUrlError("http://proxy.example.com:8675"))
+        XCTAssertNotNil(HallstatEnergyParser.proxyBaseUrlError("ftp://192.168.0.20"))
+        XCTAssertNotNil(HallstatEnergyParser.proxyBaseUrlError("192.168.0.20:8675"))
+        XCTAssertNotNil(HallstatEnergyParser.proxyBaseUrlError("http://user:pw@192.168.0.20:8675"))
+        XCTAssertNotNil(HallstatEnergyParser.proxyBaseUrlError("http://192.168.0.20:8675/?x=1"))
+        XCTAssertNotNil(HallstatEnergyParser.proxyBaseUrlError("http://192.168.0.20:8675/#frag"))
+        XCTAssertNotNil(HallstatEnergyParser.proxyBaseUrlError("http://8.8.8.8"))
+
+        XCTAssertEqual(
+            HallstatEnergyParser.validatedProxyBaseUrl("http://192.168.0.20:8675/")?.absoluteString,
+            "http://192.168.0.20:8675"
+        )
+        XCTAssertEqual(
+            HallstatEnergyParser.validatedProxyBaseUrl("HTTPS://Proxy.Example.com/pw/")?.absoluteString,
+            "https://proxy.example.com/pw"
+        )
+        XCTAssertNil(HallstatEnergyParser.validatedProxyBaseUrl("http://proxy.example.com"))
+    }
+
+    private func makeStore(seed: [String: String] = [:]) -> (HallstatStore, HallstatInMemorySecureStorage) {
+        let suite = "hallstat.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let secure = HallstatInMemorySecureStorage(seed: seed)
+        return (HallstatStore(defaults: defaults, secureStorage: secure), secure)
+    }
+
+    func testTlsPinMapNeverOverwritesExistingPin() {
+        let (store, _) = makeStore()
+        XCTAssertEqual(HallstatStore.tlsPinKey(host: "192.168.0.55", port: 443), "192.168.0.55")
+        XCTAssertEqual(HallstatStore.tlsPinKey(host: "10.0.0.5", port: 8443), "10.0.0.5:8443")
+
+        XCTAssertEqual(store.pinTlsIfAbsent("AA11", for: "192.168.0.55"), .pinned)
+        XCTAssertEqual(store.pinTlsIfAbsent("aa11", for: "192.168.0.55"), .matched)
+        XCTAssertEqual(store.pinTlsIfAbsent("bb22", for: "192.168.0.55"), .mismatch)
+        XCTAssertEqual(store.gatewayTlsPin(for: "192.168.0.55"), "aa11")
+
+        XCTAssertEqual(store.pinTlsIfAbsent("cc33", for: "10.0.0.5:8443"), .pinned)
+        XCTAssertEqual(store.gatewayTlsPin(for: "10.0.0.5:8443"), "cc33")
+        XCTAssertEqual(store.gatewayTlsPin(for: "192.168.0.55"), "aa11")
+        XCTAssertEqual(store.tlsPins().count, 2)
+    }
+
+    func testLegacyPinMigratesIntoMap() {
+        let (store, secure) = makeStore(seed: [
+            "pw_tls_pin_host": "192.168.0.55",
+            "pw_tls_pin": "DEADBEEF",
+            "pw_token": "legacy-token"
+        ])
+        XCTAssertEqual(store.gatewayTlsPin(for: "192.168.0.55"), "deadbeef")
+        XCTAssertNil(secure.read(account: "pw_tls_pin_host"))
+        XCTAssertNil(secure.read(account: "pw_tls_pin"))
+        XCTAssertNil(secure.read(account: "pw_token"))
+        XCTAssertNotNil(secure.read(account: "pw_tls_pins"))
+    }
+
+    func testGatewayTokensAreHostScopedAndClearedWithCredentials() {
+        let (store, secure) = makeStore()
+        store.setCachedGatewayToken("tok-a", for: "192.168.0.55")
+        store.setCachedGatewayToken("tok-b", for: "192.168.0.56")
+        XCTAssertEqual(store.cachedGatewayToken(for: "192.168.0.55"), "tok-a")
+        XCTAssertEqual(store.cachedGatewayToken(for: "192.168.0.56"), "tok-b")
+        XCTAssertEqual(store.cachedGatewayToken(for: "192.168.0.57"), "")
+
+        store.pinTlsIfAbsent("aa11", for: "192.168.0.55")
+        store.clearPowerwallCredentials()
+        XCTAssertEqual(store.cachedGatewayToken(for: "192.168.0.55"), "")
+        XCTAssertEqual(store.cachedGatewayToken(for: "192.168.0.56"), "")
+        XCTAssertTrue(store.tlsPins().isEmpty)
+        XCTAssertTrue(secure.allAccounts().isEmpty)
+    }
+
+    func testIpFallbackIsOptInByDefault() {
+        let (store, _) = makeStore()
+        XCTAssertFalse(store.allowIpFallback)
+    }
 }

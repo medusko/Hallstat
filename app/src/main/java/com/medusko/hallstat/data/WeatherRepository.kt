@@ -33,9 +33,15 @@ import java.util.zip.GZIPInputStream
 
 class WeatherRepository(private val context: Context?) {
 
-    private var cachedGeocodeKey: String = ""
-    private var cachedGeocodeResult: Pair<String, String>? = null
-    private var cachedGeocodeTimestampMs: Long = 0L
+    private data class GeocodeCacheEntry(val key: String, val result: Pair<String, String>, val timestampMs: Long)
+    private data class IpLocationCacheEntry(val slot: LocationSlot, val approximate: Boolean, val timestampMs: Long)
+
+    @Volatile
+    private var geocodeCache: GeocodeCacheEntry? = null
+
+    /** IP geolocation is cached so the public IP is shared with geojs.io at most once per hour. */
+    @Volatile
+    private var ipLocationCache: IpLocationCacheEntry? = null
 
     @SuppressLint("MissingPermission")
     suspend fun resolveCurrentLocation(
@@ -62,7 +68,13 @@ class WeatherRepository(private val context: Context?) {
         }
 
         if (allowIpFallback) {
-            // IP geolocation fallback when GPS permission is declined or unavailable
+            // IP geolocation fallback when location permission is declined or unavailable (opt-in)
+            val cachedIp = ipLocationCache
+            if (cachedIp != null && cachedIp.approximate == approximatePrivacy &&
+                System.currentTimeMillis() - cachedIp.timestampMs < IP_LOCATION_CACHE_TTL_MS
+            ) {
+                return@withContext cachedIp.slot
+            }
             try {
                 val json = httpGet("https://get.geojs.io/v1/ip/geo.json")
                 val obj = JSONObject(json)
@@ -73,7 +85,7 @@ class WeatherRepository(private val context: Context?) {
                 val countryCode = obj.optString("country_code", "")
                 val regionLabel = listOf(region, countryCode).filter { it.isNotBlank() }.joinToString(", ")
                 if (rawLat != null && rawLon != null) {
-                    return@withContext LocationSlot(
+                    val slot = LocationSlot(
                         id = HallstatDefaults.CURRENT_LOCATION_ID,
                         isCurrentLocation = true,
                         name = city,
@@ -81,6 +93,8 @@ class WeatherRepository(private val context: Context?) {
                         latitude = HallstatPrivacy.roundCoord(rawLat, approximatePrivacy),
                         longitude = HallstatPrivacy.roundCoord(rawLon, approximatePrivacy)
                     )
+                    ipLocationCache = IpLocationCacheEntry(slot, approximatePrivacy, System.currentTimeMillis())
+                    return@withContext slot
                 }
             } catch (_: Exception) {
             }
@@ -233,9 +247,9 @@ class WeatherRepository(private val context: Context?) {
     private fun reverseGeocode(lat: Double, lon: Double, approximatePrivacy: Boolean): Pair<String, String> {
         val key = HallstatPrivacy.gridKey(lat, lon, approximatePrivacy)
         val now = System.currentTimeMillis()
-        val cached = cachedGeocodeResult
-        if (cached != null && cachedGeocodeKey == key && (now - cachedGeocodeTimestampMs) < GEOCODE_CACHE_TTL_MS) {
-            return cached
+        val cached = geocodeCache
+        if (cached != null && cached.key == key && (now - cached.timestampMs) < GEOCODE_CACHE_TTL_MS) {
+            return cached.result
         }
         val latStr = HallstatPrivacy.formatCoord(lat, approximatePrivacy)
         val lonStr = HallstatPrivacy.formatCoord(lon, approximatePrivacy)
@@ -247,9 +261,7 @@ class WeatherRepository(private val context: Context?) {
             val country = obj.optString("countryCode", "")
             val region = listOf(state, country).filter { it.isNotBlank() }.joinToString(", ")
             val result = city to region
-            cachedGeocodeKey = key
-            cachedGeocodeResult = result
-            cachedGeocodeTimestampMs = now
+            geocodeCache = GeocodeCacheEntry(key, result, now)
             result
         } catch (_: Exception) {
             "Current Location" to "$latStr, $lonStr"
@@ -282,10 +294,14 @@ class WeatherRepository(private val context: Context?) {
             requestMethod = "GET"
             connectTimeout = 8000
             readTimeout = 8000
+            useCaches = false
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Accept-Encoding", "gzip")
             setRequestProperty("User-Agent", "Hallstat/1.0-beta (https://medusko.com; support@medusko.com)")
         }
+        // The body stream is consumed and closed by readBoundedUtf8. Skipping disconnect() on
+        // success returns the socket to the keep-alive pool, so the ~15 HTTPS requests per weather
+        // refresh reuse a handful of TLS sessions instead of a fresh handshake each.
         return try {
             val code = conn.responseCode
             val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -300,13 +316,15 @@ class WeatherRepository(private val context: Context?) {
                 throw IllegalStateException("HTTP $code from weather service")
             }
             body
-        } finally {
+        } catch (e: Exception) {
             conn.disconnect()
+            throw e
         }
     }
 
     companion object {
         private const val GEOCODE_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+        private const val IP_LOCATION_CACHE_TTL_MS = 60L * 60L * 1000L
         private val FMT_ISO_TIME_12: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
         private val FMT_ISO_HOUR_12: DateTimeFormatter = DateTimeFormatter.ofPattern("h a", Locale.US)
         private val FMT_SHORT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)

@@ -269,6 +269,7 @@ data class PowerwallConfig(
     val gatewayEmail: String = "",
     val gatewayPassword: String = "",
     val proxyBaseUrl: String = "",
+    val companionApiToken: String = "",
     val showWallCharger: Boolean = true,
     val wallConnectorHost: String = HallstatDefaults.DEFAULT_WALL_CONNECTOR_HOST
 )
