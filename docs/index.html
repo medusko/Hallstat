@@ -101,9 +101,11 @@
                 <h1 id="heroCity" class="hero-city">Detecting...</h1>
                 <span id="heroHazardBadge" class="hazard-pill hidden"></span>
               </div>
-              <div id="heroSubtitle" class="hero-subtitle">Current Location</div>
+              <div class="hero-subtitle-row">
+                <span id="heroSubtitle" class="hero-subtitle">Current Location</span>
+                <span id="heroAqiBadge" class="aqi-pill hidden"></span>
+              </div>
               <div id="heroRemoteTime" class="hero-remote-time hidden"></div>
-              <span id="heroAqiBadge" class="aqi-pill hidden"></span>
             </div>
             <div class="hero-right">
               <span id="heroIcon" class="hero-icon"></span>
@@ -143,8 +145,13 @@
           </div>
 
           <div class="pw-capacity-hero">
-            <span class="pw-bolt-badge" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>
+            <span id="pwBatteryHeroIcon" class="pw-battery-hero-ico" aria-hidden="true">
+              <svg viewBox="0 0 36 20" width="34" height="20" fill="none">
+                <rect x="1.5" y="2.5" width="29" height="15" rx="4" stroke="currentColor" stroke-width="2.2"/>
+                <rect x="4.5" y="5.5" width="23" height="9" rx="2" fill="currentColor" fill-opacity="0.32"/>
+                <path d="M32.5 7v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+                <path id="pwHeroBoltPath" d="M17.5 4.2L12.8 10.4h3.4l-1.1 5.4 5.1-6.4h-3.4l.7-5.2z" fill="currentColor"/>
+              </svg>
             </span>
             <span id="pwPercent" class="pw-percent">--%</span>
           </div>
