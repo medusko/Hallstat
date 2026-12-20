@@ -1,6 +1,13 @@
 package com.medusko.hallstat.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -36,6 +43,7 @@ import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Brightness2
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DragIndicator
@@ -73,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -80,14 +89,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,6 +117,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.medusko.hallstat.model.DailyForecastItem
+import com.medusko.hallstat.model.HallstatDefaults
 import com.medusko.hallstat.model.HazardSeverity
 import com.medusko.hallstat.model.HourlyForecastItem
 import com.medusko.hallstat.model.LocationSlot
@@ -106,6 +126,7 @@ import com.medusko.hallstat.model.PowerwallActivityState
 import com.medusko.hallstat.model.PowerwallConnectionMode
 import com.medusko.hallstat.model.PowerwallStats
 import com.medusko.hallstat.model.TempUnit
+import com.medusko.hallstat.model.ThemeMode
 import com.medusko.hallstat.model.WallConnectorStats
 import com.medusko.hallstat.model.WeatherMetricToggles
 import com.medusko.hallstat.ui.components.weatherVisualForCode
@@ -124,8 +145,10 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private val EvTealDark = Color(0xFF2DD4BF)
 private val EvTealLight = Color(0xFF0D9488)
@@ -152,10 +175,12 @@ fun HallstatScreen(
     onOpenAbout: () -> Unit
 ) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
+    var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             now = LocalDateTime.now()
-            val rem = 60_000L - (System.currentTimeMillis() % 60_000L)
+            nowEpochMs = System.currentTimeMillis()
+            val rem = 60_000L - (nowEpochMs % 60_000L)
             delay(rem.coerceIn(500L, 60_050L) + 50L)
         }
     }
@@ -188,6 +213,7 @@ fun HallstatScreen(
                         powerwallMode = state.powerwallConfig.mode,
                         powerwallHasError = state.powerwallStats.errorMessage != null,
                         tempUnit = state.tempUnit,
+                        themeMode = state.themeMode,
                         isDarkTheme = isDarkTheme,
                         isRefreshing = state.isRefreshing,
                         onToggleUnit = onToggleUnit,
@@ -214,6 +240,7 @@ fun HallstatScreen(
                         isDarkTheme = isDarkTheme,
                         timeText = timeText,
                         dateText = dateText,
+                        nowEpochMs = nowEpochMs,
                         textScale = textScale,
                         onLocationTapped = onLocationTapped,
                         onOpenHazards = onOpenHazards,
@@ -221,7 +248,7 @@ fun HallstatScreen(
                         onOpenSettings = onOpenSettings
                     )
                 } else {
-                    // Symmetrical Three-Pillar Landscape Layout (26% / 48% / 26%)
+                    // Three-Pillar Landscape Layout (20% / 60% / 20%)
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -230,7 +257,7 @@ fun HallstatScreen(
                     ) {
                         LocationsPillar(
                             modifier = Modifier
-                                .weight(0.26f)
+                                .weight(0.20f)
                                 .fillMaxHeight(),
                             locations = state.locations,
                             weatherById = state.weatherById,
@@ -246,10 +273,11 @@ fun HallstatScreen(
 
                         WeatherCenterPillar(
                             modifier = Modifier
-                                .weight(0.48f)
+                                .weight(0.60f)
                                 .fillMaxHeight(),
                             location = state.activeLocation,
                             weather = state.activeWeather,
+                            referenceWeather = state.weatherById[HallstatDefaults.CURRENT_LOCATION_ID],
                             tempUnit = state.tempUnit,
                             metricToggles = state.metricToggles,
                             use24HourTime = state.use24HourTime,
@@ -257,6 +285,7 @@ fun HallstatScreen(
                             showEmbeddedClock = state.isFullScreenMode,
                             timeText = timeText,
                             dateText = dateText,
+                            nowEpochMs = nowEpochMs,
                             isPortraitMode = false,
                             textScale = textScale,
                             onOpenHazards = onOpenHazards,
@@ -265,7 +294,7 @@ fun HallstatScreen(
 
                         PowerwallPillar(
                             modifier = Modifier
-                                .weight(0.26f)
+                                .weight(0.20f)
                                 .fillMaxHeight(),
                             stats = state.powerwallStats,
                             wallConnector = state.wallConnectorStats,
@@ -299,21 +328,51 @@ fun HallstatScreen(
                             .padding(top = 8.dp, end = 10.dp)
                     ) {
                         if (!state.showFullScreenDrawer) {
-                            Surface(
-                                shape = RoundedCornerShape(9.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clickable { onSetDrawerOpen(true) }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Menu,
-                                        contentDescription = "Open controls drawer",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clickable { onRefreshAll() }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (state.isRefreshing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(15.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = "Refresh dashboard",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clickable { onSetDrawerOpen(true) }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Menu,
+                                            contentDescription = "Open controls drawer",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -321,6 +380,7 @@ fun HallstatScreen(
                                 powerwallMode = state.powerwallConfig.mode,
                                 powerwallHasError = state.powerwallStats.errorMessage != null,
                                 tempUnit = state.tempUnit,
+                                themeMode = state.themeMode,
                                 isDarkTheme = isDarkTheme,
                                 isRefreshing = state.isRefreshing,
                                 onClose = { onSetDrawerOpen(false) },
@@ -368,6 +428,7 @@ private fun FullScreenControlDrawer(
     powerwallMode: PowerwallConnectionMode,
     powerwallHasError: Boolean,
     tempUnit: TempUnit,
+    themeMode: ThemeMode,
     isDarkTheme: Boolean,
     isRefreshing: Boolean,
     onClose: () -> Unit,
@@ -435,9 +496,21 @@ private fun FullScreenControlDrawer(
                 DrawerActionRow(Icons.Rounded.Thermostat, "Units (${tempUnit.symbol})", onToggleUnit)
                 DrawerActionRow(Icons.Rounded.Refresh, if (isRefreshing) "Refreshing..." else "Refresh Now", onRefresh)
                 DrawerActionRow(Icons.Rounded.ScreenRotation, "Flip Orientation", onToggleOrientation)
+                val nextThemeIcon = when (themeMode) {
+                    ThemeMode.DARK -> Icons.Rounded.Brightness2
+                    ThemeMode.BLACK -> Icons.Rounded.LightMode
+                    ThemeMode.LIGHT -> Icons.Rounded.DarkMode
+                    ThemeMode.SYSTEM -> Icons.Rounded.Brightness2
+                }
+                val nextThemeLabel = when (themeMode) {
+                    ThemeMode.DARK -> "Black Theme (OLED)"
+                    ThemeMode.BLACK -> "Light Theme"
+                    ThemeMode.LIGHT -> "Dark Theme"
+                    ThemeMode.SYSTEM -> "Black Theme (OLED)"
+                }
                 DrawerActionRow(
-                    if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                    if (isDarkTheme) "Light Theme" else "Dark Theme",
+                    nextThemeIcon,
+                    nextThemeLabel,
                     onToggleTheme
                 )
                 DrawerActionRow(Icons.Rounded.LocationOn, "Locations", onOpenLocationsSettings)
@@ -486,6 +559,7 @@ private fun HallstatPortraitLayout(
     isDarkTheme: Boolean,
     timeText: String,
     dateText: String,
+    nowEpochMs: Long,
     textScale: Float,
     onLocationTapped: (String) -> Unit,
     onOpenHazards: () -> Unit,
@@ -511,6 +585,7 @@ private fun HallstatPortraitLayout(
             modifier = Modifier.fillMaxWidth(),
             location = state.activeLocation,
             weather = state.activeWeather,
+            referenceWeather = state.weatherById[HallstatDefaults.CURRENT_LOCATION_ID],
             tempUnit = state.tempUnit,
             metricToggles = state.metricToggles,
             use24HourTime = state.use24HourTime,
@@ -519,6 +594,7 @@ private fun HallstatPortraitLayout(
             showEmbeddedClock = state.isFullScreenMode,
             timeText = timeText,
             dateText = dateText,
+            nowEpochMs = nowEpochMs,
             isPortraitMode = true,
             textScale = textScale,
             onOpenHazards = onOpenHazards,
@@ -577,10 +653,10 @@ private fun CompactLocationsStrip(
         ) {
             Text(
                 text = "LOCATIONS",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.8.sp,
-                color = MaterialTheme.colorScheme.primary
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (!hideEditButton) {
                 LighterHeaderPillButton(
@@ -612,8 +688,8 @@ private fun CompactLocationsStrip(
                         if (isSelected) activeAccent else MaterialTheme.colorScheme.outline
                     ),
                     modifier = Modifier
-                        .width((114f * textScale.coerceAtMost(1.35f)).dp)
-                        .heightIn(min = (58f * textScale.coerceAtMost(1.45f)).dp)
+                        .width((118f * textScale.coerceAtMost(1.35f)).dp)
+                        .heightIn(min = (64f * textScale.coerceAtMost(1.45f)).dp)
                         .clickable { onLocationTapped(slot.id) }
                 ) {
                     Column(
@@ -641,9 +717,10 @@ private fun CompactLocationsStrip(
                                 Text(
                                     text = slot.name,
                                     fontSize = 10.5.sp,
+                                    lineHeight = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -699,6 +776,7 @@ private fun HallstatTopBar(
     powerwallMode: PowerwallConnectionMode,
     powerwallHasError: Boolean,
     tempUnit: TempUnit,
+    themeMode: ThemeMode,
     isDarkTheme: Boolean,
     isRefreshing: Boolean,
     onToggleUnit: () -> Unit,
@@ -744,6 +822,7 @@ private fun HallstatTopBar(
                 }
                 TopControlButtons(
                     tempUnit = tempUnit,
+                    themeMode = themeMode,
                     isDarkTheme = isDarkTheme,
                     isRefreshing = isRefreshing,
                     compact = true,
@@ -763,7 +842,7 @@ private fun HallstatTopBar(
             ) {
                 Text(
                     text = timeText,
-                    fontSize = 22.sp,
+                    fontSize = 24.2.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurface
@@ -771,7 +850,7 @@ private fun HallstatTopBar(
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = dateText,
-                    fontSize = 14.5.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -808,14 +887,14 @@ private fun HallstatTopBar(
             ) {
                 Text(
                     text = timeText,
-                    fontSize = 21.sp,
+                    fontSize = 23.1.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = dateText,
-                    fontSize = 14.sp,
+                    fontSize = 15.4.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -828,6 +907,7 @@ private fun HallstatTopBar(
             ) {
                 TopControlButtons(
                     tempUnit = tempUnit,
+                    themeMode = themeMode,
                     isDarkTheme = isDarkTheme,
                     isRefreshing = isRefreshing,
                     compact = false,
@@ -878,6 +958,7 @@ private fun ModeStatusPill(text: String, color: Color, onClick: () -> Unit) {
 @Composable
 private fun TopControlButtons(
     tempUnit: TempUnit,
+    themeMode: ThemeMode,
     isDarkTheme: Boolean,
     isRefreshing: Boolean,
     compact: Boolean,
@@ -906,8 +987,14 @@ private fun TopControlButtons(
                 .background(MaterialTheme.colorScheme.outline)
         )
         TopBarIconPill(Icons.Rounded.Info, "About", btnSize, false, onOpenAbout)
+        val themeIcon = when (themeMode) {
+            ThemeMode.DARK -> Icons.Rounded.Brightness2
+            ThemeMode.BLACK -> Icons.Rounded.LightMode
+            ThemeMode.LIGHT -> Icons.Rounded.DarkMode
+            ThemeMode.SYSTEM -> if (isDarkTheme) Icons.Rounded.Brightness2 else Icons.Rounded.DarkMode
+        }
         TopBarIconPill(
-            if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+            themeIcon,
             "Toggle theme",
             btnSize,
             false,
@@ -1050,10 +1137,10 @@ private fun LocationsPillar(
         ) {
             Text(
                 text = "LOCATIONS",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.8.sp,
-                color = MaterialTheme.colorScheme.primary
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (!hideEditButton) {
                 LighterHeaderPillButton(
@@ -1068,7 +1155,7 @@ private fun LocationsPillar(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val spacing = 6.dp
             val spacingPx = with(density) { spacing.toPx() }
-            val slotCount = 5
+            val slotCount = locations.size.coerceIn(1, 5)
             val naturalHeight = (maxHeight - spacing * (slotCount - 1)) / slotCount.toFloat()
             val minHeight = (54f * textScale.coerceAtMost(1.5f)).dp
             val targetCardHeight = if (naturalHeight > minHeight) naturalHeight else minHeight
@@ -1283,10 +1370,11 @@ private fun LocationCard(
                 }
                 Text(
                     text = slot.name,
-                    fontSize = 15.5.sp,
+                    fontSize = 14.5.sp,
+                    lineHeight = 16.5.sp,
                     fontWeight = FontWeight.Black,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -1344,6 +1432,7 @@ private fun WeatherCenterPillar(
     modifier: Modifier,
     location: LocationSlot?,
     weather: LocationWeather?,
+    referenceWeather: LocationWeather? = null,
     tempUnit: TempUnit,
     metricToggles: WeatherMetricToggles,
     use24HourTime: Boolean,
@@ -1352,6 +1441,7 @@ private fun WeatherCenterPillar(
     showEmbeddedClock: Boolean = false,
     timeText: String = "",
     dateText: String = "",
+    nowEpochMs: Long = System.currentTimeMillis(),
     isPortraitMode: Boolean = false,
     textScale: Float = 1f,
     onOpenHazards: () -> Unit,
@@ -1403,21 +1493,25 @@ private fun WeatherCenterPillar(
             null -> if (isDarkTheme) BatteryEmerald else BatteryEmeraldDark
         }
 
-        val contentModifier = if (scrollableInternally) {
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(verticalScrollState)
-                .padding(horizontal = 12.dp, vertical = 9.dp)
-        } else {
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-        }
-
         Column(
-            modifier = contentModifier,
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            modifier = if (scrollableInternally) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
         ) {
+            val innerContentMod = if (scrollableInternally) {
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(verticalScrollState)
+                    .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 4.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)
+            }
+
+            Column(
+                modifier = innerContentMod,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
             // Full Screen Mode: Clock & Date placed cleanly on top of Current Weather
             if (showEmbeddedClock) {
                 Row(
@@ -1429,7 +1523,7 @@ private fun WeatherCenterPillar(
                 ) {
                     Text(
                         text = timeText,
-                        fontSize = 23.sp,
+                        fontSize = 25.3.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1437,7 +1531,7 @@ private fun WeatherCenterPillar(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = dateText,
-                        fontSize = 14.5.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1468,9 +1562,10 @@ private fun WeatherCenterPillar(
                         Text(
                             text = location.name,
                             fontSize = 22.sp,
+                            lineHeight = 24.5.sp,
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         if (hazardCount > 0) {
@@ -1538,6 +1633,17 @@ private fun WeatherCenterPillar(
                             }
                         }
                     }
+                    if (!location.isCurrentLocation && !weather.isSameTimeZone(referenceWeather, nowEpochMs)) {
+                        Text(
+                            text = weather.formattedCurrentTimeWithUtc(nowEpochMs, use24HourTime),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 1.dp)
+                        )
+                    }
                 }
 
                 Row(
@@ -1580,15 +1686,15 @@ private fun WeatherCenterPillar(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (metricToggles.showSunrise || metricToggles.showSunset) {
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (metricToggles.showSunrise) {
                                     MiniWeatherMetric(Icons.Rounded.WbTwilight, "Sunrise", sunriseLabel)
@@ -1601,7 +1707,7 @@ private fun WeatherCenterPillar(
                         if (metricToggles.showFeelsLike || metricToggles.showHumidity) {
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (metricToggles.showFeelsLike) {
                                     MiniWeatherMetric(Icons.Rounded.Thermostat, "Feels", tempUnit.formatTemp(weather.feelsLikeF))
@@ -1614,7 +1720,7 @@ private fun WeatherCenterPillar(
                         if (metricToggles.showWind || metricToggles.showUv) {
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (metricToggles.showWind) {
                                     MiniWeatherMetric(Icons.Rounded.Air, "Wind", "${tempUnit.formatWind(weather.windSpeedMph)} ${weather.windCardinal}")
@@ -1629,11 +1735,11 @@ private fun WeatherCenterPillar(
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         if (metricToggles.showSunrise) {
                             MiniWeatherMetric(Icons.Rounded.WbTwilight, "Sunrise", sunriseLabel)
@@ -1657,19 +1763,20 @@ private fun WeatherCenterPillar(
                 }
             }
 
-            // 3. Rest-of-Day Horizontally Scrolling Forecast Widget (squeezed horizontally)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // 3. Rest-of-Day Horizontally Scrolling Forecast Widget (compact)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "REST OF DAY",
-                    fontSize = 9.5.sp,
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 0.8.sp,
                     color = MaterialTheme.colorScheme.primary
                 )
                 LazyRow(
                     state = hourlyListState,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(end = 4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    contentPadding = PaddingValues(end = 2.dp)
                 ) {
                     items(weather.hourlyRestOfDay) { hour ->
                         HourlyForecastTile(
@@ -1715,39 +1822,55 @@ private fun WeatherCenterPillar(
                     }
                 }
             }
+            }
+
+            val isStale = weather.isRefreshStale(nowEpochMs)
+            Text(
+                text = weather.formattedLastRefreshed(nowEpochMs, use24HourTime),
+                fontSize = 9.5.sp,
+                fontWeight = if (isStale) FontWeight.SemiBold else FontWeight.Light,
+                color = if (isStale) AlertRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 7.dp)
+            )
         }
     }
 }
 
 @Composable
 private fun MiniWeatherMetric(icon: ImageVector, label: String, value: String) {
+    val compactTextStyle = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.padding(end = 4.dp)
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        modifier = Modifier.padding(end = 2.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(11.dp)
         )
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(0.5.dp)) {
             Text(
                 text = label,
-                fontSize = 9.5.sp,
+                style = compactTextStyle,
+                fontSize = 7.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 10.sp,
+                lineHeight = 8.5.sp,
                 maxLines = 1,
                 softWrap = false
             )
             Text(
                 text = value,
-                fontSize = 13.sp,
+                style = compactTextStyle,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface,
-                lineHeight = 14.sp,
+                lineHeight = 11.sp,
                 maxLines = 1,
                 softWrap = false
             )
@@ -1762,6 +1885,7 @@ private fun HourlyForecastTile(
     use24HourTime: Boolean,
     isDarkTheme: Boolean
 ) {
+    val compactTextStyle = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
     val visual = weatherVisualForCode(item.weatherCode, isDarkTheme)
     val bg = if (item.isNow) {
         MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkTheme) 0.18f else 0.12f)
@@ -1771,19 +1895,21 @@ private fun HourlyForecastTile(
     val border = if (item.isNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
 
     Surface(
-        shape = RoundedCornerShape(9.dp),
+        shape = RoundedCornerShape(7.dp),
         color = bg,
         border = BorderStroke(1.dp, border),
-        modifier = Modifier.width(51.dp)
+        modifier = Modifier.width(42.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 3.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             Text(
                 text = item.formattedTime(use24HourTime),
-                fontSize = 9.sp,
+                style = compactTextStyle,
+                fontSize = 8.sp,
+                lineHeight = 9.sp,
                 fontWeight = if (item.isNow) FontWeight.Black else FontWeight.SemiBold,
                 color = if (item.isNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1793,11 +1919,13 @@ private fun HourlyForecastTile(
                 imageVector = visual.icon,
                 contentDescription = item.condition,
                 tint = visual.tint,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(13.dp)
             )
             Text(
                 text = tempUnit.formatTemp(item.tempF),
-                fontSize = 13.5.sp,
+                style = compactTextStyle,
+                fontSize = 11.5.sp,
+                lineHeight = 12.sp,
                 fontWeight = FontWeight.Black,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -1805,7 +1933,9 @@ private fun HourlyForecastTile(
             )
             Text(
                 text = if (item.precipProbPercent > 0) "${item.precipProbPercent}%" else item.condition,
-                fontSize = 8.sp,
+                style = compactTextStyle,
+                fontSize = 7.sp,
+                lineHeight = 8.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (item.precipProbPercent >= 25) {
                     MaterialTheme.colorScheme.primary
@@ -1977,16 +2107,16 @@ private fun PowerwallPillar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+                .padding(start = 2.dp, end = if (hideSetupButton && !isPortraitMode) 74.dp else 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = "POWERWALL",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.8.sp,
-                color = MaterialTheme.colorScheme.primary
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (!hideSetupButton) {
                 LighterHeaderPillButton(
@@ -1997,8 +2127,15 @@ private fun PowerwallPillar(
             }
         }
 
-        val batteryCard: @Composable () -> Unit = {
+        val batteryCard: @Composable (Boolean) -> Unit = { isCompactLandscape ->
             val gridBadgeColor = if (stats.gridConnected) batteryColor else AlertRed
+            val explanation = stats.detailedFlowExplanation(wallConnector, showWallCharger)
+            val socSize = if (isCompactLandscape) 34.sp else 44.sp
+            val graphicH = when {
+                isPortraitMode -> 108.dp
+                isCompactLandscape -> 56.dp
+                else -> 88.dp
+            }
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -2006,52 +2143,14 @@ private fun PowerwallPillar(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = if (isCompactLandscape) 4.dp else 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 3.dp else 4.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (stats.batteryFlowKw < -0.05) {
-                                    Icons.Rounded.BatteryChargingFull
-                                } else {
-                                    Icons.Rounded.BatteryFull
-                                },
-                                contentDescription = "Battery",
-                                tint = batteryColor,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Row(
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(
-                                    text = "${stats.batteryPercent.roundToInt()}%",
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    lineHeight = 22.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Text(
-                                    text = "Res ${stats.backupReservePercent.roundToInt()}%",
-                                    fontSize = 8.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(bottom = 2.dp)
-                                )
-                            }
-                        }
-
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = gridBadgeColor.copy(alpha = 0.14f),
@@ -2067,6 +2166,43 @@ private fun PowerwallPillar(
                                 softWrap = false
                             )
                         }
+                        if (stats.errorMessage == null) {
+                            Text(
+                                text = "Res ${stats.backupReservePercent.roundToInt()}%",
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (stats.batteryFlowKw < -0.05) {
+                                Icons.Rounded.BatteryChargingFull
+                            } else {
+                                Icons.Rounded.BatteryFull
+                            },
+                            contentDescription = "Battery",
+                            tint = batteryColor,
+                            modifier = Modifier.size(if (isCompactLandscape) 23.dp else 28.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "${stats.batteryPercent.roundToInt()}%",
+                            fontSize = socSize,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            lineHeight = socSize,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
 
                     Box(
@@ -2101,22 +2237,35 @@ private fun PowerwallPillar(
                         }
                     }
 
+                    PowerFlowHomeGraphic(
+                        stats = stats,
+                        wallConnector = wallConnector,
+                        showWallCharger = showWallCharger,
+                        isDarkTheme = isDarkTheme,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(graphicH)
+                    )
+
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(
                             modifier = Modifier
+                                .padding(top = 4.dp)
                                 .size(5.dp)
                                 .clip(CircleShape)
                                 .background(stateAccent)
                         )
                         Text(
-                            text = stats.errorMessage ?: stats.activitySummary,
-                            fontSize = 9.sp,
+                            text = explanation,
+                            fontSize = 8.5.sp,
+                            lineHeight = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (stats.errorMessage != null) AlertRed else MaterialTheme.colorScheme.onSurface,
-                            maxLines = if (stats.errorMessage != null) 3 else 1,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -2213,8 +2362,9 @@ private fun PowerwallPillar(
 
         if (compactFill) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val minTileHeight = (58f * textScale).dp
-                val batteryReserve = (68f * textScale.coerceAtMost(1.3f)).dp
+                val isCompactLandscape = maxHeight < 520.dp
+                val minTileHeight = (54f * textScale).dp
+                val batteryReserve = (if (isCompactLandscape) 204f else 258f).dp * textScale.coerceAtMost(1.28f)
                 val naturalTileHeight = (maxHeight - batteryReserve - 16.dp) / 3f
                 val canFillExactly = naturalTileHeight >= minTileHeight && stats.errorMessage == null
                 if (canFillExactly) {
@@ -2222,7 +2372,7 @@ private fun PowerwallPillar(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        batteryCard()
+                        batteryCard(isCompactLandscape)
                         tilesContent(
                             Modifier
                                 .fillMaxWidth()
@@ -2236,7 +2386,7 @@ private fun PowerwallPillar(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        batteryCard()
+                        batteryCard(isCompactLandscape)
                         tilesContent(
                             Modifier
                                 .fillMaxWidth()
@@ -2246,7 +2396,7 @@ private fun PowerwallPillar(
                 }
             }
         } else {
-            batteryCard()
+            batteryCard(false)
             tilesContent(
                 Modifier
                     .fillMaxWidth()
@@ -2439,6 +2589,310 @@ private fun SelfPoweredTile(
                     softWrap = false
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PowerFlowHomeGraphic(
+    stats: PowerwallStats,
+    wallConnector: WallConnectorStats,
+    showWallCharger: Boolean,
+    isDarkTheme: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val solarColor = if (isDarkTheme) SolarAmber else SolarAmberLight
+    val batteryColor = if (isDarkTheme) BatteryEmerald else BatteryEmeraldDark
+    val houseColor = if (isDarkTheme) HouseSky else HouseSkyDark
+    val gridColor = if (isDarkTheme) GridViolet else GridVioletDark
+    val evColor = if (isDarkTheme) EvTealDark else EvTealLight
+    val borderColor = MaterialTheme.colorScheme.outline
+    val surfaceVar = MaterialTheme.colorScheme.surfaceVariant
+    val primaryText = MaterialTheme.colorScheme.onSurface
+    val mutedText = MaterialTheme.colorScheme.onSurfaceVariant
+
+    val houseFill = if (isDarkTheme) Color(0xFF1A2130) else Color(0xFFE6DFD2)
+    val roofIdleFill = if (isDarkTheme) Color(0xFF242D40) else Color(0xFFD7CEBE)
+    val pwBodyFill = if (isDarkTheme) Color(0xFF263042) else Color.White
+
+    val infiniteTransition = rememberInfiniteTransition(label = "energyFlow")
+    val flowPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "flowPhase"
+    )
+    val pulse by remember(flowPhase) {
+        mutableFloatStateOf((0.5f + 0.5f * sin(flowPhase * Math.PI * 2.0)).toFloat())
+    }
+
+    fun pointAlongPolyline(pts: List<Offset>, rawT: Float): Offset {
+        if (pts.size < 2) return pts.firstOrNull() ?: Offset.Zero
+        val t = rawT.coerceIn(0f, 1f)
+        val segs = FloatArray(pts.size - 1)
+        var total = 0f
+        for (i in 0 until pts.size - 1) {
+            val len = hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
+            segs[i] = len
+            total += len
+        }
+        if (total <= 0.001f) return pts[0]
+        val target = total * t
+        var acc = 0f
+        for (i in segs.indices) {
+            val len = segs[i]
+            if (acc + len >= target || i == segs.lastIndex) {
+                val localT = if (len > 0.001f) (target - acc) / len else 0f
+                return Offset(
+                    pts[i].x + (pts[i + 1].x - pts[i].x) * localT,
+                    pts[i].y + (pts[i + 1].y - pts[i].y) * localT
+                )
+            }
+            acc += len
+        }
+        return pts.last()
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(9.dp),
+        color = surfaceVar.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.8f))
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            if (w <= 40f || h <= 24f) return@Canvas
+
+            val solarActive = stats.errorMessage == null && stats.solarPowerKw > 0.05
+            val houseActive = stats.errorMessage == null && stats.houseLoadKw > 0.05
+            val pwCharging = stats.errorMessage == null && stats.batteryFlowKw < -0.05
+            val pwDischarging = stats.errorMessage == null && stats.batteryFlowKw > 0.05
+            val gridPulling = stats.errorMessage == null && stats.gridFlowKw > 0.05
+            val gridExporting = stats.errorMessage == null && stats.gridFlowKw < -0.05
+            val evCharging = showWallCharger && wallConnector.isCharging
+            val evPlugged = showWallCharger && wallConnector.vehicleConnected
+
+            if (solarActive) {
+                val sunCenter = Offset(w * 0.67f, h * 0.17f)
+                val glowR = 24f + pulse * 8f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(solarColor.copy(alpha = 0.44f + pulse * 0.2f), Color.Transparent),
+                        center = sunCenter,
+                        radius = glowR
+                    ),
+                    radius = glowR,
+                    center = sunCenter
+                )
+                drawCircle(color = solarColor, radius = 7.5f, center = sunCenter)
+            }
+
+            val groundY = h * 0.84f
+            val garageL = w * 0.12f
+            val houseL = w * 0.30f
+            val houseR = w * 0.66f
+            val eaveY = h * 0.45f
+            val ridgeY = h * 0.20f
+
+            drawLine(
+                color = borderColor.copy(alpha = 0.45f),
+                start = Offset(w * 0.05f, groundY),
+                end = Offset(w * 0.95f, groundY),
+                strokeWidth = 1.5f
+            )
+
+            // Attached Garage
+            val garageTop = h * 0.52f
+            drawRect(
+                color = houseFill.copy(alpha = 0.9f),
+                topLeft = Offset(garageL, garageTop),
+                size = Size(houseL - garageL + 3f, groundY - garageTop)
+            )
+            drawRect(
+                color = borderColor,
+                topLeft = Offset(garageL, garageTop),
+                size = Size(houseL - garageL + 3f, groundY - garageTop),
+                style = Stroke(width = 1.5f)
+            )
+            val garageRoof = Path().apply {
+                moveTo(garageL - 4f, garageTop)
+                lineTo(houseL + 3f, h * 0.40f)
+                lineTo(houseL + 3f, garageTop)
+                close()
+            }
+            drawPath(garageRoof, color = roofIdleFill)
+            drawPath(garageRoof, color = borderColor, style = Stroke(width = 1.5f))
+
+            if (showWallCharger) {
+                val carCol = when {
+                    evCharging -> evColor
+                    evPlugged -> solarColor
+                    else -> mutedText.copy(alpha = 0.5f)
+                }
+                val carTopLeft = Offset(garageL + 6f, groundY - 14f)
+                val carSize = Size((houseL - garageL - 12f).coerceAtLeast(16f), 10f)
+                drawRoundRect(
+                    color = carCol.copy(alpha = if (evCharging) 0.36f else 0.2f),
+                    topLeft = carTopLeft,
+                    size = carSize,
+                    cornerRadius = CornerRadius(4f, 4f)
+                )
+                drawRoundRect(
+                    color = carCol,
+                    topLeft = carTopLeft,
+                    size = carSize,
+                    cornerRadius = CornerRadius(4f, 4f),
+                    style = Stroke(width = 1.7f)
+                )
+            }
+
+            // House Body
+            drawRect(
+                color = houseFill,
+                topLeft = Offset(houseL, eaveY),
+                size = Size(houseR - houseL, groundY - eaveY)
+            )
+            drawRect(
+                color = borderColor,
+                topLeft = Offset(houseL, eaveY),
+                size = Size(houseR - houseL, groundY - eaveY),
+                style = Stroke(width = 1.7f)
+            )
+
+            // House Window
+            val winW = ((houseR - houseL) * 0.24f).coerceAtLeast(14f)
+            val winH = ((groundY - eaveY) * 0.34f).coerceAtLeast(12f)
+            val winTL = Offset(houseL + (houseR - houseL) * 0.20f, eaveY + (groundY - eaveY) * 0.26f)
+            val winCol = if (houseActive) houseColor else mutedText.copy(alpha = 0.35f)
+            drawRoundRect(
+                color = winCol.copy(alpha = if (houseActive) 0.32f else 0.12f),
+                topLeft = winTL,
+                size = Size(winW, winH),
+                cornerRadius = CornerRadius(3f, 3f)
+            )
+            drawRoundRect(
+                color = winCol,
+                topLeft = winTL,
+                size = Size(winW, winH),
+                cornerRadius = CornerRadius(3f, 3f),
+                style = Stroke(width = 1.6f)
+            )
+
+            // Pitched Solar Roof
+            val roofPeakX = (houseL + houseR) * 0.50f
+            val roofPath = Path().apply {
+                moveTo(houseL - 6f, eaveY)
+                lineTo(roofPeakX, ridgeY)
+                lineTo(houseR + 6f, eaveY)
+                close()
+            }
+            drawPath(roofPath, color = if (solarActive) solarColor.copy(alpha = 0.22f) else roofIdleFill)
+            drawPath(
+                roofPath,
+                color = if (solarActive) solarColor else borderColor,
+                style = Stroke(width = if (solarActive) 2.2f else 1.7f, join = StrokeJoin.Round)
+            )
+            val midRoofY = (ridgeY + eaveY) * 0.52f
+            val panelLineCol = if (solarActive) solarColor.copy(alpha = 0.75f) else borderColor.copy(alpha = 0.6f)
+            drawLine(
+                color = panelLineCol,
+                start = Offset((houseL - 3f + roofPeakX) * 0.5f, midRoofY),
+                end = Offset((houseR + 3f + roofPeakX) * 0.5f, midRoofY),
+                strokeWidth = 1.3f
+            )
+            drawLine(
+                color = panelLineCol,
+                start = Offset(roofPeakX, ridgeY + 3f),
+                end = Offset(roofPeakX, eaveY),
+                strokeWidth = 1.3f
+            )
+
+            // Powerwall Unit
+            val pwW = 13f
+            val pwH = ((groundY - eaveY) * 0.58f).coerceAtLeast(22f)
+            val pwTL = Offset(houseR - pwW - 7f, groundY - pwH - 3f)
+            drawRoundRect(color = pwBodyFill, topLeft = pwTL, size = Size(pwW, pwH), cornerRadius = CornerRadius(3f, 3f))
+            drawRoundRect(
+                color = batteryColor.copy(alpha = 0.85f),
+                topLeft = pwTL,
+                size = Size(pwW, pwH),
+                cornerRadius = CornerRadius(3f, 3f),
+                style = Stroke(width = 1.6f)
+            )
+            val socFrac = (stats.batteryPercent / 100.0).toFloat().coerceIn(0.08f, 1f)
+            val ledH = (pwH - 6f) * socFrac
+            drawRoundRect(
+                color = batteryColor,
+                topLeft = Offset(pwTL.x + pwW - 3.8f, pwTL.y + pwH - 3f - ledH),
+                size = Size(2.2f, ledH),
+                cornerRadius = CornerRadius(1.1f, 1.1f)
+            )
+
+            // Utility Grid Pylon
+            val gridX = w * 0.88f
+            val poleTopY = h * 0.34f
+            val gridNodeCol = when {
+                !stats.gridConnected -> AlertRed
+                gridPulling || gridExporting -> gridColor
+                else -> mutedText.copy(alpha = 0.55f)
+            }
+            drawLine(gridNodeCol, Offset(gridX, groundY), Offset(gridX, poleTopY), strokeWidth = 2f)
+            drawLine(gridNodeCol, Offset(gridX - 10f, poleTopY + 7f), Offset(gridX + 10f, poleTopY + 7f), strokeWidth = 2f)
+            drawLine(gridNodeCol, Offset(gridX - 7f, poleTopY + 15f), Offset(gridX + 7f, poleTopY + 15f), strokeWidth = 2f)
+
+            val hub = Offset(houseL + (houseR - houseL) * 0.56f, eaveY + (groundY - eaveY) * 0.48f)
+            val solarNode = Offset(roofPeakX, (ridgeY + eaveY) * 0.55f)
+            val homeNode = Offset(winTL.x + winW * 0.5f, winTL.y + winH * 0.5f)
+            val pwNode = Offset(pwTL.x, pwTL.y + pwH * 0.5f)
+            val evNode = Offset((garageL + houseL) * 0.5f, groundY - 9f)
+            val gridNode = Offset(gridX, groundY - 10f)
+            val dashedEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f)
+
+            fun drawConduit(a: Offset, mid: Offset? = null, b: Offset, active: Boolean, color: Color, reverseDot: Boolean = false) {
+                val rawPts = if (mid != null) listOf(a, mid, b) else listOf(a, b)
+                val p = Path().apply {
+                    moveTo(a.x, a.y)
+                    if (mid != null) lineTo(mid.x, mid.y)
+                    lineTo(b.x, b.y)
+                }
+                if (active) {
+                    drawPath(p, color = color.copy(alpha = 0.30f), style = Stroke(width = 6.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(p, color = color, style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    val flowPts = if (reverseDot) rawPts.asReversed() else rawPts
+                    for (idx in 0..1) {
+                        val t = (flowPhase + idx * 0.5f) % 1f
+                        val orb = pointAlongPolyline(flowPts, t)
+                        drawCircle(color = color.copy(alpha = 0.36f), radius = 6.5f, center = orb)
+                        drawCircle(color = Color.White.copy(alpha = 0.92f), radius = 3.2f, center = orb)
+                    }
+                } else {
+                    drawPath(p, color = borderColor.copy(alpha = 0.65f), style = Stroke(width = 1.5f, cap = StrokeCap.Round, pathEffect = dashedEffect))
+                }
+            }
+
+            drawConduit(solarNode, Offset(hub.x, solarNode.y), hub, solarActive, solarColor)
+            drawConduit(hub, null, homeNode, houseActive, houseColor)
+            drawConduit(hub, null, pwNode, pwCharging || pwDischarging, batteryColor, reverseDot = pwDischarging)
+            if (showWallCharger) {
+                drawConduit(hub, Offset(houseL, hub.y), evNode, evCharging || evPlugged, if (evCharging) evColor else solarColor)
+            }
+            drawConduit(
+                hub,
+                Offset(houseR + 6f, gridNode.y),
+                gridNode,
+                stats.gridConnected && (gridPulling || gridExporting),
+                if (gridExporting) batteryColor else gridColor,
+                reverseDot = gridPulling
+            )
+            drawCircle(color = primaryText, radius = 4.2f, center = hub)
         }
     }
 }

@@ -103,6 +103,10 @@ public enum HallstatWeatherParser {
             }
         }
 
+        let timezoneId = (root["timezone"] as? String) ?? ""
+        let utcOffsetSeconds: Int? = (root["utc_offset_seconds"] as? Int)
+            ?? (root["utc_offset_seconds"] as? Double).map { Int($0.rounded()) }
+
         return LocationWeather(
             locationId: locationId,
             tempF: tempF,
@@ -122,7 +126,10 @@ public enum HallstatWeatherParser {
             hourlyRestOfDay: hourlyItems,
             dailyForecast: dailyItems,
             hazards: [],
-            airQuality: nil
+            airQuality: nil,
+            updatedAt: Date(),
+            timezoneId: timezoneId,
+            utcOffsetSeconds: utcOffsetSeconds
         )
     }
 
@@ -146,8 +153,8 @@ public enum HallstatWeatherParser {
                 event: event,
                 severity: sev,
                 headline: (props["headline"] as? String) ?? event,
-                description: String(((props["description"] as? String) ?? "").prefix(480)),
-                instruction: String(((props["instruction"] as? String) ?? "").prefix(360)),
+                description: String(((props["description"] as? String) ?? "").prefix(2400)),
+                instruction: String(((props["instruction"] as? String) ?? "").prefix(1200)),
                 expires: String(((props["expires"] as? String) ?? "Active").prefix(16)).replacingOccurrences(of: "T", with: " "),
                 source: "NOAA / NWS"
             )
@@ -629,6 +636,7 @@ public final class HallstatNetworkClient {
 
     private static func privateConfiguration(_ base: URLSessionConfiguration, timeout: TimeInterval) -> URLSessionConfiguration {
         base.timeoutIntervalForRequest = timeout
+        base.timeoutIntervalForResource = max(timeout * 2.0, 10.0)
         base.urlCache = nil
         base.httpCookieStorage = nil
         base.requestCachePolicy = .reloadIgnoringLocalCacheData

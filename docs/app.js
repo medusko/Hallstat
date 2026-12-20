@@ -6,6 +6,7 @@
   const MIN_WEATHER_REFRESH_MS = 10 * 60 * 1000;
   const LOGIN_BACKOFF_MS = 5 * 60 * 1000;
   const IP_GEO_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+  const MAX_LOCATIONS = 20;
 
   const DEFAULT_LOCATIONS = [
     { id: "current", isCurrent: true, name: "Current Location", region: "Detecting...", latitude: 37.7749, longitude: -122.4194 },
@@ -42,10 +43,10 @@
   function normalizeLocations(raw, hideCurrent) {
     const customs = (Array.isArray(raw) ? raw : []).filter((l) => !l.isCurrent);
     if (hideCurrent) {
-      return customs.length > 0 ? customs.slice(0, 5) : structuredClone(DEFAULT_LOCATIONS.filter((l) => !l.isCurrent)).slice(0, 5);
+      return customs.length > 0 ? customs.slice(0, MAX_LOCATIONS) : structuredClone(DEFAULT_LOCATIONS.filter((l) => !l.isCurrent)).slice(0, MAX_LOCATIONS);
     }
     const cur = (Array.isArray(raw) ? raw : []).find((l) => l.isCurrent) || structuredClone(DEFAULT_LOCATIONS[0]);
-    return [cur, ...customs.slice(0, 4)];
+    return [cur, ...customs.slice(0, MAX_LOCATIONS - 1)];
   }
 
   function aqiMeta(v) {
@@ -240,12 +241,15 @@
 
   const SVG = {
     sun: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5" fill="var(--solar)"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
-    partly: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="var(--solar)" stroke-width="1.8"><circle cx="9.5" cy="9" r="3.5" fill="var(--solar)"/><path d="M8 19h9a3.5 3.5 0 0 0 .5-6.95A4.8 4.8 0 0 0 8.5 13 3 3 0 0 0 8 19z" fill="var(--text-muted)" stroke="var(--text-muted)"/></svg>`,
-    cloud: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="var(--text-muted)"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 10.6 3.7 3.7 0 0 0 7 18z"/></svg>`,
-    rain: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--text-muted)"/><path d="M8.5 17l-1 3M12.5 17l-1 3M16.5 17l-1 3" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg>`,
-    snow: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--text-muted)"/><circle cx="9" cy="18" r="1.4" fill="var(--house)"/><circle cx="13" cy="19.5" r="1.4" fill="var(--house)"/><circle cx="16.5" cy="18" r="1.4" fill="var(--house)"/></svg>`,
-    storm: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 13h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 6.8 3.2 3.2 0 0 0 7 13z" fill="var(--text-muted)"/><path d="M13 13l-2.5 4h2l-1 4 3.5-5h-2l1.5-3z" fill="var(--solar)"/></svg>`,
+    partly: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="var(--solar)" stroke-width="1.8"><circle cx="9.2" cy="8.8" r="3.6" fill="var(--solar)"/><path d="M8 19h9a3.5 3.5 0 0 0 .5-6.95A4.8 4.8 0 0 0 8.5 13 3 3 0 0 0 8 19z" fill="var(--cloud)" stroke="var(--cloud)"/></svg>`,
+    cloud: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="var(--cloud)"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 10.6 3.7 3.7 0 0 0 7 18z"/></svg>`,
+    fog: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--cloud)"/><path d="M5 17.2h14M7 20.2h10" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round"/></svg>`,
+    drizzle: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--cloud)"/><path d="M9 17.2l-.6 1.8M12.5 17.2l-.6 1.8M16 17.2l-.6 1.8" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg>`,
+    rain: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--cloud)"/><path d="M8.5 16.8l-1.1 3.4M12.5 16.8l-1.1 3.4M16.5 16.8l-1.1 3.4" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round"/></svg>`,
+    snow: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--cloud)"/><circle cx="8.8" cy="18" r="1.45" fill="var(--snow)"/><circle cx="12.8" cy="19.6" r="1.45" fill="var(--snow)"/><circle cx="16.6" cy="18" r="1.45" fill="var(--snow)"/></svg>`,
+    storm: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 13h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 6.8 3.2 3.2 0 0 0 7 13z" fill="var(--cloud)"/><path d="M8.2 16.5l-.9 2.6M16.6 16.5l-.9 2.6" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"/><path d="M13.2 13l-2.6 4.2h2.1l-1.1 4.1 3.7-5.2h-2.1l1.5-3.1z" fill="var(--solar)"/></svg>`,
     moon: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>`,
+    oledBlack: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="8"/></svg>`,
     themeSun: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
     grip: `<svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><circle cx="5" cy="4" r="1.3"/><circle cx="11" cy="4" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="12" r="1.3"/><circle cx="11" cy="12" r="1.3"/></svg>`,
     bolt: `<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>`,
@@ -266,8 +270,12 @@
     const map = {
       0: "Clear Sky", 1: "Mostly Clear", 2: "Partly Cloudy", 3: "Overcast",
       45: "Foggy", 48: "Foggy", 51: "Drizzle", 53: "Drizzle", 55: "Drizzle",
-      61: "Light Rain", 63: "Rain", 65: "Heavy Rain", 71: "Light Snow",
-      73: "Snow", 75: "Heavy Snow", 80: "Showers", 81: "Showers", 82: "Heavy Showers",
+      56: "Freezing Drizzle", 57: "Freezing Drizzle",
+      61: "Light Rain", 63: "Rain", 65: "Heavy Rain",
+      66: "Freezing Rain", 67: "Freezing Rain",
+      71: "Light Snow", 73: "Snow", 75: "Heavy Snow", 77: "Snow Grains",
+      80: "Rain Showers", 81: "Rain Showers", 82: "Heavy Showers",
+      85: "Snow Showers", 86: "Snow Showers",
       95: "Thunderstorm", 96: "Storm & Hail", 99: "Storm & Hail"
     };
     return map[code] || "Partly Cloudy";
@@ -288,14 +296,21 @@
     return "Cloudy";
   }
 
+  function currentScale() {
+    return Math.max(100, Math.min(200, Number(state.settings.fontScalePercent) || 100)) / 100;
+  }
+
   function wmoIcon(code, size = 18) {
-    if (code === 0 || code === 1) return SVG.sun(size);
-    if (code === 2) return SVG.partly(size);
-    if (code === 3 || code === 45 || code === 48) return SVG.cloud(size);
-    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return SVG.rain(size);
-    if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return SVG.snow(size);
-    if (code >= 95) return SVG.storm(size);
-    return SVG.partly(size);
+    const s = Math.round(size * Math.min(currentScale(), 1.6));
+    if (code === 0 || code === 1) return SVG.sun(s);
+    if (code === 2) return SVG.partly(s);
+    if (code === 3) return SVG.cloud(s);
+    if (code === 45 || code === 48) return SVG.fog(s);
+    if (code >= 51 && code <= 57) return SVG.drizzle(s);
+    if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return SVG.rain(s);
+    if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return SVG.snow(s);
+    if (code >= 95) return SVG.storm(s);
+    return SVG.partly(s);
   }
 
   function cardinal(deg) {
@@ -331,6 +346,104 @@
 
   function fmtDayName(dateStr) {
     return new Date(`${dateStr}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
+  }
+
+  function formatUtcOffset(totalSecs) {
+    if (!totalSecs) return "UTC+0";
+    const sign = totalSecs >= 0 ? "+" : "-";
+    const absSec = Math.abs(Math.round(totalSecs));
+    const hrs = Math.floor(absSec / 3600);
+    const mins = Math.floor((absSec % 3600) / 60);
+    return mins === 0 ? `UTC${sign}${hrs}` : `UTC${sign}${hrs}:${String(mins).padStart(2, "0")}`;
+  }
+
+  function formatRemoteCityTime(w, now = new Date()) {
+    let timeStr = "";
+    if (w.timezoneId) {
+      try {
+        timeStr = now.toLocaleTimeString("en-US", {
+          timeZone: w.timezoneId,
+          hour: state.settings.use24Hour ? "2-digit" : "numeric",
+          minute: "2-digit",
+          hour12: !state.settings.use24Hour
+        });
+      } catch {}
+    }
+    if (!timeStr) {
+      const offsetMs = (typeof w.utcOffsetSeconds === "number" ? w.utcOffsetSeconds : 0) * 1000;
+      const shifted = new Date(now.getTime() + offsetMs);
+      const h = shifted.getUTCHours();
+      const m = String(shifted.getUTCMinutes()).padStart(2, "0");
+      timeStr = state.settings.use24Hour
+        ? `${String(h).padStart(2, "0")}:${m}`
+        : `${h % 12 === 0 ? 12 : h % 12}:${m} ${h >= 12 ? "PM" : "AM"}`;
+    }
+    const offsetSecs = typeof w.utcOffsetSeconds === "number"
+      ? w.utcOffsetSeconds
+      : (-now.getTimezoneOffset() * 60);
+    return `Current time: ${timeStr} (${formatUtcOffset(offsetSecs)})`;
+  }
+
+  function isSameTimeZone(cityW, refW, now = new Date()) {
+    if (!cityW) return true;
+    const localOffsetSecs = -now.getTimezoneOffset() * 60;
+    const cityOffset = typeof cityW.utcOffsetSeconds === "number" ? cityW.utcOffsetSeconds : localOffsetSecs;
+    if (refW) {
+      if (cityW.timezoneId && refW.timezoneId && cityW.timezoneId.toLowerCase() === refW.timezoneId.toLowerCase()) {
+        return true;
+      }
+      const refOffset = typeof refW.utcOffsetSeconds === "number" ? refW.utcOffsetSeconds : localOffsetSecs;
+      return cityOffset === refOffset;
+    }
+    const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    if (cityW.timezoneId && browserTz && cityW.timezoneId.toLowerCase() === browserTz.toLowerCase()) {
+      return true;
+    }
+    return cityOffset === localOffsetSecs;
+  }
+
+  function formatLastRefreshed(updatedMs, now = new Date()) {
+    const dt = new Date(updatedMs || now.getTime());
+    const timePart = dt.toLocaleTimeString("en-US", {
+      hour: state.settings.use24Hour ? "2-digit" : "numeric",
+      minute: "2-digit",
+      hour12: !state.settings.use24Hour
+    });
+    const datePart = dt.toLocaleDateString("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric"
+    });
+    const mins = Math.max(0, Math.floor((now.getTime() - dt.getTime()) / 60000));
+    const agoLabel = mins === 0 ? "(<1 min ago)" : `(${mins} min ago)`;
+    return `Last refreshed at ${timePart} on ${datePart} ${agoLabel}`;
+  }
+
+  function updateLiveWeatherTimeNotes() {
+    const slot = state.settings.locations.find((l) => l.id === state.selectedId) || state.settings.locations[0];
+    const w = slot ? (state.weatherById[slot.id] || state.weatherById.current) : null;
+    const refW = state.weatherById.current || null;
+    const remoteEl = document.getElementById("heroRemoteTime");
+    const refreshedEl = document.getElementById("weatherRefreshedNote");
+    const now = new Date();
+    if (remoteEl) {
+      if (slot && !slot.isCurrent && w && !isSameTimeZone(w, refW, now)) {
+        remoteEl.classList.remove("hidden");
+        remoteEl.textContent = formatRemoteCityTime(w, now);
+      } else {
+        remoteEl.classList.add("hidden");
+      }
+    }
+    if (refreshedEl) {
+      if (w && w.updatedMs) {
+        const isStale = (now.getTime() - w.updatedMs) > 3600000;
+        refreshedEl.textContent = formatLastRefreshed(w.updatedMs, now);
+        refreshedEl.classList.toggle("stale", isStale);
+      } else {
+        refreshedEl.textContent = "";
+        refreshedEl.classList.remove("stale");
+      }
+    }
   }
 
   function moveLocation(fromIdx, toIdx) {
@@ -467,8 +580,8 @@
           severity: sevRaw.includes("extreme") || sevRaw.includes("severe") ? "severe" : "advisory",
           severityLabel: p.severity || "Advisory",
           headline: p.headline || p.event || "Active alert",
-          description: (p.description || "").slice(0, 420),
-          instruction: (p.instruction || "").slice(0, 320),
+          description: (p.description || "").slice(0, 2400),
+          instruction: (p.instruction || "").slice(0, 1200),
           source: "NOAA / NWS"
         });
       });
@@ -525,6 +638,9 @@
       sunset: dy.sunset ? fmtClockTime(dy.sunset[0]) : "--",
       weatherCode: cur.weather_code,
       conditionLabel: wmoLabel(cur.weather_code),
+      timezoneId: data.timezone || "",
+      utcOffsetSeconds: typeof data.utc_offset_seconds === "number" ? data.utc_offset_seconds : null,
+      updatedMs: Date.now(),
       hourly,
       daily,
       hazards,
@@ -736,9 +852,22 @@
   }
 
   let refreshAllInFlight = null;
+  function setRefreshingUi(active) {
+    const b1 = document.getElementById("btnRefresh");
+    const b2 = document.getElementById("fsRefreshBtn");
+    const drw = document.getElementById("drwRefresh");
+    if (b1) b1.classList.toggle("is-spinning", active);
+    if (b2) b2.classList.toggle("is-spinning", active);
+    if (drw) drw.textContent = active ? "Refreshing..." : "Refresh Now";
+  }
+
   function refreshAll(force = false) {
     if (refreshAllInFlight) return refreshAllInFlight;
-    refreshAllInFlight = Promise.all([refreshAllWeather(force === true), refreshEnergy()]).finally(() => { refreshAllInFlight = null; });
+    setRefreshingUi(true);
+    refreshAllInFlight = Promise.all([refreshAllWeather(force === true), refreshEnergy()]).finally(() => {
+      refreshAllInFlight = null;
+      setRefreshingUi(false);
+    });
     return refreshAllInFlight;
   }
 
@@ -800,17 +929,39 @@
     document.getElementById("clockDate").textContent = d;
     document.getElementById("fsClockTime").textContent = t;
     document.getElementById("fsClockDate").textContent = d;
+    updateLiveWeatherTimeNotes();
+  }
+
+  const systemDarkQuery = typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-color-scheme: dark)")
+    : null;
+
+  function effectiveTheme(mode) {
+    if (mode === "system") {
+      return (systemDarkQuery && !systemDarkQuery.matches) ? "light" : "dark";
+    }
+    return (mode === "black" || mode === "light" || mode === "dark") ? mode : "dark";
   }
 
   function applyDisplayState() {
-    document.documentElement.setAttribute("data-theme", state.settings.theme);
+    const effTheme = effectiveTheme(state.settings.theme);
+    document.documentElement.setAttribute("data-theme", effTheme);
     document.documentElement.setAttribute("data-layout", state.settings.layout);
     document.documentElement.setAttribute("data-fullscreen", String(Boolean(state.settings.fullScreen)));
-    const scale = Math.max(100, Math.min(200, Number(state.settings.fontScalePercent) || 100)) / 100;
-    document.querySelector(".pillars").style.fontSize = `${Math.round(scale * 100)}%`;
-    document.getElementById("btnTheme").innerHTML = state.settings.theme === "dark" ? SVG.themeSun : SVG.moon;
+    const scale = currentScale();
+    document.documentElement.style.setProperty("--fs", String(scale));
+    document.getElementById("btnTheme").innerHTML = effTheme === "dark"
+      ? SVG.oledBlack
+      : (effTheme === "black" ? SVG.themeSun : SVG.moon);
+    const drwThemeEl = document.getElementById("drwTheme");
+    if (drwThemeEl) {
+      drwThemeEl.textContent = effTheme === "dark"
+        ? "Black Theme (OLED)"
+        : (effTheme === "black" ? "Light Theme" : "Dark Theme");
+    }
     document.getElementById("btnUnit").textContent = `°${state.settings.unit}`;
     document.getElementById("drawerTrigger").classList.toggle("hidden", !state.settings.fullScreen);
+    document.getElementById("fsRefreshBtn").classList.toggle("hidden", !state.settings.fullScreen);
     document.getElementById("embeddedClockRow").classList.toggle("hidden", !state.settings.fullScreen);
     document.getElementById("btnEditLocations").classList.toggle("hidden", Boolean(state.settings.fullScreen));
     document.getElementById("btnPowerwallSetup").classList.toggle("hidden", Boolean(state.settings.fullScreen));
@@ -818,14 +969,25 @@
     renderClock();
   }
 
+  if (systemDarkQuery && typeof systemDarkQuery.addEventListener === "function") {
+    systemDarkQuery.addEventListener("change", () => {
+      if (state.settings.theme === "system") applyDisplayState();
+    });
+  }
+
   function setDrawerOpen(open) {
     document.getElementById("drawerBackdrop").classList.toggle("hidden", !open);
     document.getElementById("controlDrawer").classList.toggle("hidden", !open);
+    if (state.settings.fullScreen) {
+      document.getElementById("drawerTrigger").classList.toggle("hidden", open);
+      document.getElementById("fsRefreshBtn").classList.toggle("hidden", open);
+    }
   }
 
   function renderLocations() {
     const list = document.getElementById("locationsList");
     list.innerHTML = "";
+    list.classList.toggle("is-scrollable", state.settings.locations.length > 5);
     state.settings.locations.forEach((slot, idx) => {
       const w = state.weatherById[slot.id];
       const hasHaz = w && Array.isArray(w.hazards) && w.hazards.length > 0;
@@ -948,6 +1110,114 @@
         </div>
       `;
     }).join("");
+    updateLiveWeatherTimeNotes();
+  }
+
+  function buildDetailedFlowExplanation(s, wc, showWallCharger) {
+    if (s.error) return s.error;
+    const fmt = (v) => Math.abs(Number(v || 0)).toFixed(2);
+    const solarActive = s.solarKw > 0.05;
+    const houseActive = s.houseKw > 0.05;
+    const pwCharging = s.batteryKw < -0.05;
+    const pwDischarging = s.batteryKw > 0.05;
+    const gridPulling = s.gridKw > 0.05;
+    const gridExporting = s.gridKw < -0.05;
+    const evCharging = Boolean(showWallCharger && wc && wc.isCharging);
+
+    const parts = [];
+    if (!s.gridConnected) {
+      parts.push("Off-grid backup");
+      if (solarActive) parts.push(`Solar generating ${fmt(s.solarKw)} kW`);
+      if (pwDischarging) parts.push(`Powerwall powering home (${fmt(s.batteryKw)} kW)`);
+      else if (pwCharging) parts.push(`Charging Powerwall from solar (+${fmt(s.batteryKw)} kW)`);
+    } else if (solarActive) {
+      if (pwDischarging && gridPulling) parts.push(`Solar (${fmt(s.solarKw)} kW), Powerwall & Grid powering home`);
+      else if (pwDischarging) parts.push(`Solar (${fmt(s.solarKw)} kW) & Powerwall (${fmt(s.batteryKw)} kW) powering home`);
+      else if (gridPulling) parts.push(`Solar (${fmt(s.solarKw)} kW) & Grid (${fmt(s.gridKw)} kW) powering home`);
+      else if (houseActive) parts.push(`Solar powering home (${fmt(s.houseKw)} kW)`);
+      else parts.push(`Solar generating ${fmt(s.solarKw)} kW`);
+      if (pwCharging) parts.push(`Charging Powerwall (+${fmt(s.batteryKw)} kW)`);
+      if (gridExporting) parts.push(`Exporting to grid (${fmt(s.gridKw)} kW)`);
+    } else {
+      if (pwDischarging && gridPulling) parts.push(`Powerwall (${fmt(s.batteryKw)} kW) & Grid (${fmt(s.gridKw)} kW) powering home`);
+      else if (pwDischarging) parts.push(`Powerwall powering home (${fmt(s.batteryKw)} kW)`);
+      else if (pwCharging) {
+        parts.push(`Charging Powerwall from grid (+${fmt(s.batteryKw)} kW)`);
+        if (houseActive) parts.push(`Grid powering home (${fmt(s.houseKw)} kW)`);
+      } else if (gridPulling) parts.push(`Powering home from grid (${fmt(s.gridKw)} kW)`);
+      else parts.push(`Standby (holding ${Math.round(s.reservePercent)}% reserve)`);
+      if (gridExporting) parts.push(`Exporting to grid (${fmt(s.gridKw)} kW)`);
+    }
+    if (evCharging) parts.push(`Charging EV (${fmt(wc.powerKw)} kW)`);
+    return parts.join(" \u2022 ");
+  }
+
+  function buildEnergyFlowSvg(s, wc, showWallCharger) {
+    const solarActive = !s.error && s.solarKw > 0.05;
+    const houseActive = !s.error && s.houseKw > 0.05;
+    const pwCharging = !s.error && s.batteryKw < -0.05;
+    const pwDischarging = !s.error && s.batteryKw > 0.05;
+    const gridPulling = !s.error && s.gridKw > 0.05;
+    const gridExporting = !s.error && s.gridKw < -0.05;
+    const evCharging = Boolean(showWallCharger && wc && wc.isCharging);
+    const evPlugged = Boolean(showWallCharger && wc && wc.vehicleConnected);
+    const isLight = effectiveTheme(state.settings.theme) === "light";
+    const houseFill = isLight ? "#E6DFD2" : "#1A2130";
+    const roofIdle = isLight ? "#D7CEBE" : "#242D40";
+    const pwBody = isLight ? "#FFFFFF" : "#263042";
+    const hubDot = isLight ? "#1E1A16" : "#F1F3F8";
+    const socPct = s.error ? 8 : Math.max(8, Math.min(100, Number(s.batteryPercent || 0)));
+    const ledH = Math.round(24 * (socPct / 100));
+    const ledY = 81 - ledH;
+
+    const animPipe = (d, active, col) => active
+      ? `<path d="${d}" fill="none" stroke="${col}" stroke-opacity="0.30" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+         <path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+         <circle r="4.2" fill="${col}" fill-opacity="0.38"><animateMotion dur="1.6s" repeatCount="indefinite" path="${d}"/></circle>
+         <circle r="2.2" fill="#FFFFFF" fill-opacity="0.95"><animateMotion dur="1.6s" repeatCount="indefinite" path="${d}"/></circle>
+         <circle r="4.2" fill="${col}" fill-opacity="0.38"><animateMotion dur="1.6s" begin="-0.8s" repeatCount="indefinite" path="${d}"/></circle>
+         <circle r="2.2" fill="#FFFFFF" fill-opacity="0.95"><animateMotion dur="1.6s" begin="-0.8s" repeatCount="indefinite" path="${d}"/></circle>`
+      : `<path d="${d}" fill="none" stroke="var(--border)" stroke-opacity="0.7" stroke-width="1.2" stroke-dasharray="3 3" stroke-linecap="round"/>`;
+
+    const gridCol = (!s.error && !s.gridConnected) ? "var(--danger)" : ((gridPulling || gridExporting) ? "var(--grid)" : "var(--text-muted)");
+    const gridPipeCol = gridExporting ? "var(--battery)" : "var(--grid)";
+    const carCol = evCharging ? "var(--ev)" : (evPlugged ? "var(--solar)" : "var(--text-muted)");
+
+    const solarPath = "M 106 31 L 112 31 L 112 63";
+    const homePath = "M 112 63 L 90 61";
+    const pwPath = pwDischarging ? "M 131 68 L 112 63" : "M 112 63 L 131 68";
+    const evPath = "M 112 63 L 64 63 L 44 76";
+    const gridPath = gridPulling ? "M 196 76 L 152 76 L 112 63" : "M 112 63 L 152 76 L 196 76";
+
+    return `<svg viewBox="0 0 220 100" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <radialGradient id="pwSunGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="var(--solar)" stop-opacity="0.6"/>
+          <stop offset="100%" stop-color="var(--solar)" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      ${solarActive ? `<circle cx="148" cy="17" r="17" fill="url(#pwSunGlow)"><animate attributeName="r" values="15;21;15" dur="2.2s" repeatCount="indefinite"/></circle><circle cx="148" cy="17" r="5" fill="var(--solar)"/>` : ""}
+      <line x1="10" y1="85" x2="210" y2="85" stroke="var(--border)" stroke-opacity="0.5" stroke-width="1"/>
+      <rect x="24" y="52" width="43" height="33" fill="${houseFill}" stroke="var(--border)" stroke-width="1.15"/>
+      <polygon points="21,52 67,40 67,52" fill="${roofIdle}" stroke="var(--border)" stroke-width="1.15"/>
+      ${showWallCharger ? `<rect x="29" y="71" width="31" height="10" rx="3" fill="${carCol}" fill-opacity="${evCharging ? "0.38" : "0.18"}" stroke="${carCol}" stroke-width="1.2"/>` : ""}
+      <rect x="65" y="44" width="82" height="41" fill="${houseFill}" stroke="var(--border)" stroke-width="1.2"/>
+      <rect x="80" y="54" width="20" height="15" rx="2.5" fill="${houseActive ? "var(--house)" : "var(--text-muted)"}" fill-opacity="${houseActive ? "0.32" : "0.12"}" stroke="${houseActive ? "var(--house)" : "var(--text-muted)"}" stroke-width="1.2"/>
+      <polygon points="59,44 106,17 153,44" fill="${solarActive ? "var(--solar)" : roofIdle}" fill-opacity="${solarActive ? "0.24" : "1"}" stroke="${solarActive ? "var(--solar)" : "var(--border)"}" stroke-width="${solarActive ? "1.6" : "1.2"}" stroke-linejoin="round"/>
+      <line x1="83" y1="31" x2="129" y2="31" stroke="${solarActive ? "var(--solar)" : "var(--border)"}" stroke-opacity="0.78" stroke-width="1"/>
+      <line x1="106" y1="19" x2="106" y2="44" stroke="${solarActive ? "var(--solar)" : "var(--border)"}" stroke-opacity="0.78" stroke-width="1"/>
+      <rect x="131" y="55" width="11" height="28" rx="2.5" fill="${pwBody}" stroke="var(--battery)" stroke-width="1.2"/>
+      <rect x="138" y="${ledY}" width="2.2" height="${ledH}" rx="1.1" fill="var(--battery)"/>
+      <line x1="196" y1="85" x2="196" y2="33" stroke="${gridCol}" stroke-width="1.5"/>
+      <line x1="188" y1="39" x2="204" y2="39" stroke="${gridCol}" stroke-width="1.5"/>
+      <line x1="190" y1="46" x2="202" y2="46" stroke="${gridCol}" stroke-width="1.5"/>
+      ${animPipe(solarPath, solarActive, "var(--solar)")}
+      ${animPipe(homePath, houseActive, "var(--house)")}
+      ${animPipe(pwPath, pwCharging || pwDischarging, "var(--battery)")}
+      ${showWallCharger ? (evCharging ? animPipe(evPath, true, "var(--ev)") : (evPlugged ? `<path d="${evPath}" fill="none" stroke="var(--solar)" stroke-opacity="0.6" stroke-width="1.4" stroke-linecap="round"/>` : animPipe(evPath, false, "var(--ev)"))) : ""}
+      ${animPipe(gridPath, !s.error && s.gridConnected && (gridPulling || gridExporting), gridPipeCol)}
+      <circle cx="112" cy="63" r="3.2" fill="${hubDot}"/>
+    </svg>`;
   }
 
   function renderPowerwall() {
@@ -977,6 +1247,10 @@
     }
 
     const gridBadge = document.getElementById("pwGridBadge");
+    const graphicEl = document.getElementById("pwEnergyGraphic");
+    if (graphicEl) {
+      graphicEl.innerHTML = buildEnergyFlowSvg(s, state.wcStats, state.settings.powerwall.showWallCharger);
+    }
     if (s.error) {
       document.getElementById("pwPercent").textContent = "--%";
       document.getElementById("pwBarFill").style.width = "0%";
@@ -991,7 +1265,7 @@
     document.getElementById("pwReserve").textContent = `Res ${Math.round(s.reservePercent)}%`;
     document.getElementById("pwBarFill").style.width = `${s.batteryPercent}%`;
     document.getElementById("pwReserveMark").style.left = `${s.reservePercent}%`;
-    document.getElementById("pwActivityText").textContent = s.activity;
+    document.getElementById("pwActivityText").textContent = buildDetailedFlowExplanation(s, state.wcStats, state.settings.powerwall.showWallCharger);
     document.getElementById("pwActivityDot").style.background = s.accent;
     gridBadge.textContent = s.gridConnected ? "Grid Connected" : "Off-Grid Islanded";
     gridBadge.classList.toggle("offline", !s.gridConnected);
@@ -1021,14 +1295,14 @@
     if (w && w.airQuality) {
       const a = w.airQuality;
       const meta = aqiMeta(a.usAqi);
-      parts.push(`<div class="surface-subcard" style="border-color:${meta.color}88;background:${meta.color}1A;"><strong style="color:${meta.color}">AIR QUALITY: AQI ${escapeHtml(a.usAqi)} (${escapeHtml(meta.label)})</strong><small class="helper-text">PM2.5: ${escapeHtml(a.pm25.toFixed(1))} ug/m3 | PM10: ${escapeHtml(a.pm10.toFixed(1))} ug/m3</small></div>`);
+      parts.push(`<div class="hazard-aqi-card" style="border-color:${meta.color}88;background:${meta.color}1A;"><div class="hazard-aqi-meta"><span class="hazard-aqi-label">AIR QUALITY</span><span class="hazard-aqi-cat">${escapeHtml(meta.label)}</span><span class="hazard-aqi-pm">PM2.5: ${escapeHtml(a.pm25.toFixed(1))} ug/m3 | PM10: ${escapeHtml(a.pm10.toFixed(1))} ug/m3</span></div><span class="hazard-aqi-val" style="color:${meta.color}">AQI ${escapeHtml(a.usAqi)}</span></div>`);
     }
     const hazards = (w && w.hazards) ? w.hazards : [];
     if (hazards.length === 0) {
       parts.push(`<div class="hazard-card clear"><div class="hazard-head"><span>No Active Weather Hazards</span><span class="hazard-sev">Clear</span></div><p class="helper-text">No active advisories, watches, warnings, or severe local weather conditions reported for ${escapeHtml(slot.name)}.</p></div>`);
     } else {
       hazards.forEach((h) => {
-        parts.push(`<div class="hazard-card${h.severity === "severe" ? " severe" : ""}"><div class="hazard-head"><span>${escapeHtml(h.event)}</span><span class="hazard-sev">${escapeHtml(h.severityLabel)}</span></div><strong>${escapeHtml(h.headline)}</strong>${h.description ? `<p class="helper-text">${escapeHtml(h.description)}</p>` : ""}${h.instruction ? `<p class="helper-text"><strong>Guidance:</strong> ${escapeHtml(h.instruction)}</p>` : ""}<small class="helper-text">${escapeHtml(h.source)}</small></div>`);
+        parts.push(`<div class="hazard-card${h.severity === "severe" ? " severe" : ""}"><div class="hazard-head"><span>${escapeHtml(h.event)}</span><span class="hazard-sev">${escapeHtml(h.severityLabel)}</span></div><strong>${escapeHtml(h.headline)}</strong>${h.description ? `<p class="helper-text">${escapeHtml(h.description)}</p>` : ""}${h.instruction ? `<p class="helper-text"><strong>Guidance:</strong> ${escapeHtml(h.instruction)}</p>` : ""}<span class="hazard-source">${escapeHtml(h.source)}</span></div>`);
       });
     }
     body.innerHTML = parts.join("");
@@ -1055,6 +1329,14 @@
   function renderSettingsLocations() {
     const wrap = document.getElementById("settingsLocationsList");
     wrap.innerHTML = "";
+    const labelEl = document.getElementById("citySearchLabel");
+    if (labelEl) {
+      labelEl.textContent = `Add a City (${state.settings.locations.length}/${MAX_LOCATIONS} slots used)`;
+    }
+    const inputEl = document.getElementById("citySearchInput");
+    if (inputEl) {
+      inputEl.disabled = state.settings.locations.length >= MAX_LOCATIONS;
+    }
     state.settings.locations.forEach((slot, idx) => {
       const row = document.createElement("div");
       row.className = "settings-loc-row";
@@ -1135,7 +1417,7 @@
           row.className = "search-result-item";
           row.innerHTML = `<div><strong>${escapeHtml(city.name)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(region)}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">+ Add</span>`;
           row.addEventListener("click", async () => {
-            if (state.settings.locations.length >= 5) return;
+            if (state.settings.locations.length >= MAX_LOCATIONS) return;
             const newId = `custom_${Date.now()}`;
             const newSlot = { id: newId, isCurrent: false, name: city.name, region, latitude: city.latitude, longitude: city.longitude };
             state.settings.locations.push(newSlot);
@@ -1214,13 +1496,36 @@
 
   const toggleUnit = () => { state.settings.unit = state.settings.unit === "F" ? "C" : "F"; saveSettings(); applyDisplayState(); renderLocations(); renderCenterWeather(); };
   const toggleLayout = () => { state.settings.layout = state.settings.layout === "landscape" ? "portrait" : "landscape"; saveSettings(); applyDisplayState(); };
-  const toggleTheme = () => { state.settings.theme = state.settings.theme === "dark" ? "light" : "dark"; saveSettings(); applyDisplayState(); };
-  const toggleFull = () => { state.settings.fullScreen = !state.settings.fullScreen; saveSettings(); applyDisplayState(); };
+  const toggleTheme = () => {
+    const cur = effectiveTheme(state.settings.theme);
+    state.settings.theme = cur === "dark"
+      ? "black"
+      : (cur === "black" ? "light" : "dark");
+    saveSettings();
+    applyDisplayState();
+    if (state.pwStats) renderPowerwall();
+  };
+  const syncBrowserFullscreen = (wantFull) => {
+    try {
+      if (wantFull && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else if (!wantFull && document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch {}
+  };
+  const toggleFull = () => {
+    state.settings.fullScreen = !state.settings.fullScreen;
+    saveSettings();
+    applyDisplayState();
+    syncBrowserFullscreen(state.settings.fullScreen);
+  };
 
   document.getElementById("btnUnit").addEventListener("click", toggleUnit);
   document.getElementById("btnFlip").addEventListener("click", toggleLayout);
   document.getElementById("btnTheme").addEventListener("click", toggleTheme);
   document.getElementById("btnRefresh").addEventListener("click", () => refreshAll(true));
+  document.getElementById("fsRefreshBtn").addEventListener("click", () => refreshAll(true));
   document.getElementById("btnFullScreen").addEventListener("click", toggleFull);
 
   document.getElementById("drawerTrigger").addEventListener("click", () => setDrawerOpen(true));
@@ -1301,7 +1606,12 @@
   document.getElementById("layoutSelect").addEventListener("change", (e) => { state.settings.layout = e.target.value; saveSettings(); applyDisplayState(); });
   document.getElementById("unitSelect").addEventListener("change", (e) => { state.settings.unit = e.target.value; saveSettings(); applyDisplayState(); renderLocations(); renderCenterWeather(); });
   document.getElementById("themeSelect").addEventListener("change", (e) => { state.settings.theme = e.target.value; saveSettings(); applyDisplayState(); });
-  document.getElementById("fullScreenToggle").addEventListener("change", (e) => { state.settings.fullScreen = e.target.checked; saveSettings(); applyDisplayState(); });
+  document.getElementById("fullScreenToggle").addEventListener("change", (e) => {
+    state.settings.fullScreen = e.target.checked;
+    saveSettings();
+    applyDisplayState();
+    syncBrowserFullscreen(state.settings.fullScreen);
+  });
   document.getElementById("use24HourToggle").addEventListener("change", (e) => { state.settings.use24Hour = e.target.checked; saveSettings(); renderClock(); renderCenterWeather(); });
   document.getElementById("fontScaleRange").addEventListener("input", (e) => {
     const val = Math.max(100, Math.min(200, Math.round(Number(e.target.value) / 25) * 25));
@@ -1309,6 +1619,8 @@
     document.getElementById("fontScaleVal").textContent = `${val}%`;
     saveSettings();
     applyDisplayState();
+    renderLocations();
+    renderCenterWeather();
   });
   document.getElementById("hideCurrentToggle").addEventListener("change", (e) => {
     state.settings.hideCurrentLocation = e.target.checked;

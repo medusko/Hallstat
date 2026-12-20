@@ -1021,7 +1021,7 @@ private fun LocationsSettingsTab(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Hides automatic GPS/IP location and adds 1 extra custom city slot (${HallstatDefaults.MAX_VISIBLE_SLOTS} custom cities total).",
+                    text = "Hides automatic GPS/IP location and unlocks up to ${HallstatDefaults.MAX_VISIBLE_SLOTS} custom cities total.",
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1250,13 +1250,13 @@ fun LocationHazardsDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "${location.name} Hazards",
-                            fontSize = 18.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (location.isCurrentLocation) "Current Location alerts and air quality" else "${location.region} alerts and air quality",
-                            fontSize = 11.sp,
+                            fontSize = 12.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -1295,26 +1295,26 @@ fun LocationHazardsDialog(
                                 Column {
                                     Text(
                                         text = "AIR QUALITY",
-                                        fontSize = 9.sp,
+                                        fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Black,
                                         letterSpacing = 0.7.sp,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
                                         text = aqi.categoryLabel,
-                                        fontSize = 13.sp,
+                                        fontSize = 15.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = String.format(Locale.US, "PM2.5: %.1f ug/m3  |  PM10: %.1f ug/m3", aqi.pm25, aqi.pm10),
-                                        fontSize = 10.sp,
+                                        fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Text(
                                     text = "AQI ${aqi.usAqi}",
-                                    fontSize = 18.sp,
+                                    fontSize = 21.sp,
                                     fontWeight = FontWeight.Black,
                                     color = aqiColor
                                 )
@@ -1343,13 +1343,14 @@ fun LocationHazardsDialog(
                                 Column {
                                     Text(
                                         text = "No Active Weather Hazards",
-                                        fontSize = 13.5.sp,
+                                        fontSize = 15.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = "No active advisories, watches, warnings, or severe local weather conditions reported for ${location.name}.",
-                                        fontSize = 11.sp,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -1394,8 +1395,8 @@ private fun HazardCard(hazard: WeatherHazard) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1411,48 +1412,49 @@ private fun HazardCard(hazard: WeatherHazard) {
                         imageVector = Icons.Rounded.WarningAmber,
                         contentDescription = hazard.severity.label,
                         tint = accent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = hazard.event,
-                        fontSize = 13.sp,
+                        fontSize = 16.5.sp,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 Text(
                     text = hazard.severity.label.uppercase(Locale.US),
-                    fontSize = 9.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Black,
                     color = accent
                 )
             }
             Text(
                 text = hazard.headline,
-                fontSize = 11.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
+                lineHeight = 19.sp,
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (hazard.description.isNotBlank()) {
                 Text(
                     text = hazard.description,
-                    fontSize = 10.5.sp,
+                    fontSize = 13.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 14.sp
+                    lineHeight = 19.sp
                 )
             }
             if (hazard.instruction.isNotBlank()) {
                 Text(
                     text = "Guidance: ${hazard.instruction}",
-                    fontSize = 10.5.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    lineHeight = 14.sp
+                    lineHeight = 19.sp
                 )
             }
             Text(
                 text = "Status: ${hazard.expires}  |  ${hazard.source}",
-                fontSize = 9.5.sp,
+                fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -1607,7 +1609,7 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
                     }
 
                     Text(
-                        text = "Hallstat v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) | Beta | Engineered by Medusko",
+                        text = "Hallstat v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) | Engineered by Medusko",
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

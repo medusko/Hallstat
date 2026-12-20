@@ -2,6 +2,7 @@ import Foundation
 
 public enum ThemeMode: String, Codable, CaseIterable, Identifiable {
     case dark = "Dark"
+    case black = "Black"
     case light = "Light"
     case system = "System"
     public var id: String { rawValue }
@@ -319,6 +320,57 @@ public struct LocationWeather: Codable, Equatable {
     public let dailyForecast: [DailyForecastItem]
     public var hazards: [WeatherHazard]
     public var airQuality: AirQualitySnapshot?
+    public var updatedAt: Date
+    public var timezoneId: String
+    public var utcOffsetSeconds: Int?
+
+    public init(
+        locationId: String,
+        tempF: Double,
+        feelsLikeF: Double,
+        highF: Double,
+        lowF: Double,
+        humidityPercent: Int,
+        windSpeedMph: Double,
+        windCardinal: String,
+        uvIndex: Double,
+        weatherCode: Int,
+        conditionLabel: String,
+        sunrise: String,
+        sunset: String,
+        sunriseIso: String,
+        sunsetIso: String,
+        hourlyRestOfDay: [HourlyForecastItem],
+        dailyForecast: [DailyForecastItem],
+        hazards: [WeatherHazard],
+        airQuality: AirQualitySnapshot?,
+        updatedAt: Date = Date(),
+        timezoneId: String = "",
+        utcOffsetSeconds: Int? = nil
+    ) {
+        self.locationId = locationId
+        self.tempF = tempF
+        self.feelsLikeF = feelsLikeF
+        self.highF = highF
+        self.lowF = lowF
+        self.humidityPercent = humidityPercent
+        self.windSpeedMph = windSpeedMph
+        self.windCardinal = windCardinal
+        self.uvIndex = uvIndex
+        self.weatherCode = weatherCode
+        self.conditionLabel = conditionLabel
+        self.sunrise = sunrise
+        self.sunset = sunset
+        self.sunriseIso = sunriseIso
+        self.sunsetIso = sunsetIso
+        self.hourlyRestOfDay = hourlyRestOfDay
+        self.dailyForecast = dailyForecast
+        self.hazards = hazards
+        self.airQuality = airQuality
+        self.updatedAt = updatedAt
+        self.timezoneId = timezoneId
+        self.utcOffsetSeconds = utcOffsetSeconds
+    }
 
     public func formattedSunrise(use24Hour: Bool) -> String {
         Self.formatClock(iso: sunriseIso, fallback: sunrise, use24Hour: use24Hour)
@@ -326,6 +378,86 @@ public struct LocationWeather: Codable, Equatable {
 
     public func formattedSunset(use24Hour: Bool) -> String {
         Self.formatClock(iso: sunsetIso, fallback: sunset, use24Hour: use24Hour)
+    }
+
+    public func resolvedTimeZone() -> TimeZone {
+        if !timezoneId.isEmpty, let tz = TimeZone(identifier: timezoneId) {
+            return tz
+        }
+        if let secs = utcOffsetSeconds, let tz = TimeZone(secondsFromGMT: secs) {
+            return tz
+        }
+        return .current
+    }
+
+    public static func formatUtcOffset(_ totalSeconds: Int) -> String {
+        if totalSeconds == 0 { return "UTC+0" }
+        let sign = totalSeconds >= 0 ? "+" : "-"
+        let absSec = abs(totalSeconds)
+        let hours = absSec / 3600
+        let mins = (absSec % 3600) / 60
+        if mins == 0 {
+            return "UTC\(sign)\(hours)"
+        }
+        return String(format: "UTC%@%d:%02d", sign, hours, mins)
+    }
+
+    public func resolvedOffsetSeconds(at now: Date = Date()) -> Int {
+        let tz = resolvedTimeZone()
+        if !timezoneId.isEmpty, TimeZone(identifier: timezoneId) != nil {
+            return tz.secondsFromGMT(for: now)
+        }
+        return utcOffsetSeconds ?? tz.secondsFromGMT(for: now)
+    }
+
+    public func isSameTimeZone(as referenceWeather: LocationWeather?, at now: Date = Date()) -> Bool {
+        if let ref = referenceWeather {
+            if !timezoneId.isEmpty, !ref.timezoneId.isEmpty,
+               timezoneId.caseInsensitiveCompare(ref.timezoneId) == .orderedSame {
+                return true
+            }
+            return resolvedOffsetSeconds(at: now) == ref.resolvedOffsetSeconds(at: now)
+        }
+        let localTz = TimeZone.current
+        if !timezoneId.isEmpty, timezoneId.caseInsensitiveCompare(localTz.identifier) == .orderedSame {
+            return true
+        }
+        return resolvedOffsetSeconds(at: now) == localTz.secondsFromGMT(for: now)
+    }
+
+    public func formattedCurrentTimeWithUtc(at now: Date = Date(), use24Hour: Bool) -> String {
+        let tz = resolvedTimeZone()
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.amSymbol = "AM"
+        fmt.pmSymbol = "PM"
+        fmt.timeZone = tz
+        fmt.dateFormat = use24Hour ? "HH:mm" : "h:mm a"
+        let timeStr = fmt.string(from: now)
+        let offsetSecs = resolvedOffsetSeconds(at: now)
+        return "Current time: \(timeStr) (\(Self.formatUtcOffset(offsetSecs)))"
+    }
+
+    public func formattedLastRefreshed(at now: Date = Date(), use24Hour: Bool) -> String {
+        let timeFmt = DateFormatter()
+        timeFmt.locale = Locale(identifier: "en_US_POSIX")
+        timeFmt.amSymbol = "AM"
+        timeFmt.pmSymbol = "PM"
+        timeFmt.timeZone = .current
+        timeFmt.dateFormat = use24Hour ? "HH:mm" : "h:mm a"
+
+        let dateFmt = DateFormatter()
+        dateFmt.locale = Locale(identifier: "en_US")
+        dateFmt.timeZone = .current
+        dateFmt.dateFormat = "MMMM d, yyyy"
+
+        let mins = max(0, Int(now.timeIntervalSince(updatedAt) / 60.0))
+        let agoLabel = mins == 0 ? "(<1 min ago)" : "(\(mins) min ago)"
+        return "Last refreshed at \(timeFmt.string(from: updatedAt)) on \(dateFmt.string(from: updatedAt)) \(agoLabel)"
+    }
+
+    public func isRefreshStale(at now: Date = Date()) -> Bool {
+        now.timeIntervalSince(updatedAt) > 3600
     }
 
     private static func formatClock(iso: String, fallback: String, use24Hour: Bool) -> String {
@@ -395,6 +527,70 @@ public struct PowerwallStats: Codable, Equatable {
     public let modeUsed: PowerwallConnectionMode
     public let sourceLabel: String
     public let errorMessage: String?
+
+    public func detailedFlowExplanation(wallConnector: WallConnectorStats, showWallCharger: Bool) -> String {
+        if let err = errorMessage, !err.isEmpty { return err }
+        let fmt: (Double) -> String = { String(format: "%.2f", abs($0)) }
+        let solarActive = solarPowerKw > 0.05
+        let houseActive = houseLoadKw > 0.05
+        let pwCharging = batteryFlowKw < -0.05
+        let pwDischarging = batteryFlowKw > 0.05
+        let gridPulling = gridFlowKw > 0.05
+        let gridExporting = gridFlowKw < -0.05
+        let evCharging = showWallCharger && wallConnector.isCharging
+
+        var parts: [String] = []
+        if !gridConnected {
+            parts.append("Off-grid backup")
+            if solarActive { parts.append("Solar generating \(fmt(solarPowerKw)) kW") }
+            if pwDischarging {
+                parts.append("Powerwall powering home (\(fmt(batteryFlowKw)) kW)")
+            } else if pwCharging {
+                parts.append("Charging Powerwall from solar (+\(fmt(batteryFlowKw)) kW)")
+            }
+        } else if solarActive {
+            if pwDischarging && gridPulling {
+                parts.append("Solar (\(fmt(solarPowerKw)) kW), Powerwall & Grid powering home")
+            } else if pwDischarging {
+                parts.append("Solar (\(fmt(solarPowerKw)) kW) & Powerwall (\(fmt(batteryFlowKw)) kW) powering home")
+            } else if gridPulling {
+                parts.append("Solar (\(fmt(solarPowerKw)) kW) & Grid (\(fmt(gridFlowKw)) kW) powering home")
+            } else if houseActive {
+                parts.append("Solar powering home (\(fmt(houseLoadKw)) kW)")
+            } else {
+                parts.append("Solar generating \(fmt(solarPowerKw)) kW")
+            }
+            if pwCharging {
+                parts.append("Charging Powerwall (+\(fmt(batteryFlowKw)) kW)")
+            }
+            if gridExporting {
+                parts.append("Exporting to grid (\(fmt(gridFlowKw)) kW)")
+            }
+        } else {
+            if pwDischarging && gridPulling {
+                parts.append("Powerwall (\(fmt(batteryFlowKw)) kW) & Grid (\(fmt(gridFlowKw)) kW) powering home")
+            } else if pwDischarging {
+                parts.append("Powerwall powering home (\(fmt(batteryFlowKw)) kW)")
+            } else if pwCharging {
+                parts.append("Charging Powerwall from grid (+\(fmt(batteryFlowKw)) kW)")
+                if houseActive {
+                    parts.append("Grid powering home (\(fmt(houseLoadKw)) kW)")
+                }
+            } else if gridPulling {
+                parts.append("Powering home from grid (\(fmt(gridFlowKw)) kW)")
+            } else {
+                parts.append("Standby (holding \(Int(backupReservePercent.rounded()))% reserve)")
+            }
+            if gridExporting {
+                parts.append("Exporting to grid (\(fmt(gridFlowKw)) kW)")
+            }
+        }
+
+        if evCharging {
+            parts.append("Charging EV (\(fmt(wallConnector.powerKw)) kW)")
+        }
+        return parts.joined(separator: " • ")
+    }
 }
 
 public struct PowerwallConfig: Codable, Equatable {
@@ -440,12 +636,22 @@ public struct DiscoveredTeslaDevice: Identifiable, Equatable {
 
 public enum HallstatDefaults {
     public static let currentLocationId = "current"
-    public static let maxVisibleSlots = 5
+    public static let maxVisibleSlots = 20
     public static let defaultPowerwallHost = "192.168.0.55"
     public static let defaultWallConnectorHost = "192.168.0.42"
     public static let defaultSubnetPrefix = "192.168.0"
-    public static let versionName = "1.0.0-beta.3"
-    public static let buildNumber = 3
+    public static var versionName: String {
+        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty, !v.contains("$(") {
+            return v
+        }
+        return "1.0.0-rc.2"
+    }
+    public static var buildNumber: Int {
+        if let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String, let parsed = Int(b) {
+            return parsed
+        }
+        return 5
+    }
 
     public static let defaultLocations: [LocationSlot] = [
         LocationSlot(id: currentLocationId, isCurrentLocation: true, name: "Current Location", region: "Detecting...", latitude: 37.7749, longitude: -122.4194),

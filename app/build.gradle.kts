@@ -35,8 +35,8 @@ android {
         applicationId = "com.medusko.hallstat"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.0.0-rc.1"
+        versionCode = 5
+        versionName = "1.0.0-rc.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

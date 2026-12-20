@@ -6,6 +6,7 @@ struct HallstatSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var searchQuery = ""
+    @FocusState private var isSearchFocused: Bool
     @State private var subnetPrefix = HallstatDefaults.defaultSubnetPrefix
     @State private var draftConfig = PowerwallConfig()
     @State private var showPowerwallGuide = false
@@ -13,24 +14,36 @@ struct HallstatSettingsSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Settings Tab", selection: $viewModel.settingsTab) {
-                    Text("Locations").tag(0)
-                    Text("Display & Feeds").tag(1)
-                    Text("Powerwall & EV").tag(2)
+                HStack(spacing: 8) {
+                    settingsTabButton("Locations", tag: 0, icon: "mappin.and.ellipse")
+                    settingsTabButton("Display & Feeds", tag: 1, icon: "slider.horizontal.3")
+                    settingsTabButton("Powerwall & EV", tag: 2, icon: "bolt.fill")
                 }
-                .pickerStyle(.segmented)
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(palette.surface)
 
-                if viewModel.settingsTab == 0 {
-                    locationsTab
-                } else if viewModel.settingsTab == 1 {
-                    displayTab
-                } else {
-                    powerwallTab
+                Rectangle()
+                    .fill(palette.border)
+                    .frame(height: 1)
+
+                Group {
+                    if viewModel.settingsTab == 0 {
+                        locationsTab
+                    } else if viewModel.settingsTab == 1 {
+                        displayTab
+                    } else {
+                        powerwallTab
+                    }
                 }
+                .scrollContentBackground(.hidden)
+                .background(palette.background)
             }
             .background(palette.background)
             .navigationTitle("Hallstat Settings")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
@@ -44,44 +57,95 @@ struct HallstatSettingsSheet: View {
             }
             .sheet(isPresented: $showPowerwallGuide) {
                 PowerwallSetupGuideSheet(palette: palette)
+                    .preferredColorScheme(palette.colorScheme)
             }
         }
+        .preferredColorScheme(palette.colorScheme)
+    }
+
+    private func settingsTabButton(_ title: String, tag: Int, icon: String) -> some View {
+        let selected = viewModel.settingsTab == tag
+        return Button {
+            viewModel.settingsTab = tag
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .bold))
+                Text(title)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundColor(selected ? Color.white : palette.textPrimary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .padding(.horizontal, 8)
+            .background(selected ? palette.tabSelectedBg : palette.pillBg)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(selected ? palette.tabSelectedBg : palette.pillBorder, lineWidth: selected ? 1.5 : 1)
+            )
+            .cornerRadius(10)
+        }
+        .buttonStyle(.plain)
     }
 
     private var locationsTab: some View {
-        List {
-            Section("Add a City") {
-                TextField("Search Open-Meteo cities", text: $searchQuery)
-                    .disabled(viewModel.locations.count >= HallstatDefaults.maxVisibleSlots)
-                    .task(id: searchQuery) {
-                        // Debounce typing; a new keystroke cancels this task and any in-flight search.
-                        let query = searchQuery
-                        if query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
-                            try? await Task.sleep(nanoseconds: 350_000_000)
-                            guard !Task.isCancelled else { return }
-                        }
-                        await viewModel.searchCities(query)
+        let canAddMore = viewModel.locations.count < HallstatDefaults.maxVisibleSlots
+        return List {
+            Section("Add a City (\(viewModel.locations.count)/\(HallstatDefaults.maxVisibleSlots))") {
+                TextField(
+                    canAddMore ? "Search Open-Meteo cities" : "Maximum \(HallstatDefaults.maxVisibleSlots) cities added",
+                    text: $searchQuery
+                )
+                .focused($isSearchFocused)
+                .autocorrectionDisabled()
+                .disabled(!canAddMore)
+                .task(id: searchQuery) {
+                    let query = searchQuery
+                    if query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
+                        try? await Task.sleep(nanoseconds: 300_000_000)
+                        guard !Task.isCancelled else { return }
                     }
-                Toggle("Remove Current Location (5 custom cities)", isOn: Binding(
+                    await viewModel.searchCities(query)
+                }
+
+                ForEach(viewModel.citySearchResults) { city in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(city.name)
+                                .font(.headline)
+                                .foregroundColor(palette.textPrimary)
+                            Text(city.subtitle)
+                                .font(.caption)
+                                .foregroundColor(palette.textSecondary)
+                        }
+                        Spacer(minLength: 8)
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus.circle.fill")
+                            Text("Add")
+                        }
+                        .font(.caption.bold())
+                        .foregroundColor(palette.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(palette.accent.opacity(0.14))
+                        .clipShape(Capsule())
+                    }
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        isSearchFocused = false
+                        viewModel.addCity(city)
+                        searchQuery = ""
+                    }
+                }
+
+                Toggle("Remove Current Location (up to \(HallstatDefaults.maxVisibleSlots) custom cities)", isOn: Binding(
                     get: { viewModel.hideCurrentLocation },
                     set: { viewModel.setHideCurrentLocation($0) }
                 ))
-                ForEach(viewModel.citySearchResults) { city in
-                    Button {
-                        viewModel.addCity(city)
-                        searchQuery = ""
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(city.name).font(.headline)
-                                Text(city.subtitle).font(.caption).foregroundColor(.secondary)
-                            }
-                            Spacer()
-                            Label("Add", systemImage: "plus.circle.fill")
-                                .font(.caption.bold())
-                        }
-                    }
-                }
             }
 
             Section("Drag Tiles to Reorder") {
@@ -118,18 +182,53 @@ struct HallstatSettingsSheet: View {
     private var displayTab: some View {
         Form {
             Section("Text Scaling (100% to 200%)") {
-                VStack(alignment: .leading) {
-                    Text("Dashboard Font Scale: \(viewModel.fontScalePercent)%")
-                        .font(.subheadline.bold())
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Dashboard Font Scale")
+                            .font(.subheadline.bold())
+                        Spacer()
+                        Text("\(viewModel.fontScalePercent)%")
+                            .font(.subheadline.weight(.black))
+                            .foregroundColor(palette.accent)
+                    }
                     Slider(
                         value: Binding(
                             get: { Double(viewModel.fontScalePercent) },
-                            set: { viewModel.fontScalePercent = HallstatStore.snapFontScale(Int($0.rounded())) }
+                            set: { newVal in
+                                let snapped = HallstatStore.snapFontScale(Int(newVal.rounded()))
+                                if viewModel.fontScalePercent != snapped {
+                                    viewModel.fontScalePercent = snapped
+                                }
+                            }
                         ),
                         in: 100...200,
                         step: 25
                     )
+                    .tint(palette.accent)
+
+                    HStack(spacing: 6) {
+                        ForEach([100, 125, 150, 175, 200], id: \.self) { pct in
+                            let isCurrent = viewModel.fontScalePercent == pct
+                            Button {
+                                viewModel.fontScalePercent = pct
+                            } label: {
+                                Text("\(pct)%")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(isCurrent ? Color.white : palette.textPrimary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(isCurrent ? palette.tabSelectedBg : palette.pillBg)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(isCurrent ? palette.tabSelectedBg : palette.pillBorder, lineWidth: 1)
+                                    )
+                                    .cornerRadius(8)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
+                .padding(.vertical, 4)
             }
 
             Section("Auto-Refresh Interval") {
@@ -183,6 +282,12 @@ struct HallstatSettingsSheet: View {
         .onChange(of: viewModel.use24HourTime) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.fontScalePercent) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.isPortraitOverride) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.themeMode) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.tempUnit) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.weatherProvider) { _, _ in
+            viewModel.persistDisplayPrefs()
+            Task { await viewModel.refreshAll() }
+        }
         .onChange(of: viewModel.approximateLocationPrivacy) { _, _ in viewModel.locationPrivacySettingsChanged() }
         .onChange(of: viewModel.allowIpFallback) { _, _ in viewModel.locationPrivacySettingsChanged() }
     }
@@ -296,17 +401,19 @@ struct HallstatHazardsSheet: View {
                 if let aqi = weather?.airQuality {
                     Section("Air Quality") {
                         HStack {
-                            VStack(alignment: .leading) {
-                                Text(aqi.categoryLabel).font(.headline)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(aqi.categoryLabel)
+                                    .font(.system(size: 19, weight: .bold))
                                 Text(String(format: "PM2.5: %.1f ug/m3 | PM10: %.1f ug/m3", aqi.pm25, aqi.pm10))
-                                    .font(.caption)
+                                    .font(.system(size: 14.5))
                                     .foregroundColor(.secondary)
                             }
                             Spacer()
                             Text("AQI \(aqi.usAqi)")
-                                .font(.title3.bold())
+                                .font(.system(size: 22, weight: .black))
                                 .foregroundColor(Color(hex: aqi.severity.darkHex))
                         }
+                        .padding(.vertical, 4)
                     }
                 }
 
@@ -314,25 +421,35 @@ struct HallstatHazardsSheet: View {
                     let hazards = weather?.hazards ?? []
                     if hazards.isEmpty {
                         Label("No active weather hazards reported.", systemImage: "checkmark.seal.fill")
+                            .font(.system(size: 16.5, weight: .semibold))
                             .foregroundColor(palette.battery)
+                            .padding(.vertical, 4)
                     } else {
                         ForEach(hazards) { hazard in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(hazard.event).font(.headline)
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(hazard.event)
+                                        .font(.system(size: 20, weight: .black))
                                     Spacer()
                                     Text(hazard.severity.label.uppercased())
-                                        .font(.caption2.bold())
+                                        .font(.system(size: 12.5, weight: .heavy))
                                         .foregroundColor(hazard.severity >= .severe ? .red : .orange)
                                 }
-                                Text(hazard.headline).font(.subheadline)
+                                Text(hazard.headline)
+                                    .font(.system(size: 16.5, weight: .semibold))
                                 if !hazard.description.isEmpty {
-                                    Text(hazard.description).font(.caption).foregroundColor(.secondary)
+                                    Text(hazard.description)
+                                        .font(.system(size: 15.5))
+                                        .foregroundColor(.secondary)
+                                        .lineSpacing(3)
                                 }
                                 if !hazard.instruction.isEmpty {
-                                    Text("Guidance: \(hazard.instruction)").font(.caption.bold())
+                                    Text("Guidance: \(hazard.instruction)")
+                                        .font(.system(size: 15.5, weight: .bold))
+                                        .lineSpacing(3)
                                 }
                             }
+                            .padding(.vertical, 6)
                         }
                     }
                 }
@@ -344,6 +461,7 @@ struct HallstatHazardsSheet: View {
                 }
             }
         }
+        .preferredColorScheme(palette.colorScheme)
     }
 }
 

@@ -344,8 +344,8 @@ class WeatherRepository(private val context: Context?) {
                 }
                 val id = props.optString("id", "nws_$i")
                 val headline = props.optString("headline", event).ifBlank { event }
-                val description = props.optString("description", "").trim().take(480)
-                val instruction = props.optString("instruction", "").trim().take(360)
+                val description = props.optString("description", "").trim().take(2400)
+                val instruction = props.optString("instruction", "").trim().take(1200)
                 val rawExpires = props.optString("expires", "")
                 val expires = if (rawExpires.length >= 16) rawExpires.substring(0, 16).replace("T", " ") else "Active"
                 list.add(
@@ -632,6 +632,9 @@ class WeatherRepository(private val context: Context?) {
                 }
             }
 
+            val timezoneId = root.optString("timezone", "")
+            val utcOffsetSeconds = if (root.has("utc_offset_seconds")) root.optInt("utc_offset_seconds", 0) else null
+
             return LocationWeather(
                 locationId = locationId,
                 tempF = tempF,
@@ -653,7 +656,9 @@ class WeatherRepository(private val context: Context?) {
                 dailyForecast = dailyItems,
                 isError = false,
                 sunriseIso = sunriseIso,
-                sunsetIso = sunsetIso
+                sunsetIso = sunsetIso,
+                timezoneId = timezoneId,
+                utcOffsetSeconds = utcOffsetSeconds
             )
         }
 

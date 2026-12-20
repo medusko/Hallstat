@@ -51,7 +51,10 @@
       </div>
     </header>
 
-    <!-- Floating Drawer Button & Panel for Full Screen Mode -->
+    <!-- Floating Refresh & Drawer Buttons + Panel for Full Screen Mode -->
+    <button id="fsRefreshBtn" class="fs-refresh-trigger hidden" type="button" title="Refresh weather, hazards, and Powerwall" aria-label="Refresh">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><polyline points="21 3 21 8 16 8"/></svg>
+    </button>
     <button id="drawerTrigger" class="drawer-trigger hidden" type="button" title="Open controls drawer" aria-label="Open controls">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
     </button>
@@ -99,6 +102,7 @@
                 <span id="heroHazardBadge" class="hazard-pill hidden"></span>
               </div>
               <div id="heroSubtitle" class="hero-subtitle">Current Location</div>
+              <div id="heroRemoteTime" class="hero-remote-time hidden"></div>
               <span id="heroAqiBadge" class="aqi-pill hidden"></span>
             </div>
             <div class="hero-right">
@@ -122,6 +126,7 @@
             <div id="dailyList" class="daily-list"></div>
           </div>
         </div>
+        <div id="weatherRefreshedNote" class="weather-refreshed-note"></div>
       </section>
 
       <!-- RIGHT PILLAR: Powerwall + Wall Connector (Enlarged Right-Aligned Numbers) -->
@@ -133,22 +138,23 @@
 
         <div class="surface-card pw-battery-card">
           <div class="pw-top-row">
-            <div class="pw-soc-group">
-              <span class="pw-bolt-badge" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>
-              </span>
-              <div class="pw-soc-inline">
-                <span id="pwPercent" class="pw-percent">--%</span>
-                <span id="pwReserve" class="pw-reserve">Res 20%</span>
-              </div>
-            </div>
             <span id="pwGridBadge" class="grid-badge">Grid Connected</span>
+            <span id="pwReserve" class="pw-reserve">Res 20%</span>
+          </div>
+
+          <div class="pw-capacity-hero">
+            <span class="pw-bolt-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>
+            </span>
+            <span id="pwPercent" class="pw-percent">--%</span>
           </div>
 
           <div class="pw-bar-track">
             <div id="pwBarFill" class="pw-bar-fill"></div>
             <div id="pwReserveMark" class="pw-reserve-mark"></div>
           </div>
+
+          <div id="pwEnergyGraphic" class="pw-energy-graphic" aria-hidden="true"></div>
 
           <div class="pw-activity-row">
             <span id="pwActivityDot" class="activity-dot"></span>
@@ -216,13 +222,13 @@
         <!-- Locations Tab (Search bar at TOP, drag tiles directly, X delete button, no Up/Dn) -->
         <div id="tab-locations" class="tab-panel active">
           <div class="field-group">
-            <label for="citySearchInput">Add a City (Open-Meteo Search)</label>
+            <label id="citySearchLabel" for="citySearchInput">Add a City (Open-Meteo Search)</label>
             <input id="citySearchInput" type="text" placeholder="Type city name (e.g. Seattle, London, Zurich)">
           </div>
           <div id="citySearchResults" class="search-results"></div>
           <label class="toggle-row surface-subcard">
             <input id="hideCurrentToggle" type="checkbox">
-            <span>Remove Current Location (unlocks 1 extra custom city slot, 5 custom cities total)</span>
+            <span>Remove Current Location (unlocks up to 20 custom cities total)</span>
           </label>
           <p class="helper-text">Current Location stays pinned on top when enabled. Drag custom city tiles to reorder or tap X to remove.</p>
           <div id="settingsLocationsList" class="settings-loc-list"></div>
@@ -291,7 +297,9 @@
               <label for="themeSelect">Theme</label>
               <select id="themeSelect">
                 <option value="dark">Dark Obsidian</option>
+                <option value="black">Pure Black (OLED)</option>
                 <option value="light">Warm Linen Light</option>
+                <option value="system">System (Auto)</option>
               </select>
             </div>
           </div>
@@ -487,7 +495,7 @@
           <div><strong>Privacy:</strong> <a href="mailto:privacy@medusko.com">privacy@medusko.com</a></div>
           <div><strong>Social:</strong> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener noreferrer">@meduskodev</a></div>
         </div>
-        <p class="version-line">Hallstat Web v1.0.0-beta.3 | Medusko Software</p>
+        <p class="version-line">Hallstat Web v1.0.0-rc.2 (Build 5) | Medusko Software</p>
       </div>
     </div>
   </div>
