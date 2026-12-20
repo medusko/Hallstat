@@ -34,26 +34,32 @@ import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.EvStation
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -82,7 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.medusko.hallstat.model.DailyForecastItem
-import com.medusko.hallstat.model.HallstatDefaults
+import com.medusko.hallstat.model.HazardSeverity
 import com.medusko.hallstat.model.HourlyForecastItem
 import com.medusko.hallstat.model.LocationSlot
 import com.medusko.hallstat.model.LocationWeather
@@ -119,112 +125,311 @@ fun HallstatScreen(
     state: HallstatUiState,
     isDarkTheme: Boolean,
     isPortraitScreen: Boolean,
-    onSelectLocation: (String) -> Unit,
+    onLocationTapped: (String) -> Unit,
     onMoveLocation: (Int, Int) -> Unit,
+    onOpenHazards: () -> Unit,
     onUserScrollInteraction: () -> Unit,
     onToggleUnit: () -> Unit,
     onToggleOrientation: () -> Unit,
+    onToggleFullScreen: () -> Unit,
+    onSetDrawerOpen: (Boolean) -> Unit,
     onToggleTheme: () -> Unit,
     onRefreshAll: () -> Unit,
     onOpenSettings: (Int) -> Unit,
     onOpenAbout: () -> Unit
 ) {
-    val bgColor = MaterialTheme.colorScheme.background
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = LocalDateTime.now()
+            delay(1000L)
+        }
+    }
+    val timeText = remember(now.minute, now.hour) {
+        now.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+    }
+    val dateText = remember(now.dayOfYear) {
+        now.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US))
+    }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgColor)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        HallstatTopBar(
-            isPortrait = isPortraitScreen,
-            powerwallMode = state.powerwallConfig.mode,
-            powerwallHasError = state.powerwallStats.errorMessage != null,
-            tempUnit = state.tempUnit,
-            isDarkTheme = isDarkTheme,
-            isRefreshing = state.isRefreshing,
-            selectedLocationId = state.selectedLocationId,
-            idleSecondsRemaining = state.idleSecondsRemaining,
-            onReturnToCurrent = { onSelectLocation(HallstatDefaults.CURRENT_LOCATION_ID) },
-            onToggleUnit = onToggleUnit,
-            onRefresh = onRefreshAll,
-            onToggleOrientation = onToggleOrientation,
-            onOpenAbout = onOpenAbout,
-            onToggleTheme = onToggleTheme,
-            onOpenSettings = { onOpenSettings(2) }
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(MaterialTheme.colorScheme.outline)
-        )
-
-        if (isPortraitScreen) {
-            HallstatPortraitLayout(
-                state = state,
-                isDarkTheme = isDarkTheme,
-                onSelectLocation = onSelectLocation,
-                onMoveLocation = onMoveLocation,
-                onUserScrollInteraction = onUserScrollInteraction,
-                onOpenSettings = onOpenSettings
-            )
-        } else {
-            // Symmetrical Three-Pillar Landscape Layout (26% / 48% / 26%)
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                LocationsPillar(
-                    modifier = Modifier
-                        .weight(0.26f)
-                        .fillMaxHeight(),
-                    locations = state.locations,
-                    weatherById = state.weatherById,
-                    selectedLocationId = state.selectedLocationId,
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (!state.isFullScreenMode) {
+                HallstatTopBar(
+                    isPortrait = isPortraitScreen,
+                    timeText = timeText,
+                    dateText = dateText,
+                    powerwallMode = state.powerwallConfig.mode,
+                    powerwallHasError = state.powerwallStats.errorMessage != null,
                     tempUnit = state.tempUnit,
                     isDarkTheme = isDarkTheme,
-                    compactFill = true,
-                    onSelectLocation = onSelectLocation,
-                    onMoveLocation = onMoveLocation,
-                    onEditLocations = { onOpenSettings(0) }
+                    isRefreshing = state.isRefreshing,
+                    onToggleUnit = onToggleUnit,
+                    onRefresh = onRefreshAll,
+                    onToggleOrientation = onToggleOrientation,
+                    onToggleFullScreen = onToggleFullScreen,
+                    onOpenAbout = onOpenAbout,
+                    onToggleTheme = onToggleTheme,
+                    onOpenSettings = { onOpenSettings(1) },
+                    onOpenPowerwallSettings = { onOpenSettings(2) }
                 )
 
-                WeatherCenterPillar(
+                Box(
                     modifier = Modifier
-                        .weight(0.48f)
-                        .fillMaxHeight(),
-                    location = state.activeLocation,
-                    weather = state.activeWeather,
-                    tempUnit = state.tempUnit,
-                    metricToggles = state.metricToggles,
-                    isDarkTheme = isDarkTheme,
-                    idleSecondsRemaining = if (state.selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID) {
-                        state.idleSecondsRemaining
-                    } else {
-                        0
-                    },
-                    onReturnToCurrent = { onSelectLocation(HallstatDefaults.CURRENT_LOCATION_ID) },
-                    onUserInteract = onUserScrollInteraction
-                )
-
-                PowerwallPillar(
-                    modifier = Modifier
-                        .weight(0.26f)
-                        .fillMaxHeight(),
-                    stats = state.powerwallStats,
-                    wallConnector = state.wallConnectorStats,
-                    showWallCharger = state.powerwallConfig.showWallCharger,
-                    isDarkTheme = isDarkTheme,
-                    compactFill = true,
-                    onSetupClick = { onOpenSettings(1) }
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outline)
                 )
             }
+
+            if (isPortraitScreen) {
+                HallstatPortraitLayout(
+                    state = state,
+                    isDarkTheme = isDarkTheme,
+                    timeText = timeText,
+                    dateText = dateText,
+                    onLocationTapped = onLocationTapped,
+                    onOpenHazards = onOpenHazards,
+                    onUserScrollInteraction = onUserScrollInteraction,
+                    onOpenSettings = onOpenSettings
+                )
+            } else {
+                // Symmetrical Three-Pillar Landscape Layout (26% / 48% / 26%)
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = if (state.isFullScreenMode) 8.dp else 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LocationsPillar(
+                        modifier = Modifier
+                            .weight(0.26f)
+                            .fillMaxHeight(),
+                        locations = state.locations,
+                        weatherById = state.weatherById,
+                        selectedLocationId = state.selectedLocationId,
+                        tempUnit = state.tempUnit,
+                        isDarkTheme = isDarkTheme,
+                        onLocationTapped = onLocationTapped,
+                        onMoveLocation = onMoveLocation,
+                        onEditLocations = { onOpenSettings(0) }
+                    )
+
+                    WeatherCenterPillar(
+                        modifier = Modifier
+                            .weight(0.48f)
+                            .fillMaxHeight(),
+                        location = state.activeLocation,
+                        weather = state.activeWeather,
+                        tempUnit = state.tempUnit,
+                        metricToggles = state.metricToggles,
+                        isDarkTheme = isDarkTheme,
+                        showEmbeddedClock = state.isFullScreenMode,
+                        timeText = timeText,
+                        dateText = dateText,
+                        isPortraitMode = false,
+                        onOpenHazards = onOpenHazards,
+                        onUserInteract = onUserScrollInteraction
+                    )
+
+                    PowerwallPillar(
+                        modifier = Modifier
+                            .weight(0.26f)
+                            .fillMaxHeight(),
+                        stats = state.powerwallStats,
+                        wallConnector = state.wallConnectorStats,
+                        showWallCharger = state.powerwallConfig.showWallCharger,
+                        isDarkTheme = isDarkTheme,
+                        compactFill = true,
+                        isPortraitMode = false,
+                        isFullScreenLandscape = state.isFullScreenMode,
+                        onSetupClick = { onOpenSettings(2) }
+                    )
+                }
+            }
+        }
+
+        // Full Screen Drawer Trigger & Floating Controls Drawer
+        if (state.isFullScreenMode) {
+            if (state.showFullScreenDrawer) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { onSetDrawerOpen(false) }
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp, end = 12.dp)
+            ) {
+                if (!state.showFullScreenDrawer) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clickable { onSetDrawerOpen(true) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Menu,
+                                contentDescription = "Open controls drawer",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else {
+                    FullScreenControlDrawer(
+                        powerwallMode = state.powerwallConfig.mode,
+                        powerwallHasError = state.powerwallStats.errorMessage != null,
+                        tempUnit = state.tempUnit,
+                        isDarkTheme = isDarkTheme,
+                        isRefreshing = state.isRefreshing,
+                        onClose = { onSetDrawerOpen(false) },
+                        onExitFullScreen = {
+                            onSetDrawerOpen(false)
+                            onToggleFullScreen()
+                        },
+                        onToggleUnit = onToggleUnit,
+                        onRefresh = {
+                            onRefreshAll()
+                            onSetDrawerOpen(false)
+                        },
+                        onToggleOrientation = {
+                            onToggleOrientation()
+                            onSetDrawerOpen(false)
+                        },
+                        onOpenAbout = {
+                            onSetDrawerOpen(false)
+                            onOpenAbout()
+                        },
+                        onToggleTheme = onToggleTheme,
+                        onOpenSettings = {
+                            onSetDrawerOpen(false)
+                            onOpenSettings(1)
+                        },
+                        onOpenPowerwallSettings = {
+                            onSetDrawerOpen(false)
+                            onOpenSettings(2)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreenControlDrawer(
+    powerwallMode: PowerwallConnectionMode,
+    powerwallHasError: Boolean,
+    tempUnit: TempUnit,
+    isDarkTheme: Boolean,
+    isRefreshing: Boolean,
+    onClose: () -> Unit,
+    onExitFullScreen: () -> Unit,
+    onToggleUnit: () -> Unit,
+    onRefresh: () -> Unit,
+    onToggleOrientation: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenPowerwallSettings: () -> Unit
+) {
+    val badgeColor = when {
+        powerwallHasError -> AlertRed
+        powerwallMode == PowerwallConnectionMode.DEMO -> if (isDarkTheme) SolarAmber else SolarAmberLight
+        else -> if (isDarkTheme) BatteryEmerald else BatteryEmeraldDark
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shadowElevation = 10.dp,
+        modifier = Modifier.width(212.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "CONTROLS",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.8.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                IconButton(onClick = onClose, modifier = Modifier.size(24.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close drawer",
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            ModeStatusPill(
+                text = if (powerwallHasError) "OFFLINE" else powerwallMode.badgeLabel,
+                color = badgeColor,
+                onClick = onOpenPowerwallSettings
+            )
+            DrawerActionRow(Icons.Rounded.FullscreenExit, "Exit Full Screen", onExitFullScreen)
+            DrawerActionRow(Icons.Rounded.Thermostat, "Units (${tempUnit.symbol})", onToggleUnit)
+            DrawerActionRow(Icons.Rounded.Refresh, if (isRefreshing) "Refreshing..." else "Refresh Now", onRefresh)
+            DrawerActionRow(Icons.Rounded.ScreenRotation, "Flip Orientation", onToggleOrientation)
+            DrawerActionRow(
+                if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                if (isDarkTheme) "Light Theme" else "Dark Theme",
+                onToggleTheme
+            )
+            DrawerActionRow(Icons.Rounded.Info, "Information", onOpenAbout)
+            DrawerActionRow(Icons.Rounded.Settings, "Settings", onOpenSettings)
+        }
+    }
+}
+
+@Composable
+private fun DrawerActionRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -233,8 +438,10 @@ fun HallstatScreen(
 private fun HallstatPortraitLayout(
     state: HallstatUiState,
     isDarkTheme: Boolean,
-    onSelectLocation: (String) -> Unit,
-    onMoveLocation: (Int, Int) -> Unit,
+    timeText: String,
+    dateText: String,
+    onLocationTapped: (String) -> Unit,
+    onOpenHazards: () -> Unit,
     onUserScrollInteraction: () -> Unit,
     onOpenSettings: (Int) -> Unit
 ) {
@@ -250,9 +457,9 @@ private fun HallstatPortraitLayout(
             .fillMaxSize()
             .verticalScroll(portraitScroll)
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Center Weather Hero & Forecasts prioritized right under clock in Portrait
+        // 1. Center Weather (with exact 3 visible Next Days + scrollable rest)
         WeatherCenterPillar(
             modifier = Modifier.fillMaxWidth(),
             location = state.activeLocation,
@@ -261,16 +468,26 @@ private fun HallstatPortraitLayout(
             metricToggles = state.metricToggles,
             isDarkTheme = isDarkTheme,
             scrollableInternally = false,
-            idleSecondsRemaining = if (state.selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID) {
-                state.idleSecondsRemaining
-            } else {
-                0
-            },
-            onReturnToCurrent = { onSelectLocation(HallstatDefaults.CURRENT_LOCATION_ID) },
+            showEmbeddedClock = state.isFullScreenMode,
+            timeText = timeText,
+            dateText = dateText,
+            isPortraitMode = true,
+            onOpenHazards = onOpenHazards,
             onUserInteract = onUserScrollInteraction
         )
 
-        // 2. Powerwall & Wall Connector Telemetry
+        // 2. Locations moved right below Next Days as small compact widgets
+        CompactLocationsStrip(
+            locations = state.locations,
+            weatherById = state.weatherById,
+            selectedLocationId = state.selectedLocationId,
+            tempUnit = state.tempUnit,
+            isDarkTheme = isDarkTheme,
+            onLocationTapped = onLocationTapped,
+            onEditLocations = { onOpenSettings(0) }
+        )
+
+        // 3. Powerwall & Wall Connector with enlarged right-aligned numbers
         PowerwallPillar(
             modifier = Modifier.fillMaxWidth(),
             stats = state.powerwallStats,
@@ -278,58 +495,164 @@ private fun HallstatPortraitLayout(
             showWallCharger = state.powerwallConfig.showWallCharger,
             isDarkTheme = isDarkTheme,
             compactFill = false,
-            onSetupClick = { onOpenSettings(1) }
+            isPortraitMode = true,
+            onSetupClick = { onOpenSettings(2) }
         )
+    }
+}
 
-        // 3. 5 Reorderable Locations
-        LocationsPillar(
-            modifier = Modifier.fillMaxWidth(),
-            locations = state.locations,
-            weatherById = state.weatherById,
-            selectedLocationId = state.selectedLocationId,
-            tempUnit = state.tempUnit,
-            isDarkTheme = isDarkTheme,
-            compactFill = false,
-            onSelectLocation = onSelectLocation,
-            onMoveLocation = onMoveLocation,
-            onEditLocations = { onOpenSettings(0) }
-        )
+@Composable
+private fun CompactLocationsStrip(
+    locations: List<LocationSlot>,
+    weatherById: Map<String, LocationWeather>,
+    selectedLocationId: String,
+    tempUnit: TempUnit,
+    isDarkTheme: Boolean,
+    onLocationTapped: (String) -> Unit,
+    onEditLocations: () -> Unit
+) {
+    val activeAccent = if (isDarkTheme) MaterialTheme.colorScheme.primary else MeduskoCobalt
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "LOCATIONS",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.8.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            LighterHeaderPillButton(
+                label = "Edit",
+                icon = Icons.Rounded.Edit,
+                isDarkTheme = isDarkTheme,
+                onClick = onEditLocations
+            )
+        }
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            contentPadding = PaddingValues(end = 4.dp)
+        ) {
+            items(locations, key = { it.id }) { slot ->
+                val weather = weatherById[slot.id]
+                val isSelected = slot.id == selectedLocationId
+                val hasHazard = (weather?.hazards?.isNotEmpty() == true)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) {
+                        activeAccent.copy(alpha = if (isDarkTheme) 0.18f else 0.11f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(
+                        if (isSelected) 1.5.dp else 1.dp,
+                        if (isSelected) activeAccent else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier
+                        .width(114.dp)
+                        .height(58.dp)
+                        .clickable { onLocationTapped(slot.id) }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (slot.isCurrentLocation) Icons.Rounded.MyLocation else Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    tint = if (slot.isCurrentLocation || isSelected) activeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = slot.name,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (hasHazard) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isDarkTheme) SolarAmber else SolarAmberLight)
+                                )
+                            }
+                        }
+
+                        if (weather != null) {
+                            val visual = weatherVisualForCode(weather.weatherCode, isDarkTheme)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Icon(
+                                    imageVector = visual.icon,
+                                    contentDescription = weather.conditionLabel,
+                                    tint = visual.tint,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = tempUnit.formatTemp(weather.tempF),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "--",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun HallstatTopBar(
     isPortrait: Boolean,
+    timeText: String,
+    dateText: String,
     powerwallMode: PowerwallConnectionMode,
     powerwallHasError: Boolean,
     tempUnit: TempUnit,
     isDarkTheme: Boolean,
     isRefreshing: Boolean,
-    selectedLocationId: String,
-    idleSecondsRemaining: Int,
-    onReturnToCurrent: () -> Unit,
     onToggleUnit: () -> Unit,
     onRefresh: () -> Unit,
     onToggleOrientation: () -> Unit,
+    onToggleFullScreen: () -> Unit,
     onOpenAbout: () -> Unit,
     onToggleTheme: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenPowerwallSettings: () -> Unit
 ) {
-    var now by remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = LocalDateTime.now()
-            delay(1000L)
-        }
-    }
-
-    val timeText = remember(now.minute, now.hour) {
-        now.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
-    }
-    val dateText = remember(now.dayOfYear) {
-        now.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US))
-    }
-
     val badgeColor = when {
         powerwallHasError -> AlertRed
         powerwallMode == PowerwallConnectionMode.DEMO -> if (isDarkTheme) SolarAmber else SolarAmberLight
@@ -342,7 +665,7 @@ private fun HallstatTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
@@ -352,26 +675,25 @@ private fun HallstatTopBar(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = "Hallstat",
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    ModeStatusPill(badgeText, badgeColor, onOpenSettings)
-                    if (selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID && idleSecondsRemaining > 0) {
-                        IdleReturnPill(idleSecondsRemaining, onReturnToCurrent)
-                    }
+                    ModeStatusPill(badgeText, badgeColor, onOpenPowerwallSettings)
                 }
                 TopControlButtons(
                     tempUnit = tempUnit,
                     isDarkTheme = isDarkTheme,
                     isRefreshing = isRefreshing,
+                    compact = true,
                     onToggleUnit = onToggleUnit,
                     onRefresh = onRefresh,
                     onToggleOrientation = onToggleOrientation,
+                    onToggleFullScreen = onToggleFullScreen,
                     onOpenAbout = onOpenAbout,
                     onToggleTheme = onToggleTheme,
                     onOpenSettings = onOpenSettings
@@ -419,13 +741,9 @@ private fun HallstatTopBar(
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
-                ModeStatusPill(badgeText, badgeColor, onOpenSettings)
-                if (selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID && idleSecondsRemaining > 0) {
-                    IdleReturnPill(idleSecondsRemaining, onReturnToCurrent)
-                }
+                ModeStatusPill(badgeText, badgeColor, onOpenPowerwallSettings)
             }
 
-            // Enlarged Hallway Clock & Date
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -455,9 +773,11 @@ private fun HallstatTopBar(
                     tempUnit = tempUnit,
                     isDarkTheme = isDarkTheme,
                     isRefreshing = isRefreshing,
+                    compact = false,
                     onToggleUnit = onToggleUnit,
                     onRefresh = onRefresh,
                     onToggleOrientation = onToggleOrientation,
+                    onToggleFullScreen = onToggleFullScreen,
                     onOpenAbout = onOpenAbout,
                     onToggleTheme = onToggleTheme,
                     onOpenSettings = onOpenSettings
@@ -499,85 +819,64 @@ private fun ModeStatusPill(text: String, color: Color, onClick: () -> Unit) {
 }
 
 @Composable
-private fun IdleReturnPill(seconds: Int, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-        modifier = Modifier.clickable { onClick() }
-    ) {
-        Text(
-            text = "Home in ${seconds}s",
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
 private fun TopControlButtons(
     tempUnit: TempUnit,
     isDarkTheme: Boolean,
     isRefreshing: Boolean,
+    compact: Boolean,
     onToggleUnit: () -> Unit,
     onRefresh: () -> Unit,
     onToggleOrientation: () -> Unit,
+    onToggleFullScreen: () -> Unit,
     onOpenAbout: () -> Unit,
     onToggleTheme: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val gap = if (compact) 4.dp else 5.dp
+    val btnSize = if (compact) 27.dp else 30.dp
     Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TopBarTextPill(text = tempUnit.symbol, onClick = onToggleUnit)
-        TopBarIconPill(
-            icon = Icons.Rounded.Refresh,
-            contentDesc = "Refresh",
-            isLoading = isRefreshing,
-            onClick = onRefresh
-        )
-        TopBarIconPill(
-            icon = Icons.Rounded.ScreenRotation,
-            contentDesc = "Flip screen orientation",
-            onClick = onToggleOrientation
-        )
+        TopBarTextPill(text = tempUnit.symbol, size = btnSize, onClick = onToggleUnit)
+        TopBarIconPill(Icons.Rounded.Refresh, "Refresh", btnSize, isRefreshing, onRefresh)
+        TopBarIconPill(Icons.Rounded.ScreenRotation, "Flip screen orientation", btnSize, false, onToggleOrientation)
+        TopBarIconPill(Icons.Rounded.Fullscreen, "Enter full screen mode", btnSize, false, onToggleFullScreen)
         Box(
             modifier = Modifier
                 .width(1.dp)
-                .height(18.dp)
+                .height(16.dp)
                 .background(MaterialTheme.colorScheme.outline)
         )
-        TopBarIconPill(icon = Icons.Rounded.Info, contentDesc = "Information", onClick = onOpenAbout)
+        TopBarIconPill(Icons.Rounded.Info, "Information", btnSize, false, onOpenAbout)
         TopBarIconPill(
-            icon = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-            contentDesc = "Toggle theme",
-            onClick = onToggleTheme
+            if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+            "Toggle theme",
+            btnSize,
+            false,
+            onToggleTheme
         )
-        TopBarIconPill(icon = Icons.Rounded.Settings, contentDesc = "Settings", onClick = onOpenSettings)
+        TopBarIconPill(Icons.Rounded.Settings, "Settings", btnSize, false, onOpenSettings)
     }
 }
 
 @Composable
-private fun TopBarTextPill(text: String, onClick: () -> Unit) {
+private fun TopBarTextPill(text: String, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
-            .height(30.dp)
+            .height(size)
             .clickable { onClick() }
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
+            modifier = Modifier.padding(horizontal = 7.dp)
         ) {
             Text(
                 text = text,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -589,6 +888,7 @@ private fun TopBarTextPill(text: String, onClick: () -> Unit) {
 private fun TopBarIconPill(
     icon: ImageVector,
     contentDesc: String,
+    size: androidx.compose.ui.unit.Dp,
     isLoading: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -597,13 +897,13 @@ private fun TopBarIconPill(
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
-            .size(30.dp)
+            .size(size)
             .clickable { onClick() }
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (isLoading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(13.dp),
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -612,7 +912,7 @@ private fun TopBarIconPill(
                     imageVector = icon,
                     contentDescription = contentDesc,
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -659,7 +959,7 @@ private fun LighterHeaderPillButton(
     }
 }
 
-// ==================== LEFT PILLAR: 5 DRAG-REORDERABLE LOCATIONS ====================
+// ==================== LEFT PILLAR: DRAG-REORDERABLE LOCATIONS ====================
 
 @Composable
 private fun LocationsPillar(
@@ -669,8 +969,7 @@ private fun LocationsPillar(
     selectedLocationId: String,
     tempUnit: TempUnit,
     isDarkTheme: Boolean,
-    compactFill: Boolean,
-    onSelectLocation: (String) -> Unit,
+    onLocationTapped: (String) -> Unit,
     onMoveLocation: (Int, Int) -> Unit,
     onEditLocations: () -> Unit
 ) {
@@ -705,10 +1004,10 @@ private fun LocationsPillar(
         }
 
         Column(
-            modifier = if (compactFill) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            locations.forEachIndexed { index, slot ->
+            locations.forEach { slot ->
                 val isDragging = draggingId == slot.id
 
                 val handleDragDelta: (Float) -> Unit = { delta ->
@@ -726,15 +1025,9 @@ private fun LocationsPillar(
                     }
                 }
 
-                val cardModifier = (if (compactFill) {
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .height(58.dp)
-                })
+                val cardModifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
                     .zIndex(if (isDragging) 10f else 0f)
                     .onSizeChanged { size ->
                         if (size.height > 20) itemHeightPx = size.height
@@ -774,7 +1067,7 @@ private fun LocationsPillar(
                     isDragging = isDragging,
                     tempUnit = tempUnit,
                     isDarkTheme = isDarkTheme,
-                    onClick = { onSelectLocation(slot.id) },
+                    onClick = { onLocationTapped(slot.id) },
                     onGripDragStart = {
                         draggingId = slot.id
                         dragOffsetY = 0f
@@ -812,6 +1105,8 @@ private fun LocationCard(
     }
     val borderColor = if (isSelected || isDragging) activeAccent else MaterialTheme.colorScheme.outline
     val borderWidth = if (isSelected || isDragging) 1.5.dp else 1.dp
+    val hazardCount = weather?.hazards?.size ?: 0
+    val highestSeverity = weather?.hazards?.maxByOrNull { it.severity.ordinal }?.severity
 
     Surface(
         modifier = modifier.clickable { onClick() },
@@ -873,10 +1168,23 @@ private fun LocationCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (hazardCount > 0) {
+                        val dotColor = if (highestSeverity == HazardSeverity.SEVERE || highestSeverity == HazardSeverity.EXTREME) {
+                            AlertRed
+                        } else {
+                            if (isDarkTheme) SolarAmber else SolarAmberLight
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                    }
                 }
                 Text(
                     text = slot.name,
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -902,7 +1210,7 @@ private fun LocationCard(
                         )
                         Text(
                             text = tempUnit.formatTemp(weather.tempF),
-                            fontSize = 16.sp,
+                            fontSize = 16.5.sp,
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -925,7 +1233,7 @@ private fun LocationCard(
     }
 }
 
-// ==================== CENTER PILLAR: FULLY SCROLLABLE WEATHER HERO + HOURLY + MULTI-DAY ====================
+// ==================== CENTER PILLAR: WEATHER HERO + HOURLY + MULTI-DAY ====================
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -937,8 +1245,11 @@ private fun WeatherCenterPillar(
     metricToggles: WeatherMetricToggles,
     isDarkTheme: Boolean,
     scrollableInternally: Boolean = true,
-    idleSecondsRemaining: Int,
-    onReturnToCurrent: () -> Unit,
+    showEmbeddedClock: Boolean = false,
+    timeText: String = "",
+    dateText: String = "",
+    isPortraitMode: Boolean = false,
+    onOpenHazards: () -> Unit,
     onUserInteract: () -> Unit
 ) {
     val hourlyListState = rememberLazyListState()
@@ -979,6 +1290,13 @@ private fun WeatherCenterPillar(
         }
 
         val visual = weatherVisualForCode(weather.weatherCode, isDarkTheme)
+        val hazardCount = weather.hazards.size
+        val highestSeverity = weather.hazards.maxByOrNull { it.severity.ordinal }?.severity
+        val hazardColor = when (highestSeverity) {
+            HazardSeverity.EXTREME, HazardSeverity.SEVERE -> AlertRed
+            HazardSeverity.MODERATE, HazardSeverity.ADVISORY -> if (isDarkTheme) SolarAmber else SolarAmberLight
+            null -> if (isDarkTheme) BatteryEmerald else BatteryEmeraldDark
+        }
 
         val contentModifier = if (scrollableInternally) {
             Modifier
@@ -993,18 +1311,54 @@ private fun WeatherCenterPillar(
 
         Column(
             modifier = contentModifier,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            // 1. Center Weather Hero Header
+            // Full Screen Mode: Clock & Date placed cleanly on top of Current Weather
+            if (showEmbeddedClock) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = timeText,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = dateText,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                )
+            }
+
+            // 1. Center Weather Hero Header (tappable to view Hazards & Air Quality)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onOpenHazards() }
+                    .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Text(
                             text = location.name,
@@ -1014,19 +1368,31 @@ private fun WeatherCenterPillar(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        ) {
-                            Text(
-                                text = weather.providerLabel,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                maxLines = 1
-                            )
+                        if (hazardCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = hazardColor.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, hazardColor.copy(alpha = 0.55f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = "Active hazards",
+                                        tint = hazardColor,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = "$hazardCount ${if (hazardCount == 1) "Hazard" else "Hazards"}",
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = hazardColor
+                                    )
+                                }
+                            }
                         }
                     }
                     Text(
@@ -1034,17 +1400,14 @@ private fun WeatherCenterPillar(
                             append(if (location.isCurrentLocation) "Current Location" else location.region)
                             append("  |  ")
                             append("H:${tempUnit.formatTemp(weather.highF)}  L:${tempUnit.formatTemp(weather.lowF)}")
-                            if (idleSecondsRemaining > 0) {
-                                append("  |  Tap to return")
+                            if (weather.airQuality != null) {
+                                append("  |  AQI ${weather.airQuality.usAqi}")
                             }
                         },
                         fontSize = 10.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable {
-                            if (idleSecondsRemaining > 0) onReturnToCurrent()
-                        }
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -1086,7 +1449,7 @@ private fun WeatherCenterPillar(
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    maxItemsInEachRow = if (scrollableInternally) 6 else 3
+                    maxItemsInEachRow = if (isPortraitMode) 3 else 6
                 ) {
                     if (metricToggles.showSunrise) {
                         MiniWeatherMetric(Icons.Rounded.WbTwilight, "Sunrise", weather.sunrise)
@@ -1133,7 +1496,7 @@ private fun WeatherCenterPillar(
                 }
             }
 
-            // 4. Multi-Day Forecast Section (scrolls cleanly with whole center pillar)
+            // 4. Multi-Day Forecast (Portrait displays exact 3 rows with scrollable rest)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = "NEXT DAYS",
@@ -1147,14 +1510,23 @@ private fun WeatherCenterPillar(
                 val weekMax = weather.dailyForecast.maxOfOrNull { it.highF } ?: 80.0
                 val span = max(1.0, weekMax - weekMin)
 
-                weather.dailyForecast.forEach { day ->
-                    DailyForecastRow(
-                        item = day,
-                        weekMinF = weekMin,
-                        weekSpanF = span,
-                        tempUnit = tempUnit,
-                        isDarkTheme = isDarkTheme
-                    )
+                if (isPortraitMode) {
+                    val dailyScroll = rememberScrollState()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(114.dp)
+                            .verticalScroll(dailyScroll),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        weather.dailyForecast.forEach { day ->
+                            DailyForecastRow(day, weekMin, span, tempUnit, isDarkTheme)
+                        }
+                    }
+                } else {
+                    weather.dailyForecast.forEach { day ->
+                        DailyForecastRow(day, weekMin, span, tempUnit, isDarkTheme)
+                    }
                 }
             }
         }
@@ -1357,6 +1729,8 @@ private fun PowerwallPillar(
     showWallCharger: Boolean,
     isDarkTheme: Boolean,
     compactFill: Boolean,
+    isPortraitMode: Boolean,
+    isFullScreenLandscape: Boolean = false,
     onSetupClick: () -> Unit
 ) {
     val batteryColor = if (isDarkTheme) BatteryEmerald else BatteryEmeraldDark
@@ -1388,7 +1762,7 @@ private fun PowerwallPillar(
     val effectiveVoltage = stats.voltageV ?: wallConnector.gridVoltageV
     val effectiveHz = stats.frequencyHz ?: wallConnector.gridHz
     val elecFooter = if (effectiveVoltage != null && effectiveHz != null) {
-        String.format(Locale.US, "%.0fV • %.1fHz", effectiveVoltage, effectiveHz)
+        String.format(Locale.US, "%.0fV %.1fHz", effectiveVoltage, effectiveHz)
     } else {
         stats.sourceLabel
     }
@@ -1400,7 +1774,10 @@ private fun PowerwallPillar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+                .padding(
+                    start = 2.dp,
+                    end = if (isFullScreenLandscape) 44.dp else 2.dp
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -1447,7 +1824,7 @@ private fun PowerwallPillar(
                             },
                             contentDescription = "Battery",
                             tint = batteryColor,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Row(
                             verticalAlignment = Alignment.Bottom,
@@ -1455,14 +1832,14 @@ private fun PowerwallPillar(
                         ) {
                             Text(
                                 text = "${stats.batteryPercent.roundToInt()}%",
-                                fontSize = 19.sp,
+                                fontSize = 21.sp,
                                 fontWeight = FontWeight.Black,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                lineHeight = 19.sp
+                                lineHeight = 21.sp
                             )
                             Text(
                                 text = "Res ${stats.backupReservePercent.roundToInt()}%",
-                                fontSize = 8.sp,
+                                fontSize = 8.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(bottom = 2.dp)
                             )
@@ -1546,7 +1923,7 @@ private fun PowerwallPillar(
         } else {
             Modifier
                 .fillMaxWidth()
-                .height(66.dp)
+                .height(92.dp)
         }
 
         // Row 1: Solar | Battery
@@ -1555,26 +1932,24 @@ private fun PowerwallPillar(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             PowerFlowTile(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 icon = Icons.Rounded.WbSunny,
                 label = "SOLAR",
                 valueText = String.format(Locale.US, "%.2f", stats.solarPowerKw),
                 unit = "kW",
-                subtext = if (stats.solarPowerKw > 0.05) "Generating" else "Idle",
-                accent = solarColor
+                subtext = if (stats.solarPowerKw > 0.05) "Gen" else "Idle",
+                accent = solarColor,
+                isPortraitMode = isPortraitMode
             )
             PowerFlowTile(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 icon = Icons.Rounded.Bolt,
                 label = "BATTERY",
                 valueText = String.format(Locale.US, "%.2f", abs(stats.batteryFlowKw)),
                 unit = "kW",
                 subtext = batteryFlowText,
-                accent = batteryColor
+                accent = batteryColor,
+                isPortraitMode = isPortraitMode
             )
         }
 
@@ -1584,30 +1959,28 @@ private fun PowerwallPillar(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             PowerFlowTile(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 icon = Icons.Rounded.Home,
                 label = "HOUSE",
                 valueText = String.format(Locale.US, "%.2f", stats.houseLoadKw),
                 unit = "kW",
                 subtext = "Pulling",
-                accent = houseColor
+                accent = houseColor,
+                isPortraitMode = isPortraitMode
             )
             PowerFlowTile(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 icon = Icons.Rounded.ElectricBolt,
                 label = "GRID",
                 valueText = String.format(Locale.US, "%.2f", abs(stats.gridFlowKw)),
                 unit = "kW",
                 subtext = gridFlowText,
-                accent = gridColor
+                accent = gridColor,
+                isPortraitMode = isPortraitMode
             )
         }
 
-        // Row 3: Car Charger (optional) | Self-Powered (same-sized companion widget)
+        // Row 3: Car Charger (optional) | Self-Powered
         Row(
             modifier = rowModifier,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1619,24 +1992,22 @@ private fun PowerwallPillar(
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 PowerFlowTile(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                     icon = Icons.Rounded.EvStation,
                     label = "CAR",
                     valueText = String.format(Locale.US, "%.2f", wallConnector.powerKw),
                     unit = "kW",
                     subtext = wallConnector.statusLabel,
-                    accent = chargerAccent
+                    accent = chargerAccent,
+                    isPortraitMode = isPortraitMode
                 )
             }
             SelfPoweredTile(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 percent = stats.selfPoweredPercent,
                 footerText = elecFooter,
-                accent = batteryColor
+                accent = batteryColor,
+                isPortraitMode = isPortraitMode
             )
         }
     }
@@ -1650,8 +2021,10 @@ private fun PowerFlowTile(
     valueText: String,
     unit: String,
     subtext: String,
-    accent: Color
+    accent: Color,
+    isPortraitMode: Boolean
 ) {
+    val valSize = if (isPortraitMode) 23.sp else 20.sp
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(11.dp),
@@ -1661,60 +2034,64 @@ private fun PowerFlowTile(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.Center
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = if (isPortraitMode) 9.5.sp else 8.5.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.5.sp,
+                        color = accent,
+                        maxLines = 1
+                    )
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = accent,
+                        modifier = Modifier.size(if (isPortraitMode) 15.dp else 13.dp)
+                    )
+                }
                 Text(
-                    text = label,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.5.sp,
-                    color = accent,
-                    maxLines = 1
-                )
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = accent,
-                    modifier = Modifier.size(12.dp)
+                    text = subtext,
+                    fontSize = if (isPortraitMode) 9.5.sp else 8.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.height(1.dp))
+
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.End
             ) {
                 Text(
                     text = valueText,
-                    fontSize = 14.5.sp,
+                    fontSize = valSize,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurface,
-                    lineHeight = 14.5.sp,
+                    textAlign = TextAlign.End,
+                    lineHeight = valSize,
                     maxLines = 1
                 )
+                Spacer(modifier = Modifier.width(2.dp))
                 Text(
                     text = unit,
-                    fontSize = 7.5.sp,
+                    fontSize = if (isPortraitMode) 9.5.sp else 8.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 1.dp)
+                    modifier = Modifier.padding(bottom = 2.dp)
                 )
             }
-            Text(
-                text = subtext,
-                fontSize = 7.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 8.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -1724,8 +2101,10 @@ private fun SelfPoweredTile(
     modifier: Modifier,
     percent: Int,
     footerText: String,
-    accent: Color
+    accent: Color,
+    isPortraitMode: Boolean
 ) {
+    val valSize = if (isPortraitMode) 23.sp else 20.sp
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(11.dp),
@@ -1735,63 +2114,71 @@ private fun SelfPoweredTile(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.Center
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "SELF",
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.5.sp,
-                    color = accent,
-                    maxLines = 1
-                )
-                Icon(
-                    imageVector = Icons.Rounded.Shield,
-                    contentDescription = "Self-Powered",
-                    tint = accent,
-                    modifier = Modifier.size(12.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(1.dp))
-            Text(
-                text = "$percent%",
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Black,
-                fontFamily = FontFamily.Monospace,
-                color = accent,
-                lineHeight = 14.5.sp
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SELF",
+                        fontSize = if (isPortraitMode) 9.5.sp else 8.5.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.5.sp,
+                        color = accent,
+                        maxLines = 1
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = "Self-Powered",
+                        tint = accent,
+                        modifier = Modifier.size(if (isPortraitMode) 15.dp else 13.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth((percent / 100f).coerceIn(0f, 1f))
+                        .fillMaxWidth()
+                        .height(4.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(accent)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth((percent / 100f).coerceIn(0f, 1f))
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accent)
+                    )
+                }
+                Text(
+                    text = footerText,
+                    fontSize = if (isPortraitMode) 8.5.sp else 8.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = footerText,
-                fontSize = 6.8.sp,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 8.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.End
+            ) {
+                Text(
+                    text = "$percent%",
+                    fontSize = valSize,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = FontFamily.Monospace,
+                    color = accent,
+                    textAlign = TextAlign.End,
+                    lineHeight = valSize,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

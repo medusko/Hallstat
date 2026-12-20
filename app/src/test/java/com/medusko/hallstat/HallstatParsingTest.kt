@@ -166,4 +166,36 @@ class HallstatParsingTest {
         assertTrue(PowerwallClient.isPrivateLanHost("powerwall.local"))
         assertFalse(PowerwallClient.isPrivateLanHost("example.com"))
     }
+
+    @Test
+    fun parseNwsAlertsAndAirQuality() {
+        val alertsJson = """
+            {
+              "features": [
+                {
+                  "properties": {
+                    "id": "nws-1",
+                    "event": "High Wind Warning",
+                    "severity": "Severe",
+                    "headline": "High Wind Warning until Sunday",
+                    "description": "Strong gusts expected across the bay.",
+                    "instruction": "Secure loose outdoor objects.",
+                    "expires": "2026-12-20T08:00:00Z"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val hazards = WeatherRepository.parseNwsAlertsJson(alertsJson)
+        assertEquals(1, hazards.size)
+        assertEquals("High Wind Warning", hazards.first().event)
+        assertEquals("NOAA / NWS", hazards.first().source)
+
+        val aqiJson = """{"current":{"us_aqi":58,"pm2_5":8.3,"pm10":9.1}}"""
+        val aqi = WeatherRepository.parseAirQualityJson(aqiJson)
+        assertNotNull(aqi)
+        requireNotNull(aqi)
+        assertEquals(58, aqi.usAqi)
+        assertEquals("Moderate", aqi.categoryLabel)
+    }
 }

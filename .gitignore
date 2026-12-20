@@ -19,3 +19,9 @@ build/
 *.zip
 __pycache__/
 *.pyc
+ios/.build/
+ios/build/
+ios/*.xcodeproj/
+*.ipa
+*.app
+*.dSYM.zip

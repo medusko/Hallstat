@@ -1,0 +1,329 @@
+import SwiftUI
+
+struct HallstatSettingsSheet: View {
+    @ObservedObject var viewModel: HallstatViewModel
+    let palette: HallstatPalette
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var searchQuery = ""
+    @State private var subnetPrefix = HallstatDefaults.defaultSubnetPrefix
+    @State private var draftConfig = PowerwallConfig()
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("Settings Tab", selection: $viewModel.settingsTab) {
+                    Text("Locations").tag(0)
+                    Text("Display & Feeds").tag(1)
+                    Text("Powerwall & EV").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .padding()
+
+                if viewModel.settingsTab == 0 {
+                    locationsTab
+                } else if viewModel.settingsTab == 1 {
+                    displayTab
+                } else {
+                    powerwallTab
+                }
+            }
+            .background(palette.background)
+            .navigationTitle("Hallstat Settings")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        viewModel.persistDisplayPrefs()
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                draftConfig = viewModel.powerwallConfig
+            }
+        }
+    }
+
+    private var locationsTab: some View {
+        List {
+            Section("Add a City") {
+                TextField("Search Open-Meteo cities", text: $searchQuery)
+                    .onChange(of: searchQuery) { _, newValue in
+                        Task { await viewModel.searchCities(newValue) }
+                    }
+                ForEach(viewModel.citySearchResults) { city in
+                    Button {
+                        viewModel.addCity(city)
+                        searchQuery = ""
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(city.name).font(.headline)
+                                Text(city.subtitle).font(.caption).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Label("Add", systemImage: "plus.circle.fill")
+                                .font(.caption.bold())
+                        }
+                    }
+                }
+            }
+
+            Section("Drag Tiles to Reorder") {
+                ForEach(viewModel.locations) { slot in
+                    HStack {
+                        Image(systemName: "line.3.horizontal")
+                            .foregroundColor(.secondary)
+                        VStack(alignment: .leading) {
+                            Text(slot.isCurrentLocation ? "\(slot.name) (Current)" : slot.name)
+                                .font(.subheadline.bold())
+                            Text(slot.isCurrentLocation ? "Automatic location" : slot.region)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        if !slot.isCurrentLocation {
+                            Button {
+                                viewModel.removeLocation(slot.id)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(.red)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .onMove { offsets, destination in
+                    viewModel.moveLocations(fromOffsets: offsets, toOffset: destination)
+                }
+            }
+        }
+    }
+
+    private var displayTab: some View {
+        Form {
+            Section("Auto-Refresh Interval") {
+                Picker("Refresh Every", selection: $viewModel.refreshInterval) {
+                    ForEach(RefreshInterval.allCases) { interval in
+                        Text(interval.label).tag(interval)
+                    }
+                }
+                .onChange(of: viewModel.refreshInterval) { _, _ in
+                    viewModel.persistDisplayPrefs()
+                    viewModel.restartPolling()
+                }
+            }
+
+            Section("Weather Detail Metrics") {
+                Toggle("Sunrise", isOn: $viewModel.metricToggles.showSunrise)
+                Toggle("Feels Like", isOn: $viewModel.metricToggles.showFeelsLike)
+                Toggle("Wind", isOn: $viewModel.metricToggles.showWind)
+                Toggle("Humidity", isOn: $viewModel.metricToggles.showHumidity)
+                Toggle("UV Index", isOn: $viewModel.metricToggles.showUv)
+                Toggle("Sunset", isOn: $viewModel.metricToggles.showSunset)
+            }
+
+            Section("Display & Feeds") {
+                Picker("Weather Feed", selection: $viewModel.weatherProvider) {
+                    ForEach(WeatherFeedProvider.allCases) { feed in
+                        Text(feed.label).tag(feed)
+                    }
+                }
+                Toggle("Full Screen Mode", isOn: $viewModel.isFullScreenMode)
+                Toggle("Portrait Layout", isOn: $viewModel.isPortraitOverride)
+                Picker("Units", selection: $viewModel.tempUnit) {
+                    ForEach(TempUnit.allCases) { unit in
+                        Text(unit.symbol).tag(unit)
+                    }
+                }
+                Picker("Theme", selection: $viewModel.themeMode) {
+                    ForEach(ThemeMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                Toggle("Allow IP Geolocation Fallback", isOn: $viewModel.allowIpFallback)
+            }
+        }
+        .onChange(of: viewModel.metricToggles) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.isFullScreenMode) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.isPortraitOverride) { _, _ in viewModel.persistDisplayPrefs() }
+    }
+
+    private var powerwallTab: some View {
+        Form {
+            Section("LAN Auto-Discovery") {
+                HStack {
+                    TextField("Subnet Prefix", text: $subnetPrefix)
+                    Button(viewModel.isScanningLan ? "Scanning..." : "Scan") {
+                        Task { await viewModel.scanLan(subnetPrefix: subnetPrefix) }
+                    }
+                    .disabled(viewModel.isScanningLan)
+                }
+                if !viewModel.lanScanMessage.isEmpty {
+                    Text(viewModel.lanScanMessage)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                ForEach(viewModel.discoveredDevices) { dev in
+                    Button {
+                        if dev.kind == .powerwall {
+                            draftConfig.gatewayHost = dev.ip
+                            draftConfig.mode = .localGateway
+                        } else {
+                            draftConfig.wallConnectorHost = dev.ip
+                            draftConfig.showWallCharger = true
+                        }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(dev.title).font(.subheadline.bold())
+                                Text(dev.detail).font(.caption).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Text("Use IP").font(.caption.bold())
+                        }
+                    }
+                }
+            }
+
+            Section("Powerwall Connection") {
+                Picker("Mode", selection: $draftConfig.mode) {
+                    ForEach(PowerwallConnectionMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                if draftConfig.mode == .localGateway {
+                    TextField("Gateway IP", text: $draftConfig.gatewayHost)
+                    TextField("Tesla Email (optional)", text: $draftConfig.gatewayEmail)
+                    SecureField("Customer Password (last 5 of sticker)", text: $draftConfig.gatewayPassword)
+                } else if draftConfig.mode == .pypowerwallProxy {
+                    TextField("Proxy Base URL", text: $draftConfig.proxyBaseUrl)
+                }
+            }
+
+            Section("Tesla Wall Connector") {
+                Toggle("Show Car Charger Widget", isOn: $draftConfig.showWallCharger)
+                if draftConfig.showWallCharger {
+                    TextField("Wall Connector IP", text: $draftConfig.wallConnectorHost)
+                }
+            }
+
+            Section {
+                Button("Save & Apply") {
+                    viewModel.savePowerwallConfig(draftConfig)
+                }
+                Button("Test Connection") {
+                    Task { await viewModel.testPowerwallConfig(draftConfig) }
+                }
+                if !viewModel.powerwallTestMessage.isEmpty {
+                    Text(viewModel.powerwallTestMessage)
+                        .font(.caption)
+                        .foregroundColor(viewModel.powerwallTestMessage.contains("failed") ? .red : .green)
+                }
+            }
+        }
+    }
+}
+
+struct HallstatHazardsSheet: View {
+    let location: LocationSlot?
+    let weather: LocationWeather?
+    let palette: HallstatPalette
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let aqi = weather?.airQuality {
+                    Section("Air Quality") {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(aqi.categoryLabel).font(.headline)
+                                Text(String(format: "PM2.5: %.1f ug/m3 | PM10: %.1f ug/m3", aqi.pm25, aqi.pm10))
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Text("AQI \(aqi.usAqi)")
+                                .font(.title3.bold())
+                        }
+                    }
+                }
+
+                Section("Weather Hazards") {
+                    let hazards = weather?.hazards ?? []
+                    if hazards.isEmpty {
+                        Label("No active weather hazards reported.", systemImage: "checkmark.seal.fill")
+                            .foregroundColor(palette.battery)
+                    } else {
+                        ForEach(hazards) { hazard in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(hazard.event).font(.headline)
+                                    Spacer()
+                                    Text(hazard.severity.label.uppercased())
+                                        .font(.caption2.bold())
+                                        .foregroundColor(hazard.severity >= .severe ? .red : .orange)
+                                }
+                                Text(hazard.headline).font(.subheadline)
+                                if !hazard.description.isEmpty {
+                                    Text(hazard.description).font(.caption).foregroundColor(.secondary)
+                                }
+                                if !hazard.instruction.isEmpty {
+                                    Text("Guidance: \(hazard.instruction)").font(.caption.bold())
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("\(location?.name ?? "Location") Hazards")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+struct HallstatInfoSheet: View {
+    let palette: HallstatPalette
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("About Hallstat") {
+                    Text("Three-pillar hallway dashboard for multi-location weather forecasts, hazards, air quality, Tesla Powerwall telemetry, and Gen 3 Wall Connector EV status. Zero ads and zero tracking.")
+                        .font(.subheadline)
+                    Text("Version \(HallstatDefaults.versionName) (Build \(HallstatDefaults.buildNumber))")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+
+                Section("Links & Resources") {
+                    Link("Live Web App", destination: URL(string: "https://medusko.github.io/Hallstat/")!)
+                    Link("Source Code", destination: URL(string: "https://github.com/medusko/Hallstat")!)
+                    Link("Changelog", destination: URL(string: "https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md")!)
+                    Link("Releases", destination: URL(string: "https://github.com/medusko/Hallstat/releases")!)
+                    Link("Issue Tracker", destination: URL(string: "https://github.com/medusko/Hallstat/issues")!)
+                    Link("Privacy Policy", destination: URL(string: "https://medusko.github.io/privacy/#hallstat")!)
+                    Link("Sponsor", destination: URL(string: "https://github.com/sponsors/Zlatty")!)
+                }
+
+                Section("Contact") {
+                    Link("medusko.com", destination: URL(string: "https://medusko.com")!)
+                    Link("support@medusko.com", destination: URL(string: "mailto:support@medusko.com")!)
+                    Link("privacy@medusko.com", destination: URL(string: "mailto:privacy@medusko.com")!)
+                }
+            }
+            .navigationTitle("Information")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
+}

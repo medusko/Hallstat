@@ -1,0 +1,440 @@
+import Foundation
+
+public enum ThemeMode: String, Codable, CaseIterable, Identifiable {
+    case dark = "Dark"
+    case light = "Light"
+    case system = "System"
+    public var id: String { rawValue }
+}
+
+public enum TempUnit: String, Codable, CaseIterable, Identifiable {
+    case fahrenheit = "F"
+    case celsius = "C"
+    public var id: String { rawValue }
+    public var symbol: String { self == .fahrenheit ? "°F" : "°C" }
+
+    public func formatTemp(_ tempF: Double) -> String {
+        let value = self == .fahrenheit ? tempF : (tempF - 32.0) * 5.0 / 9.0
+        return "\(Int(value.rounded()))°"
+    }
+
+    public func formatWind(_ mph: Double) -> String {
+        if self == .fahrenheit {
+            return "\(Int(mph.rounded())) mph"
+        }
+        return "\(Int((mph * 1.60934).rounded())) km/h"
+    }
+}
+
+public enum RefreshInterval: Int, Codable, CaseIterable, Identifiable {
+    case oneMinute = 60
+    case fiveMinutes = 300
+    case fifteenMinutes = 900
+    case oneHour = 3600
+
+    public var id: Int { rawValue }
+    public var label: String {
+        switch self {
+        case .oneMinute: return "1 min"
+        case .fiveMinutes: return "5 min"
+        case .fifteenMinutes: return "15 min"
+        case .oneHour: return "1 hour"
+        }
+    }
+}
+
+public enum WeatherFeedProvider: String, Codable, CaseIterable, Identifiable {
+    case openMeteo = "open-meteo"
+    case noaaNws = "noaa"
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .openMeteo: return "Open-Meteo (Global Free)"
+        case .noaaNws: return "NOAA / NWS (US + Open-Meteo)"
+        }
+    }
+}
+
+public enum PowerwallConnectionMode: String, Codable, CaseIterable, Identifiable {
+    case demo = "demo"
+    case localGateway = "gateway"
+    case pypowerwallProxy = "proxy"
+
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .demo: return "Live Demo Simulation"
+        case .localGateway: return "Local Gateway HTTPS (PW2/+)"
+        case .pypowerwallProxy: return "pypowerwall / Proxy (PW3)"
+        }
+    }
+    public var badgeLabel: String {
+        switch self {
+        case .demo: return "DEMO"
+        case .localGateway: return "LAN LIVE"
+        case .pypowerwallProxy: return "PROXY"
+        }
+    }
+}
+
+public enum PowerwallActivityState: String, Codable {
+    case chargingFromSolar
+    case chargingFromGrid
+    case poweringHome
+    case exportingSolar
+    case standby
+    case offGridBackup
+}
+
+public enum HazardSeverity: Int, Codable, Comparable {
+    case advisory = 0
+    case moderate = 1
+    case severe = 2
+    case extreme = 3
+
+    public static func < (lhs: HazardSeverity, rhs: HazardSeverity) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+
+    public var label: String {
+        switch self {
+        case .advisory: return "Advisory"
+        case .moderate: return "Moderate"
+        case .severe: return "Severe"
+        case .extreme: return "Extreme"
+        }
+    }
+}
+
+public struct WeatherHazard: Codable, Identifiable, Equatable {
+    public let id: String
+    public let event: String
+    public let severity: HazardSeverity
+    public let headline: String
+    public let description: String
+    public let instruction: String
+    public let expires: String
+    public let source: String
+
+    public init(
+        id: String,
+        event: String,
+        severity: HazardSeverity,
+        headline: String,
+        description: String,
+        instruction: String,
+        expires: String,
+        source: String
+    ) {
+        self.id = id
+        self.event = event
+        self.severity = severity
+        self.headline = headline
+        self.description = description
+        self.instruction = instruction
+        self.expires = expires
+        self.source = source
+    }
+}
+
+public struct AirQualitySnapshot: Codable, Equatable {
+    public let usAqi: Int
+    public let pm25: Double
+    public let pm10: Double
+    public let categoryLabel: String
+
+    public init(usAqi: Int, pm25: Double, pm10: Double, categoryLabel: String) {
+        self.usAqi = usAqi
+        self.pm25 = pm25
+        self.pm10 = pm10
+        self.categoryLabel = categoryLabel
+    }
+}
+
+public struct WeatherMetricToggles: Codable, Equatable {
+    public var showSunrise: Bool = true
+    public var showFeelsLike: Bool = true
+    public var showWind: Bool = true
+    public var showHumidity: Bool = true
+    public var showUv: Bool = true
+    public var showSunset: Bool = true
+
+    public init(
+        showSunrise: Bool = true,
+        showFeelsLike: Bool = true,
+        showWind: Bool = true,
+        showHumidity: Bool = true,
+        showUv: Bool = true,
+        showSunset: Bool = true
+    ) {
+        self.showSunrise = showSunrise
+        self.showFeelsLike = showFeelsLike
+        self.showWind = showWind
+        self.showHumidity = showHumidity
+        self.showUv = showUv
+        self.showSunset = showSunset
+    }
+
+    public var anyEnabled: Bool {
+        showSunrise || showFeelsLike || showWind || showHumidity || showUv || showSunset
+    }
+}
+
+public struct LocationSlot: Codable, Identifiable, Equatable {
+    public let id: String
+    public let isCurrentLocation: Bool
+    public var name: String
+    public var region: String
+    public var latitude: Double
+    public var longitude: Double
+
+    public init(
+        id: String,
+        isCurrentLocation: Bool,
+        name: String,
+        region: String,
+        latitude: Double,
+        longitude: Double
+    ) {
+        self.id = id
+        self.isCurrentLocation = isCurrentLocation
+        self.name = name
+        self.region = region
+        self.latitude = latitude
+        self.longitude = longitude
+    }
+}
+
+public struct GeocodedCity: Codable, Identifiable, Equatable {
+    public var id: String { "\(name)_\(latitude)_\(longitude)" }
+    public let name: String
+    public let region: String
+    public let country: String
+    public let latitude: Double
+    public let longitude: Double
+
+    public var subtitle: String {
+        [region, country].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
+public struct HourlyForecastItem: Codable, Identifiable, Equatable {
+    public var id: String { "\(timeLabel)_\(tempF)" }
+    public let timeLabel: String
+    public let tempF: Double
+    public let weatherCode: Int
+    public let condition: String
+    public let precipProbPercent: Int
+    public let isNow: Bool
+}
+
+public struct DailyForecastItem: Codable, Identifiable, Equatable {
+    public var id: String { "\(dayLabel)_\(dateLabel)" }
+    public let dayLabel: String
+    public let dateLabel: String
+    public let weatherCode: Int
+    public let condition: String
+    public let lowF: Double
+    public let highF: Double
+    public let precipProbPercent: Int
+}
+
+public struct LocationWeather: Codable, Equatable {
+    public let locationId: String
+    public let tempF: Double
+    public let feelsLikeF: Double
+    public let highF: Double
+    public let lowF: Double
+    public let humidityPercent: Int
+    public let windSpeedMph: Double
+    public let windCardinal: String
+    public let uvIndex: Double
+    public let weatherCode: Int
+    public let conditionLabel: String
+    public let sunrise: String
+    public let sunset: String
+    public let hourlyRestOfDay: [HourlyForecastItem]
+    public let dailyForecast: [DailyForecastItem]
+    public var hazards: [WeatherHazard]
+    public var airQuality: AirQualitySnapshot?
+}
+
+public struct WallConnectorStats: Codable, Equatable {
+    public let isEnabled: Bool
+    public let host: String
+    public let isReachable: Bool
+    public let vehicleConnected: Bool
+    public let isCharging: Bool
+    public let powerKw: Double
+    public let currentAmps: Double
+    public let gridVoltageV: Double?
+    public let gridHz: Double?
+    public let statusLabel: String
+
+    public init(
+        isEnabled: Bool = true,
+        host: String = HallstatDefaults.defaultWallConnectorHost,
+        isReachable: Bool = false,
+        vehicleConnected: Bool = false,
+        isCharging: Bool = false,
+        powerKw: Double = 0.0,
+        currentAmps: Double = 0.0,
+        gridVoltageV: Double? = nil,
+        gridHz: Double? = nil,
+        statusLabel: String = "Unplugged"
+    ) {
+        self.isEnabled = isEnabled
+        self.host = host
+        self.isReachable = isReachable
+        self.vehicleConnected = vehicleConnected
+        self.isCharging = isCharging
+        self.powerKw = powerKw
+        self.currentAmps = currentAmps
+        self.gridVoltageV = gridVoltageV
+        self.gridHz = gridHz
+        self.statusLabel = statusLabel
+    }
+}
+
+public struct PowerwallStats: Codable, Equatable {
+    public let batteryPercent: Double
+    public let backupReservePercent: Double
+    public let activityState: PowerwallActivityState
+    public let activitySummary: String
+    public let houseLoadKw: Double
+    public let solarPowerKw: Double
+    public let batteryFlowKw: Double
+    public let gridFlowKw: Double
+    public let gridConnected: Bool
+    public let gridStatusLabel: String
+    public let voltageV: Double?
+    public let frequencyHz: Double?
+    public let selfPoweredPercent: Int
+    public let modeUsed: PowerwallConnectionMode
+    public let sourceLabel: String
+    public let errorMessage: String?
+}
+
+public struct PowerwallConfig: Codable, Equatable {
+    public var mode: PowerwallConnectionMode
+    public var gatewayHost: String
+    public var gatewayEmail: String
+    public var gatewayPassword: String
+    public var proxyBaseUrl: String
+    public var showWallCharger: Bool
+    public var wallConnectorHost: String
+
+    public init(
+        mode: PowerwallConnectionMode = .demo,
+        gatewayHost: String = HallstatDefaults.defaultPowerwallHost,
+        gatewayEmail: String = "",
+        gatewayPassword: String = "",
+        proxyBaseUrl: String = "",
+        showWallCharger: Bool = true,
+        wallConnectorHost: String = HallstatDefaults.defaultWallConnectorHost
+    ) {
+        self.mode = mode
+        self.gatewayHost = gatewayHost
+        self.gatewayEmail = gatewayEmail
+        self.gatewayPassword = gatewayPassword
+        self.proxyBaseUrl = proxyBaseUrl
+        self.showWallCharger = showWallCharger
+        self.wallConnectorHost = wallConnectorHost
+    }
+}
+
+public enum TeslaDeviceKind: String, Codable {
+    case powerwall
+    case wallConnector
+}
+
+public struct DiscoveredTeslaDevice: Identifiable, Equatable {
+    public var id: String { "\(kind.rawValue)_\(ip)" }
+    public let ip: String
+    public let kind: TeslaDeviceKind
+    public let title: String
+    public let detail: String
+}
+
+public enum HallstatDefaults {
+    public static let currentLocationId = "current"
+    public static let defaultPowerwallHost = "192.168.0.55"
+    public static let defaultWallConnectorHost = "192.168.0.42"
+    public static let defaultSubnetPrefix = "192.168.0"
+    public static let versionName = "1.0.0-beta.3"
+    public static let buildNumber = 3
+
+    public static let defaultLocations: [LocationSlot] = [
+        LocationSlot(id: currentLocationId, isCurrentLocation: true, name: "Current Location", region: "Detecting...", latitude: 37.7749, longitude: -122.4194),
+        LocationSlot(id: "custom_1", isCurrentLocation: false, name: "San Francisco", region: "California, US", latitude: 37.7749, longitude: -122.4194),
+        LocationSlot(id: "custom_2", isCurrentLocation: false, name: "New York", region: "New York, US", latitude: 40.7128, longitude: -74.0060),
+        LocationSlot(id: "custom_3", isCurrentLocation: false, name: "Tokyo", region: "Japan", latitude: 35.6762, longitude: 139.6503),
+        LocationSlot(id: "custom_4", isCurrentLocation: false, name: "Hallstatt", region: "Upper Austria, AT", latitude: 47.5622, longitude: 13.6493)
+    ]
+}
+
+public enum WmoWeatherCodes {
+    public static func label(for code: Int) -> String {
+        switch code {
+        case 0: return "Clear Sky"
+        case 1: return "Mostly Clear"
+        case 2: return "Partly Cloudy"
+        case 3: return "Overcast"
+        case 45, 48: return "Foggy"
+        case 51, 53, 55: return "Drizzle"
+        case 56, 57: return "Freezing Drizzle"
+        case 61: return "Light Rain"
+        case 63: return "Rain"
+        case 65: return "Heavy Rain"
+        case 66, 67: return "Freezing Rain"
+        case 71: return "Light Snow"
+        case 73: return "Snow"
+        case 75: return "Heavy Snow"
+        case 77: return "Snow Grains"
+        case 80, 81: return "Rain Showers"
+        case 82: return "Heavy Showers"
+        case 85, 86: return "Snow Showers"
+        case 95: return "Thunderstorm"
+        case 96, 99: return "Storm & Hail"
+        default: return "Partly Cloudy"
+        }
+    }
+
+    public static func shortLabel(for code: Int) -> String {
+        switch code {
+        case 0: return "Clear"
+        case 1: return "Fair"
+        case 2: return "Cloudy"
+        case 3: return "Overcast"
+        case 45, 48: return "Fog"
+        case 51, 53, 55, 56, 57: return "Drizzle"
+        case 61, 63, 65, 66, 67: return "Rain"
+        case 71, 73, 75, 77: return "Snow"
+        case 80, 81, 82: return "Showers"
+        case 85, 86: return "Flurries"
+        case 95, 96, 99: return "Storm"
+        default: return "Cloudy"
+        }
+    }
+
+    public static func sfSymbol(for code: Int) -> String {
+        switch code {
+        case 0, 1: return "sun.max.fill"
+        case 2: return "cloud.sun.fill"
+        case 3: return "cloud.fill"
+        case 45, 48: return "cloud.fog.fill"
+        case 51, 53, 55, 56, 57: return "cloud.drizzle.fill"
+        case 61, 63, 65, 66, 67, 80, 81, 82: return "cloud.rain.fill"
+        case 71, 73, 75, 77, 85, 86: return "cloud.snow.fill"
+        case 95, 96, 99: return "cloud.bolt.rain.fill"
+        default: return "cloud.sun.fill"
+        }
+    }
+
+    public static func cardinal(from degrees: Int) -> String {
+        let normalized = ((degrees % 360) + 360) % 360
+        let dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+        let idx = Int(((Double(normalized) + 22.5) / 45.0)) % 8
+        return dirs[idx]
+    }
+}

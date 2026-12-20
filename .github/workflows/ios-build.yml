@@ -1,0 +1,64 @@
+name: Build iOS and iPadOS
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apple:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Swift package unit tests
+        working-directory: ios
+        run: swift test
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Hallstat Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build Universal iOS and iPadOS Simulator App
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project Hallstat.xcodeproj \
+            -scheme Hallstat \
+            -sdk iphonesimulator \
+            -configuration Release \
+            -derivedDataPath build/sim \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent build/sim/Build/Products/Release-iphonesimulator/Hallstat.app dist/Hallstat-iOS-iPadOS-Simulator.zip
+
+      - name: Build Universal iOS and iPadOS Unsigned Device Archive
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project Hallstat.xcodeproj \
+            -scheme Hallstat \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build/ios \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/Build/Products/Release-iphoneos/Hallstat.app build/ipa/Payload/Hallstat.app
+          cd build/ipa && zip -r ../../dist/Hallstat-iOS-iPadOS-Unsigned.ipa Payload
+
+      - name: Upload iOS and iPadOS Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hallstat-ios-ipados
+          path: ios/dist/*

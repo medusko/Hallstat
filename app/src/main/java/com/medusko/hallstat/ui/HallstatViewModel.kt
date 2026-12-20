@@ -50,6 +50,9 @@ data class HallstatUiState(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val tempUnit: TempUnit = TempUnit.FAHRENHEIT,
     val isPortraitMode: Boolean = false,
+    val isFullScreenMode: Boolean = false,
+    val showFullScreenDrawer: Boolean = false,
+    val showHazardsDialog: Boolean = false,
     val refreshInterval: RefreshInterval = RefreshInterval.ONE_MINUTE,
     val metricToggles: WeatherMetricToggles = WeatherMetricToggles(),
     val allowIpLocationFallback: Boolean = true,
@@ -81,6 +84,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             themeMode = prefs.themeMode,
             tempUnit = prefs.tempUnit,
             isPortraitMode = prefs.isPortraitMode,
+            isFullScreenMode = prefs.isFullScreenMode,
             refreshInterval = prefs.refreshInterval,
             metricToggles = prefs.metricToggles,
             allowIpLocationFallback = prefs.allowIpLocationFallback,
@@ -193,6 +197,14 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun onLocationTapped(locationId: String) {
+        if (locationId == _uiState.value.selectedLocationId) {
+            _uiState.update { it.copy(showHazardsDialog = true) }
+            return
+        }
+        selectLocation(locationId)
+    }
+
     fun selectLocation(locationId: String) {
         _uiState.update { it.copy(selectedLocationId = locationId) }
         if (locationId == HallstatDefaults.CURRENT_LOCATION_ID) {
@@ -200,6 +212,32 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         } else {
             resetIdleTimer()
         }
+    }
+
+    fun openHazardsDialog() {
+        _uiState.update { it.copy(showHazardsDialog = true) }
+    }
+
+    fun dismissHazardsDialog() {
+        _uiState.update { it.copy(showHazardsDialog = false) }
+    }
+
+    fun toggleFullScreenMode() {
+        setFullScreenMode(!_uiState.value.isFullScreenMode)
+    }
+
+    fun setFullScreenMode(enabled: Boolean) {
+        prefs.isFullScreenMode = enabled
+        _uiState.update {
+            it.copy(
+                isFullScreenMode = enabled,
+                showFullScreenDrawer = if (!enabled) false else it.showFullScreenDrawer
+            )
+        }
+    }
+
+    fun setFullScreenDrawerOpen(open: Boolean) {
+        _uiState.update { it.copy(showFullScreenDrawer = open) }
     }
 
     fun moveLocation(fromIndex: Int, toIndex: Int) {
@@ -361,6 +399,57 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     fun clearCitySearch() {
         citySearchJob?.cancel()
         _uiState.update { it.copy(citySearchResults = emptyList(), isSearchingCities = false) }
+    }
+
+    fun addCustomLocation(city: GeocodedCity) {
+        val existing = _uiState.value.locations
+        if (existing.size >= 8) return
+        val newId = "custom_${System.currentTimeMillis()}"
+        val newSlot = LocationSlot(
+            id = newId,
+            isCurrentLocation = false,
+            name = city.name,
+            region = city.displaySubtitle,
+            latitude = city.latitude,
+            longitude = city.longitude
+        )
+        val updated = existing + newSlot
+        prefs.saveLocationsOrder(updated)
+        _uiState.update {
+            it.copy(
+                locations = updated,
+                citySearchResults = emptyList(),
+                isSearchingCities = false
+            )
+        }
+        viewModelScope.launch {
+            val w = weatherRepo.fetchWeather(newSlot, _uiState.value.weatherProvider)
+            _uiState.update { state ->
+                state.copy(weatherById = state.weatherById + (newId to w))
+            }
+        }
+    }
+
+    fun removeCustomLocation(locationId: String) {
+        if (locationId == HallstatDefaults.CURRENT_LOCATION_ID) return
+        val updated = _uiState.value.locations.filterNot { it.id == locationId }
+        if (updated.isEmpty()) return
+        prefs.saveLocationsOrder(updated)
+        val nextSelected = if (_uiState.value.selectedLocationId == locationId) {
+            HallstatDefaults.CURRENT_LOCATION_ID
+        } else {
+            _uiState.value.selectedLocationId
+        }
+        _uiState.update {
+            it.copy(
+                locations = updated,
+                selectedLocationId = nextSelected,
+                weatherById = it.weatherById - locationId
+            )
+        }
+        if (nextSelected == HallstatDefaults.CURRENT_LOCATION_ID) {
+            cancelIdleTimer()
+        }
     }
 
     fun updateCustomLocation(locationId: String, city: GeocodedCity) {

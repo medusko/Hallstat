@@ -116,6 +116,31 @@ data class DailyForecastItem(
     val precipProbPercent: Int
 )
 
+enum class HazardSeverity(val label: String) {
+    ADVISORY("Advisory"),
+    MODERATE("Moderate"),
+    SEVERE("Severe"),
+    EXTREME("Extreme")
+}
+
+data class WeatherHazard(
+    val id: String,
+    val event: String,
+    val severity: HazardSeverity,
+    val headline: String,
+    val description: String,
+    val instruction: String,
+    val expires: String,
+    val source: String
+)
+
+data class AirQualitySnapshot(
+    val usAqi: Int,
+    val pm25: Double,
+    val pm10: Double,
+    val categoryLabel: String
+)
+
 data class LocationWeather(
     val locationId: String,
     val tempF: Double,
@@ -135,6 +160,8 @@ data class LocationWeather(
     val updatedEpochMs: Long,
     val hourlyRestOfDay: List<HourlyForecastItem>,
     val dailyForecast: List<DailyForecastItem>,
+    val hazards: List<WeatherHazard> = emptyList(),
+    val airQuality: AirQualitySnapshot? = null,
     val isError: Boolean = false
 )
 

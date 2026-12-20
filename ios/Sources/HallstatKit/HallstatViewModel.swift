@@ -1,0 +1,197 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+public final class HallstatViewModel: ObservableObject {
+    @Published public var locations: [LocationSlot]
+    @Published public var weatherById: [String: LocationWeather] = [:]
+    @Published public var selectedLocationId: String = HallstatDefaults.currentLocationId
+    @Published public var powerwallStats: PowerwallStats
+    @Published public var wallConnectorStats: WallConnectorStats = WallConnectorStats()
+    @Published public var powerwallConfig: PowerwallConfig
+    @Published public var themeMode: ThemeMode
+    @Published public var tempUnit: TempUnit
+    @Published public var refreshInterval: RefreshInterval
+    @Published public var weatherProvider: WeatherFeedProvider
+    @Published public var metricToggles: WeatherMetricToggles
+    @Published public var isFullScreenMode: Bool
+    @Published public var isPortraitOverride: Bool
+    @Published public var allowIpFallback: Bool
+    @Published public var idleReturnSeconds: Int
+
+    @Published public var isRefreshing: Bool = false
+    @Published public var showDrawer: Bool = false
+    @Published public var showSettings: Bool = false
+    @Published public var settingsTab: Int = 0
+    @Published public var showInfo: Bool = false
+    @Published public var showHazards: Bool = false
+
+    @Published public var citySearchResults: [GeocodedCity] = []
+    @Published public var discoveredDevices: [DiscoveredTeslaDevice] = []
+    @Published public var isScanningLan: Bool = false
+    @Published public var lanScanMessage: String = ""
+    @Published public var powerwallTestMessage: String = ""
+
+    public let store: HallstatStore
+    private let client: HallstatNetworkClient
+    private var pollTask: Task<Void, Never>?
+    private var idleTask: Task<Void, Never>?
+
+    public init(store: HallstatStore = HallstatStore(), client: HallstatNetworkClient = HallstatNetworkClient()) {
+        self.store = store
+        self.client = client
+        self.locations = store.loadLocations()
+        self.powerwallConfig = store.loadPowerwallConfig()
+        self.powerwallStats = HallstatEnergyParser.buildDemoStats()
+        self.themeMode = store.themeMode
+        self.tempUnit = store.tempUnit
+        self.refreshInterval = store.refreshInterval
+        self.weatherProvider = store.weatherProvider
+        self.metricToggles = store.metricToggles
+        self.isFullScreenMode = store.isFullScreenMode
+        self.isPortraitOverride = store.isPortraitOverride
+        self.allowIpFallback = store.allowIpFallback
+        self.idleReturnSeconds = store.idleReturnSeconds
+    }
+
+    public var activeLocation: LocationSlot? {
+        locations.first(where: { $0.id == selectedLocationId }) ?? locations.first
+    }
+
+    public var activeWeather: LocationWeather? {
+        weatherById[selectedLocationId] ?? weatherById[HallstatDefaults.currentLocationId]
+    }
+
+    public func start() {
+        restartPolling()
+    }
+
+    public func restartPolling() {
+        pollTask?.cancel()
+        pollTask = Task {
+            while !Task.isCancelled {
+                await refreshAll()
+                try? await Task.sleep(nanoseconds: UInt64(refreshInterval.rawValue) * 1_000_000_000)
+            }
+        }
+    }
+
+    public func refreshAll() async {
+        isRefreshing = true
+        let currentFallback = locations.first(where: { $0.isCurrentLocation }) ?? HallstatDefaults.defaultLocations[0]
+        let resolvedCurrent = await client.resolveCurrentLocation(allowIpFallback: allowIpFallback, fallback: currentFallback)
+        locations = locations.map { $0.isCurrentLocation ? resolvedCurrent : $0 }
+        store.saveLocations(locations)
+
+        let locs = locations
+        await withTaskGroup(of: (String, LocationWeather?).self) { group in
+            for slot in locs {
+                group.addTask { (slot.id, await self.client.fetchWeather(for: slot)) }
+            }
+            for await (id, weather) in group {
+                if let weather { weatherById[id] = weather }
+            }
+        }
+        powerwallStats = await client.fetchPowerwall(config: powerwallConfig, store: store)
+        wallConnectorStats = await client.fetchWallConnector(config: powerwallConfig)
+        isRefreshing = false
+    }
+
+    public func onLocationTapped(_ id: String) {
+        if id == selectedLocationId {
+            showHazards = true
+            return
+        }
+        selectedLocationId = id
+        resetIdleTimer()
+    }
+
+    private func resetIdleTimer() {
+        idleTask?.cancel()
+        guard idleReturnSeconds > 0, selectedLocationId != HallstatDefaults.currentLocationId else { return }
+        let secs = idleReturnSeconds
+        idleTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(secs) * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            selectedLocationId = HallstatDefaults.currentLocationId
+        }
+    }
+
+    public func moveLocations(fromOffsets: IndexSet, toOffset: Int) {
+        locations.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        store.saveLocations(locations)
+    }
+
+    public func addCity(_ city: GeocodedCity) {
+        guard locations.count < 8 else { return }
+        let newSlot = LocationSlot(
+            id: "custom_\(Int(Date().timeIntervalSince1970 * 1000))",
+            isCurrentLocation: false,
+            name: city.name,
+            region: city.subtitle,
+            latitude: city.latitude,
+            longitude: city.longitude
+        )
+        locations.append(newSlot)
+        store.saveLocations(locations)
+        citySearchResults = []
+        Task {
+            if let weather = await client.fetchWeather(for: newSlot) {
+                weatherById[newSlot.id] = weather
+            }
+        }
+    }
+
+    public func removeLocation(_ id: String) {
+        guard id != HallstatDefaults.currentLocationId else { return }
+        locations.removeAll { $0.id == id }
+        weatherById.removeValue(forKey: id)
+        if selectedLocationId == id { selectedLocationId = HallstatDefaults.currentLocationId }
+        store.saveLocations(locations)
+    }
+
+    public func searchCities(_ query: String) async {
+        citySearchResults = await client.searchCities(query: query)
+    }
+
+    public func savePowerwallConfig(_ config: PowerwallConfig) {
+        powerwallConfig = config
+        store.cachedGatewayToken = ""
+        store.savePowerwallConfig(config)
+        Task {
+            powerwallStats = await client.fetchPowerwall(config: config, store: store)
+            wallConnectorStats = await client.fetchWallConnector(config: config)
+        }
+    }
+
+    public func testPowerwallConfig(_ config: PowerwallConfig) async {
+        store.cachedGatewayToken = ""
+        let pw = await client.fetchPowerwall(config: config, store: store)
+        let wc = await client.fetchWallConnector(config: config)
+        let pwTxt = pw.errorMessage != nil ? "Powerwall failed: \(pw.errorMessage!)" : "Powerwall OK (\(Int(pw.batteryPercent))% SoC)"
+        let wcTxt = !config.showWallCharger ? "Wall Connector hidden" : (wc.isReachable ? "Wall Connector OK (\(wc.statusLabel))" : "Wall Connector unreachable")
+        powerwallTestMessage = "\(pwTxt) | \(wcTxt)"
+    }
+
+    public func scanLan(subnetPrefix: String) async {
+        isScanningLan = true
+        lanScanMessage = "Scanning \(subnetPrefix).0/24..."
+        discoveredDevices = await client.discoverTeslaDevices(subnetPrefix: subnetPrefix)
+        lanScanMessage = discoveredDevices.isEmpty
+            ? "No Tesla devices responded on \(subnetPrefix).0/24."
+            : "Found \(discoveredDevices.count) Tesla device(s). Tap to apply."
+        isScanningLan = false
+    }
+
+    public func persistDisplayPrefs() {
+        store.themeMode = themeMode
+        store.tempUnit = tempUnit
+        store.refreshInterval = refreshInterval
+        store.weatherProvider = weatherProvider
+        store.metricToggles = metricToggles
+        store.isFullScreenMode = isFullScreenMode
+        store.isPortraitOverride = isPortraitOverride
+        store.allowIpFallback = allowIpFallback
+        store.idleReturnSeconds = idleReturnSeconds
+    }
+}

@@ -4,13 +4,16 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Location
 import android.location.LocationManager
+import com.medusko.hallstat.model.AirQualitySnapshot
 import com.medusko.hallstat.model.DailyForecastItem
 import com.medusko.hallstat.model.GeocodedCity
 import com.medusko.hallstat.model.HallstatDefaults
+import com.medusko.hallstat.model.HazardSeverity
 import com.medusko.hallstat.model.HourlyForecastItem
 import com.medusko.hallstat.model.LocationSlot
 import com.medusko.hallstat.model.LocationWeather
 import com.medusko.hallstat.model.WeatherFeedProvider
+import com.medusko.hallstat.model.WeatherHazard
 import com.medusko.hallstat.model.WmoWeatherCodes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -103,10 +106,11 @@ class WeatherRepository(private val context: Context?) {
         provider: WeatherFeedProvider
     ): LocationWeather = withContext(Dispatchers.IO) {
         try {
-            when (provider) {
+            val base = when (provider) {
                 WeatherFeedProvider.OPEN_METEO -> fetchOpenMeteo(slot, "Open-Meteo")
                 WeatherFeedProvider.NOAA_NWS -> fetchNoaaEnriched(slot)
             }
+            enrichHazardsAndAqi(slot, base)
         } catch (_: Exception) {
             LocationWeather(
                 locationId = slot.id,
@@ -146,6 +150,53 @@ class WeatherRepository(private val context: Context?) {
         )
         val raw = httpGet(url)
         return parseOpenMeteoForecast(slot.id, raw, providerLabel)
+    }
+
+    private fun enrichHazardsAndAqi(slot: LocationSlot, base: LocationWeather): LocationWeather {
+        val hazards = mutableListOf<WeatherHazard>()
+        val inUsBox = slot.latitude in 18.0..72.0 && slot.longitude in -172.0..-64.0
+        if (inUsBox) {
+            try {
+                val alertsUrl = String.format(
+                    Locale.US,
+                    "https://api.weather.gov/alerts/active?point=%.4f,%.4f",
+                    slot.latitude,
+                    slot.longitude
+                )
+                hazards.addAll(parseNwsAlertsJson(httpGet(alertsUrl)))
+            } catch (_: Exception) {
+            }
+        }
+
+        val aqi = try {
+            val aqiUrl = String.format(
+                Locale.US,
+                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=%.4f&longitude=%.4f&current=us_aqi,pm2_5,pm10",
+                slot.latitude,
+                slot.longitude
+            )
+            parseAirQualityJson(httpGet(aqiUrl))
+        } catch (_: Exception) {
+            null
+        }
+
+        if (aqi != null && aqi.usAqi > 100 && hazards.none { it.event.contains("Air Quality", ignoreCase = true) }) {
+            hazards.add(
+                WeatherHazard(
+                    id = "aqi_${slot.id}",
+                    event = "Air Quality Advisory",
+                    severity = if (aqi.usAqi >= 151) HazardSeverity.SEVERE else HazardSeverity.ADVISORY,
+                    headline = "US AQI ${aqi.usAqi} (${aqi.categoryLabel})",
+                    description = "Current fine particulate level (PM2.5) is ${String.format(Locale.US, "%.1f", aqi.pm25)} ug/m3.",
+                    instruction = "Reduce prolonged or heavy outdoor exertion if sensitive to air pollution.",
+                    expires = "Current reading",
+                    source = "Air Quality Feed"
+                )
+            )
+        }
+
+        hazards.addAll(deriveLocalWeatherHazards(slot.id, base, hazards))
+        return base.copy(hazards = hazards, airQuality = aqi)
     }
 
     private fun fetchNoaaEnriched(slot: LocationSlot): LocationWeather {
@@ -234,6 +285,193 @@ class WeatherRepository(private val context: Context?) {
     }
 
     companion object {
+        fun parseNwsAlertsJson(rawJson: String): List<WeatherHazard> {
+            val root = JSONObject(rawJson)
+            val features = root.optJSONArray("features") ?: return emptyList()
+            val list = mutableListOf<WeatherHazard>()
+            for (i in 0 until features.length()) {
+                val props = features.optJSONObject(i)?.optJSONObject("properties") ?: continue
+                val event = props.optString("event", "Weather Alert").ifBlank { "Weather Alert" }
+                val rawSeverity = props.optString("severity", "Moderate")
+                val severity = when (rawSeverity.lowercase(Locale.US)) {
+                    "extreme" -> HazardSeverity.EXTREME
+                    "severe" -> HazardSeverity.SEVERE
+                    "moderate" -> HazardSeverity.MODERATE
+                    else -> HazardSeverity.ADVISORY
+                }
+                val id = props.optString("id", "nws_$i")
+                val headline = props.optString("headline", event).ifBlank { event }
+                val description = props.optString("description", "").trim().take(480)
+                val instruction = props.optString("instruction", "").trim().take(360)
+                val rawExpires = props.optString("expires", "")
+                val expires = if (rawExpires.length >= 16) rawExpires.substring(0, 16).replace("T", " ") else "Active"
+                list.add(
+                    WeatherHazard(
+                        id = id,
+                        event = event,
+                        severity = severity,
+                        headline = headline,
+                        description = description,
+                        instruction = instruction,
+                        expires = expires,
+                        source = "NOAA / NWS"
+                    )
+                )
+            }
+            return list
+        }
+
+        fun parseAirQualityJson(rawJson: String): AirQualitySnapshot? {
+            return try {
+                val current = JSONObject(rawJson).optJSONObject("current") ?: return null
+                if (!current.has("us_aqi")) return null
+                val aqi = current.optInt("us_aqi", 0)
+                val pm25 = current.optDouble("pm2_5", 0.0)
+                val pm10 = current.optDouble("pm10", 0.0)
+                val category = when {
+                    aqi <= 50 -> "Good"
+                    aqi <= 100 -> "Moderate"
+                    aqi <= 150 -> "Unhealthy for Sensitive"
+                    aqi <= 200 -> "Unhealthy"
+                    aqi <= 300 -> "Very Unhealthy"
+                    else -> "Hazardous"
+                }
+                AirQualitySnapshot(
+                    usAqi = aqi,
+                    pm25 = pm25,
+                    pm10 = pm10,
+                    categoryLabel = category
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun deriveLocalWeatherHazards(
+            locationId: String,
+            weather: LocationWeather,
+            existing: List<WeatherHazard>
+        ): List<WeatherHazard> {
+            val generated = mutableListOf<WeatherHazard>()
+            fun hasSimilar(keyword: String) = existing.any { it.event.contains(keyword, ignoreCase = true) }
+
+            when (weather.weatherCode) {
+                95, 96, 99 -> if (!hasSimilar("thunder") && !hasSimilar("storm")) {
+                    generated.add(
+                        WeatherHazard(
+                            id = "local_storm_$locationId",
+                            event = "Thunderstorm Risk",
+                            severity = HazardSeverity.SEVERE,
+                            headline = "Active thunderstorm conditions reported",
+                            description = "Current weather observations indicate thunderstorm or hail potential.",
+                            instruction = "Avoid open areas and stay indoors until storms clear.",
+                            expires = "Current conditions",
+                            source = "Forecast Telemetry"
+                        )
+                    )
+                }
+                66, 67, 75, 85, 86 -> if (!hasSimilar("snow") && !hasSimilar("ice") && !hasSimilar("winter")) {
+                    generated.add(
+                        WeatherHazard(
+                            id = "local_winter_$locationId",
+                            event = "Winter Weather Risk",
+                            severity = HazardSeverity.MODERATE,
+                            headline = weather.conditionLabel,
+                            description = "Heavy snow or freezing precipitation may create slippery roads and reduced visibility.",
+                            instruction = "Use caution when traveling and check local road conditions.",
+                            expires = "Current conditions",
+                            source = "Forecast Telemetry"
+                        )
+                    )
+                }
+                65, 82 -> if (!hasSimilar("rain") && !hasSimilar("flood")) {
+                    generated.add(
+                        WeatherHazard(
+                            id = "local_rain_$locationId",
+                            event = "Heavy Rain Advisory",
+                            severity = HazardSeverity.ADVISORY,
+                            headline = "Heavy rain or downpours observed",
+                            description = "Heavy precipitation may cause ponding on roads and lowered visibility.",
+                            instruction = "Allow extra travel time and avoid flooded roadways.",
+                            expires = "Current conditions",
+                            source = "Forecast Telemetry"
+                        )
+                    )
+                }
+                45, 48 -> if (!hasSimilar("fog")) {
+                    generated.add(
+                        WeatherHazard(
+                            id = "local_fog_$locationId",
+                            event = "Dense Fog Notice",
+                            severity = HazardSeverity.ADVISORY,
+                            headline = "Foggy conditions with reduced visibility",
+                            description = "Surface fog may limit visibility during morning or evening commutes.",
+                            instruction = "Drive with low-beam headlights and increase following distance.",
+                            expires = "Current conditions",
+                            source = "Forecast Telemetry"
+                        )
+                    )
+                }
+            }
+
+            if (weather.windSpeedMph >= 25.0 && !hasSimilar("wind")) {
+                generated.add(
+                    WeatherHazard(
+                        id = "local_wind_$locationId",
+                        event = "High Wind Advisory",
+                        severity = HazardSeverity.ADVISORY,
+                        headline = "Sustained winds at ${weather.windSpeedMph.toInt()} mph (${weather.windCardinal})",
+                        description = "Strong winds may affect high-profile vehicles and loose outdoor items.",
+                        instruction = "Secure outdoor furniture and use care while driving.",
+                        expires = "Current conditions",
+                        source = "Forecast Telemetry"
+                    )
+                )
+            }
+            if (weather.tempF >= 98.0 && !hasSimilar("heat")) {
+                generated.add(
+                    WeatherHazard(
+                        id = "local_heat_$locationId",
+                        event = "Heat Advisory",
+                        severity = HazardSeverity.MODERATE,
+                        headline = "High temperature near ${weather.tempF.toInt()}°F",
+                        description = "Elevated heat increases the risk of dehydration and heat-related illness.",
+                        instruction = "Stay hydrated and limit strenuous outdoor activity during peak afternoon hours.",
+                        expires = "Current conditions",
+                        source = "Forecast Telemetry"
+                    )
+                )
+            } else if (weather.tempF <= 28.0 && !hasSimilar("freeze") && !hasSimilar("cold")) {
+                generated.add(
+                    WeatherHazard(
+                        id = "local_freeze_$locationId",
+                        event = "Freeze Notice",
+                        severity = HazardSeverity.ADVISORY,
+                        headline = "Sub-freezing temperature (${weather.tempF.toInt()}°F)",
+                        description = "Below-freezing air temperatures may cause black ice and frost damage.",
+                        instruction = "Protect sensitive plants, exposed pipes, and watch for icy surfaces.",
+                        expires = "Current conditions",
+                        source = "Forecast Telemetry"
+                    )
+                )
+            }
+            if (weather.uvIndex >= 8.0 && !hasSimilar("uv")) {
+                generated.add(
+                    WeatherHazard(
+                        id = "local_uv_$locationId",
+                        event = "High UV Exposure",
+                        severity = HazardSeverity.ADVISORY,
+                        headline = "Peak UV index ${weather.uvIndex.toInt()}",
+                        description = "Very high ultraviolet radiation expected during midday hours.",
+                        instruction = "Use broad-spectrum sunscreen, sunglasses, and seek shade between 10 AM and 4 PM.",
+                        expires = "Today",
+                        source = "Forecast Telemetry"
+                    )
+                )
+            }
+            return generated
+        }
+
         fun parseGeocodingResponse(rawJson: String): List<GeocodedCity> {
             val root = JSONObject(rawJson)
             val results = root.optJSONArray("results") ?: return emptyList()

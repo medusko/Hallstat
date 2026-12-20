@@ -1,33 +1,29 @@
 # Changelog
 
+## [1.0.0-beta.3] - 2026-12-19
+
+### Added
+- **Full Screen Mode with Control Drawer:** Hides the top bar and left Hallstat header to give more vertical space to all three pillars, places the Clock and Date above Current Weather, and tucks action buttons inside a top-right slide-out drawer.
+- **Weather Hazards & Air Quality Dialog:** Tap the selected location tile or the Center Weather hero header to view active NOAA/NWS alerts, local forecast risk notices, and live US AQI / PM2.5 / PM10 air quality readings.
+- **Dynamic Add & Delete Cities:** Moved the Open-Meteo city search bar to the top of Settings -> Locations (`+ Add`) and added `X` delete buttons on custom city tiles.
+- **Universal iOS & iPadOS SwiftUI App (`ios/`):** Added `HallstatKit` Swift package, Keychain-backed storage, `HallstatApp` wrapper (`project.yml` targeting iPhone and iPad on iOS 17+), unit tests (`HallstatKitTests`), and GitHub Actions Xcode build workflow (`.github/workflows/ios-build.yml`).
+
+### Changed
+- Reordered Settings tabs to `Locations`, `Display & Feeds`, and `Powerwall & EV`.
+- Removed `Up`/`Dn` buttons in Settings -> Locations and enabled direct tap-and-drag reordering across entire tiles.
+- Removed the data source badge (`Open-Meteo`) and removed the `Home in Xs` / `Tap to return` UI controls.
+- Enlarged and right-aligned numeric values across `SOLAR`, `BATTERY`, `HOUSE`, `GRID`, `CAR`, and `SELF` tiles in both Landscape and Portrait modes.
+- In Portrait mode, capped `NEXT DAYS` to 3 visible scrollable rows and placed `LOCATIONS` directly underneath as compact mini-widgets.
+- Synced all changes across Android, Standalone Web (`docs/`), and iOS/iPadOS (`ios/`).
+
 ## [1.0.0-beta.2] - 2026-12-19
 
 ### Added
-- Dynamic Portrait and Landscape orientation layouts with a Flip Screen button next to the unit and refresh controls.
-- Drag-and-drop city reordering on both the main Locations pillar and Settings Locations tab (plus Up/Down arrows in Settings).
-- Unified configurable auto-refresh interval (`1 min`, `5 min`, `15 min`, `1 hour`) refreshing weather, Powerwall, and Wall Connector data together.
-- Sunrise metric placed before Feels Like, with individual on/off toggles for Sunrise, Feels Like, Wind, Humidity, UV Index, and Sunset.
-- Local LAN auto-discovery scanner (`TeslaLanScanner.kt` and `/api/powerwall/discover`) detecting Tesla Energy Products TLS gateways (port 443) and Tesla Gen 3 Wall Connectors (port 80).
-- Tesla Gen 3 Wall Connector EV charging status widget (`CAR`) paired with a matching-size `SELF` (Self-Powered) widget, with a toggle to hide the charger tile if unused.
-- Pre-seeded default LAN addresses (`192.168.0.55` for Powerwall, `192.168.0.42` for Wall Connector) with zero passwords stored in git.
-- Expanded Information dialog with Live Web App, Source Code, Changelog, Releases, Issue Tracker, Privacy Policy, and Sponsor links.
-- Privacy toggle to enable or disable IP geolocation fallback when GPS is unavailable.
-- GitHub documentation and templates: `PRIVACY.md`, `SECURITY.md`, and `.github/ISSUE_TEMPLATE/`.
-
-### Changed
-- Enlarged top-bar clock face and date readout.
-- Styled `Edit` and `Setup` header buttons with lighter high-contrast pill backgrounds.
-- Balanced Left and Right landscape columns symmetrically (`26%` / `48%` / `26%`).
-- Made the entire Center Weather pillar vertically scrollable so all 7 forecast days are accessible without crowding.
-- Enlarged font sizes across the weather metrics strip and replaced empty `--` slots under hourly temperatures with concise condition labels when rain probability is 0%.
-- Reordered Powerwall telemetry tiles to `SOLAR` and `BATTERY`, `HOUSE` and `GRID`, and `CAR` and `SELF`.
-- Replaced all web dashboard emojis with inline SVG icons and ensured gateway passwords stay strictly in volatile browser memory (never persisted to `localStorage`).
+- Portrait and Landscape orientation layouts with Flip Screen toggle.
+- Drag-and-drop city reordering, unified 1m/5m/15m/1h refresh interval, Sunrise metric toggle, LAN auto-discovery, Tesla Gen 3 Wall Connector EV tile, expanded Information menu, and `PRIVACY.md` / `SECURITY.md` / issue templates.
+- Updated Medusko Privacy Portal (`https://medusko.github.io/privacy/#hallstat`).
 
 ## [1.0.0-beta.1] - 2026-12-19
 
 ### Added
-- Initial Android (Jetpack Compose) beta app (`com.medusko.hallstat`) with three-pillar Medusko layout in Dark Obsidian and Warm Linen themes.
-- 5 location cards (Current Location plus 4 customizable slots) with Open-Meteo geocoding and configurable idle auto-return.
-- Hero weather readout, horizontally scrolling rest-of-day forecast, and multi-day forecast bars via Open-Meteo and optional NOAA/NWS enrichment.
-- Powerwall telemetry engine supporting Live Demo, Direct Local Gateway HTTPS, and `pypowerwall` / Companion Proxy modes.
-- Standalone web dashboard in `docs/` and Python companion server in `server/hallstat_server.py`.
+- Initial Android (Jetpack Compose) and Standalone Web beta dashboard with three-pillar layout, Open-Meteo feeds, and Powerwall telemetry.

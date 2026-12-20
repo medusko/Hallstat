@@ -24,6 +24,7 @@ import com.medusko.hallstat.ui.HallstatScreen
 import com.medusko.hallstat.ui.HallstatViewModel
 import com.medusko.hallstat.ui.components.AboutHallstatDialog
 import com.medusko.hallstat.ui.components.HallstatSettingsDialog
+import com.medusko.hallstat.ui.components.LocationHazardsDialog
 import com.medusko.hallstat.ui.theme.HallstatTheme
 
 class MainActivity : ComponentActivity() {
@@ -81,11 +82,14 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     isDarkTheme = isDark,
                     isPortraitScreen = isPortraitScreen,
-                    onSelectLocation = viewModel::selectLocation,
+                    onLocationTapped = viewModel::onLocationTapped,
                     onMoveLocation = viewModel::moveLocation,
+                    onOpenHazards = viewModel::openHazardsDialog,
                     onUserScrollInteraction = viewModel::recordUserInteractionOnCustomLocation,
                     onToggleUnit = viewModel::toggleTempUnit,
                     onToggleOrientation = viewModel::toggleOrientation,
+                    onToggleFullScreen = viewModel::toggleFullScreenMode,
+                    onSetDrawerOpen = viewModel::setFullScreenDrawerOpen,
                     onToggleTheme = viewModel::toggleTheme,
                     onRefreshAll = viewModel::refreshAll,
                     onOpenSettings = viewModel::openSettings,
@@ -100,7 +104,8 @@ class MainActivity : ComponentActivity() {
                         onDismiss = viewModel::dismissSettings,
                         onSearchCities = viewModel::searchCities,
                         onClearSearch = viewModel::clearCitySearch,
-                        onSelectCityForSlot = viewModel::updateCustomLocation,
+                        onAddCity = viewModel::addCustomLocation,
+                        onRemoveLocation = viewModel::removeCustomLocation,
                         onMoveLocation = viewModel::moveLocation,
                         onSavePowerwall = viewModel::savePowerwallConfig,
                         onTestPowerwall = viewModel::testPowerwallConfig,
@@ -111,9 +116,21 @@ class MainActivity : ComponentActivity() {
                         onSetTempUnit = viewModel::setTempUnit,
                         onSetThemeMode = viewModel::setThemeMode,
                         onSetPortraitMode = viewModel::setPortraitMode,
+                        onSetFullScreenMode = viewModel::setFullScreenMode,
                         onSetIdleReturnSeconds = viewModel::setIdleReturnSeconds,
                         onSetAllowIpFallback = viewModel::setAllowIpLocationFallback
                     )
+                }
+
+                if (state.showHazardsDialog) {
+                    val activeLoc = state.activeLocation
+                    if (activeLoc != null) {
+                        LocationHazardsDialog(
+                            location = activeLoc,
+                            weather = state.activeWeather,
+                            onDismiss = viewModel::dismissHazardsDialog
+                        )
+                    }
                 }
 
                 if (state.showAboutDialog) {

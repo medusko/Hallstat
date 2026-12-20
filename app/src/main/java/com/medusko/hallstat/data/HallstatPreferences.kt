@@ -62,6 +62,12 @@ class HallstatPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_PORTRAIT_MODE, value).apply()
         }
 
+    var isFullScreenMode: Boolean
+        get() = prefs.getBoolean(KEY_FULL_SCREEN_MODE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_FULL_SCREEN_MODE, value).apply()
+        }
+
     var refreshInterval: RefreshInterval
         get() {
             val raw = prefs.getString(KEY_REFRESH_INTERVAL, RefreshInterval.ONE_MINUTE.name)
@@ -134,8 +140,9 @@ class HallstatPreferences(context: Context) {
                         )
                     )
                 }
-                if (parsed.size == 5 && parsed.any { it.isCurrentLocation }) {
-                    return parsed
+                if (parsed.isNotEmpty()) {
+                    val hasCurrent = parsed.any { it.isCurrentLocation }
+                    return if (hasCurrent) parsed else listOf(defaults.first()) + parsed
                 }
             } catch (_: Exception) {
             }
@@ -204,6 +211,7 @@ class HallstatPreferences(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_TEMP_UNIT = "temp_unit"
         private const val KEY_PORTRAIT_MODE = "portrait_mode"
+        private const val KEY_FULL_SCREEN_MODE = "full_screen_mode"
         private const val KEY_REFRESH_INTERVAL = "refresh_interval"
         private const val KEY_WEATHER_PROVIDER = "weather_provider"
         private const val KEY_IDLE_RETURN_SECONDS = "idle_return_seconds"

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-layout="landscape">
+<html lang="en" data-theme="dark" data-layout="landscape" data-fullscreen="false">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -9,16 +9,13 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Bar -->
-    <header class="top-bar">
+    <!-- Top Bar (hidden in Full Screen Mode) -->
+    <header id="topBar" class="top-bar">
       <div class="top-left">
         <span class="brand-title">Hallstat</span>
         <button id="modeBadge" class="status-pill" type="button" title="Configure Powerwall connection">
           <span class="status-dot"></span>
           <span id="modeBadgeText">DEMO</span>
-        </button>
-        <button id="idlePill" class="idle-pill hidden" type="button" title="Return to Current Location">
-          Home in <span id="idleCountdown">60</span>s
         </button>
       </div>
 
@@ -29,11 +26,14 @@
 
       <div class="top-right">
         <button id="btnUnit" class="pill-btn unit-btn" type="button" title="Toggle temperature units">°F</button>
-        <button id="btnRefresh" class="pill-btn" type="button" title="Refresh weather and Powerwall" aria-label="Refresh">
+        <button id="btnRefresh" class="pill-btn" type="button" title="Refresh weather, hazards, and Powerwall" aria-label="Refresh">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><polyline points="21 3 21 8 16 8"/></svg>
         </button>
         <button id="btnFlip" class="pill-btn" type="button" title="Flip landscape and portrait layout" aria-label="Flip orientation">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="14" height="10" rx="2"/><path d="M18 3a5 5 0 0 1 3 4"/><polyline points="21 3 21 7 17 7"/></svg>
+        </button>
+        <button id="btnFullScreen" class="pill-btn" type="button" title="Enter full screen mode" aria-label="Full screen">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
         </button>
         <span class="top-divider"></span>
         <button id="btnAbout" class="pill-btn" type="button" title="Information" aria-label="Information">
@@ -46,9 +46,29 @@
       </div>
     </header>
 
+    <!-- Floating Drawer Button & Panel for Full Screen Mode -->
+    <button id="drawerTrigger" class="drawer-trigger hidden" type="button" title="Open controls drawer" aria-label="Open controls">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+    </button>
+    <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
+    <aside id="controlDrawer" class="control-drawer hidden" aria-label="Full screen controls">
+      <div class="drawer-head">
+        <span class="section-label">CONTROLS</span>
+        <button id="btnCloseDrawer" class="pill-btn sm" type="button" aria-label="Close drawer">X</button>
+      </div>
+      <button id="drwExitFull" class="drawer-item" type="button">Exit Full Screen</button>
+      <button id="drwUnit" class="drawer-item" type="button">Toggle Units</button>
+      <button id="drwRefresh" class="drawer-item" type="button">Refresh Now</button>
+      <button id="drwFlip" class="drawer-item" type="button">Flip Orientation</button>
+      <button id="drwTheme" class="drawer-item" type="button">Toggle Theme</button>
+      <button id="drwAbout" class="drawer-item" type="button">Information</button>
+      <button id="drwSettings" class="drawer-item" type="button">Settings</button>
+      <button id="drwPowerwall" class="drawer-item" type="button">Powerwall &amp; EV</button>
+    </aside>
+
     <!-- Three-Pillar Grid -->
     <main class="pillars">
-      <!-- LEFT PILLAR: 5 Drag-Reorderable Locations -->
+      <!-- LEFT PILLAR: Locations (Moves below Next Days as compact widgets in Portrait) -->
       <section class="pillar pillar-left" aria-label="Locations selector">
         <div class="pillar-header">
           <span class="section-label">LOCATIONS</span>
@@ -57,14 +77,20 @@
         <div id="locationsList" class="locations-list"></div>
       </section>
 
-      <!-- CENTER PILLAR: Scrollable Weather Hero + Hourly + Next Days -->
+      <!-- CENTER PILLAR: Weather Hero + Hourly + Next Days -->
       <section class="pillar pillar-center surface-card" aria-label="Weather forecast">
         <div class="center-scroll">
-          <div class="weather-hero">
+          <!-- Embedded Clock shown only in Full Screen Mode -->
+          <div id="embeddedClockRow" class="embedded-clock-row hidden">
+            <span id="fsClockTime" class="clock-time">--:--</span>
+            <span id="fsClockDate" class="clock-date">---</span>
+          </div>
+
+          <button id="heroHazardTrigger" class="weather-hero" type="button" title="Tap to view hazards and air quality">
             <div class="hero-left">
               <div class="hero-title-row">
                 <h1 id="heroCity" class="hero-city">Detecting...</h1>
-                <span id="heroProvider" class="mini-badge">Open-Meteo</span>
+                <span id="heroHazardBadge" class="hazard-pill hidden"></span>
               </div>
               <div id="heroSubtitle" class="hero-subtitle">Current Location</div>
             </div>
@@ -75,7 +101,7 @@
                 <div id="heroCondition" class="hero-condition">Loading</div>
               </div>
             </div>
-          </div>
+          </button>
 
           <div id="metricsStrip" class="metrics-strip"></div>
 
@@ -91,7 +117,7 @@
         </div>
       </section>
 
-      <!-- RIGHT PILLAR: Powerwall + Wall Connector -->
+      <!-- RIGHT PILLAR: Powerwall + Wall Connector (Enlarged Right-Aligned Numbers) -->
       <section class="pillar pillar-right" aria-label="Tesla Powerwall telemetry">
         <div class="pillar-header">
           <span class="section-label">POWERWALL</span>
@@ -104,9 +130,9 @@
               <span class="pw-bolt-badge" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>
               </span>
-              <div>
-                <div id="pwPercent" class="pw-percent">--%</div>
-                <div id="pwReserve" class="pw-reserve">Reserve 20%</div>
+              <div class="pw-soc-inline">
+                <span id="pwPercent" class="pw-percent">--%</span>
+                <span id="pwReserve" class="pw-reserve">Res 20%</span>
               </div>
             </div>
             <span id="pwGridBadge" class="grid-badge">Grid Connected</span>
@@ -123,39 +149,62 @@
           </div>
         </div>
 
-        <!-- 3-Row Order: Solar | Battery, House | Grid, Car Charger | Self-Powered -->
         <div class="pw-grid" id="pwGrid">
           <div class="surface-card pw-tile">
-            <div class="pw-tile-top"><span class="label-solar">SOLAR</span><span class="tile-ico label-solar" data-ico="sun"></span></div>
-            <div class="pw-tile-val"><span id="pwSolarVal">0.00</span><small>kW</small></div>
-            <div id="pwSolarSub" class="pw-tile-sub">Idle</div>
+            <div class="pw-tile-head">
+              <div class="pw-tile-top"><span class="label-solar">SOLAR</span><span class="tile-ico label-solar" data-ico="sun"></span></div>
+              <span id="pwSolarSub" class="pw-tile-sub">Idle</span>
+            </div>
+            <div class="pw-tile-bottom">
+              <span class="pw-tile-val"><span id="pwSolarVal">0.00</span><small>kW</small></span>
+            </div>
           </div>
           <div class="surface-card pw-tile">
-            <div class="pw-tile-top"><span class="label-battery">BATTERY</span><span class="tile-ico label-battery" data-ico="bolt"></span></div>
-            <div class="pw-tile-val"><span id="pwBatteryVal">0.00</span><small>kW</small></div>
-            <div id="pwBatterySub" class="pw-tile-sub">Standby</div>
+            <div class="pw-tile-head">
+              <div class="pw-tile-top"><span class="label-battery">BATTERY</span><span class="tile-ico label-battery" data-ico="bolt"></span></div>
+              <span id="pwBatterySub" class="pw-tile-sub">Standby</span>
+            </div>
+            <div class="pw-tile-bottom">
+              <span class="pw-tile-val"><span id="pwBatteryVal">0.00</span><small>kW</small></span>
+            </div>
           </div>
           <div class="surface-card pw-tile">
-            <div class="pw-tile-top"><span class="label-house">HOUSE</span><span class="tile-ico label-house" data-ico="home"></span></div>
-            <div class="pw-tile-val"><span id="pwHouseVal">0.00</span><small>kW</small></div>
-            <div class="pw-tile-sub">Pulling</div>
+            <div class="pw-tile-head">
+              <div class="pw-tile-top"><span class="label-house">HOUSE</span><span class="tile-ico label-house" data-ico="home"></span></div>
+              <span class="pw-tile-sub">Pulling</span>
+            </div>
+            <div class="pw-tile-bottom">
+              <span class="pw-tile-val"><span id="pwHouseVal">0.00</span><small>kW</small></span>
+            </div>
           </div>
           <div class="surface-card pw-tile">
-            <div class="pw-tile-top"><span class="label-grid">GRID</span><span class="tile-ico label-grid" data-ico="grid"></span></div>
-            <div class="pw-tile-val"><span id="pwGridVal">0.00</span><small>kW</small></div>
-            <div id="pwGridSub" class="pw-tile-sub">Balanced</div>
+            <div class="pw-tile-head">
+              <div class="pw-tile-top"><span class="label-grid">GRID</span><span class="tile-ico label-grid" data-ico="grid"></span></div>
+              <span id="pwGridSub" class="pw-tile-sub">Balanced</span>
+            </div>
+            <div class="pw-tile-bottom">
+              <span class="pw-tile-val"><span id="pwGridVal">0.00</span><small>kW</small></span>
+            </div>
           </div>
           <div id="pwCarTile" class="surface-card pw-tile">
-            <div class="pw-tile-top"><span id="pwCarLabel" class="label-ev">CAR</span><span id="pwCarIcon" class="tile-ico label-ev" data-ico="ev"></span></div>
-            <div class="pw-tile-val"><span id="pwCarVal">0.00</span><small>kW</small></div>
-            <div id="pwCarSub" class="pw-tile-sub">Unplugged</div>
+            <div class="pw-tile-head">
+              <div class="pw-tile-top"><span id="pwCarLabel" class="label-ev">CAR</span><span id="pwCarIcon" class="tile-ico label-ev" data-ico="ev"></span></div>
+              <span id="pwCarSub" class="pw-tile-sub">Unplugged</span>
+            </div>
+            <div class="pw-tile-bottom">
+              <span class="pw-tile-val"><span id="pwCarVal">0.00</span><small>kW</small></span>
+            </div>
           </div>
           <div id="pwSelfTile" class="surface-card pw-tile">
-            <div class="pw-tile-top"><span class="label-battery">SELF</span><span class="tile-ico label-battery" data-ico="shield"></span></div>
-            <div class="pw-tile-val"><span id="pwSelfPowered" class="label-battery">0%</span></div>
-            <div class="self-mini-wrap">
-              <div class="self-bar-track"><div id="pwSelfBar" class="self-bar-fill"></div></div>
-              <div id="pwElecMeta" class="pw-elec-meta">Simulated Powerwall</div>
+            <div class="pw-tile-head">
+              <div class="pw-tile-top"><span class="label-battery">SELF</span><span class="tile-ico label-battery" data-ico="shield"></span></div>
+              <div class="self-mini-wrap">
+                <div class="self-bar-track"><div id="pwSelfBar" class="self-bar-fill"></div></div>
+                <div id="pwElecMeta" class="pw-elec-meta">Simulated</div>
+              </div>
+            </div>
+            <div class="pw-tile-bottom">
+              <span class="pw-tile-val label-battery"><span id="pwSelfPowered">0%</span></span>
             </div>
           </div>
         </div>
@@ -163,7 +212,7 @@
     </main>
   </div>
 
-  <!-- Settings Modal -->
+  <!-- Settings Modal: Locations | Display & Feeds | Powerwall & EV -->
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
@@ -172,25 +221,103 @@
       </div>
       <div class="modal-tabs">
         <button class="tab-btn active" data-tab="locations" type="button">Locations</button>
-        <button class="tab-btn" data-tab="powerwall" type="button">Powerwall &amp; EV</button>
         <button class="tab-btn" data-tab="display" type="button">Display &amp; Feeds</button>
+        <button class="tab-btn" data-tab="powerwall" type="button">Powerwall &amp; EV</button>
       </div>
 
       <div class="modal-body">
-        <!-- Locations Tab -->
+        <!-- Locations Tab (Search bar at TOP, drag tiles directly, X delete button, no Up/Dn) -->
         <div id="tab-locations" class="tab-panel active">
-          <p class="helper-text">Drag rows (or use Up/Down buttons) to reorder all 5 locations. Select any custom city to replace it via Open-Meteo Geocoding.</p>
-          <div id="settingsLocationsList" class="settings-loc-list"></div>
           <div class="field-group">
-            <label for="citySearchInput">Replace Selected City</label>
+            <label for="citySearchInput">Add a City (Open-Meteo Search)</label>
             <input id="citySearchInput" type="text" placeholder="Type city name (e.g. Seattle, London, Zurich)">
           </div>
           <div id="citySearchResults" class="search-results"></div>
+          <p class="helper-text">Drag any tile to reorder your display. Tap X to remove a custom city.</p>
+          <div id="settingsLocationsList" class="settings-loc-list"></div>
         </div>
 
-        <!-- Powerwall & EV Tab -->
+        <!-- Display & Feeds Tab (Middle) -->
+        <div id="tab-display" class="tab-panel">
+          <div class="field-row">
+            <div class="field-group">
+              <label for="refreshSelect">Auto-Refresh Interval (Weather, Hazards &amp; Powerwall)</label>
+              <select id="refreshSelect">
+                <option value="60000">1 minute</option>
+                <option value="300000">5 minutes</option>
+                <option value="900000">15 minutes</option>
+                <option value="3600000">1 hour</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="feedSelect">Free Weather Feed</label>
+              <select id="feedSelect">
+                <option value="open-meteo">Open-Meteo (Global Free)</option>
+                <option value="noaa">NOAA / NWS (US + Open-Meteo)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label>Weather Detail Metrics</label>
+            <div class="metric-checkbox-grid">
+              <label class="chip-check"><input id="chkSunrise" type="checkbox" checked>Sunrise</label>
+              <label class="chip-check"><input id="chkFeels" type="checkbox" checked>Feels Like</label>
+              <label class="chip-check"><input id="chkWind" type="checkbox" checked>Wind</label>
+              <label class="chip-check"><input id="chkHumidity" type="checkbox" checked>Humidity</label>
+              <label class="chip-check"><input id="chkUv" type="checkbox" checked>UV Index</label>
+              <label class="chip-check"><input id="chkSunset" type="checkbox" checked>Sunset</label>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field-group">
+              <label for="layoutSelect">Orientation Layout</label>
+              <select id="layoutSelect">
+                <option value="landscape">Landscape</option>
+                <option value="portrait">Portrait</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="unitSelect">Units</label>
+              <select id="unitSelect">
+                <option value="F">Fahrenheit (°F, mph)</option>
+                <option value="C">Celsius (°C, km/h)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="themeSelect">Theme</label>
+              <select id="themeSelect">
+                <option value="dark">Dark Obsidian</option>
+                <option value="light">Warm Linen Light</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="toggle-row">
+            <input id="fullScreenToggle" type="checkbox">
+            <span>Full Screen Mode (hide top bar, move clock above weather, tuck buttons in drawer)</span>
+          </label>
+
+          <div class="field-group">
+            <label for="idleSelect">Background Auto-Return to Current Location</label>
+            <select id="idleSelect">
+              <option value="30">30 seconds</option>
+              <option value="60">60 seconds</option>
+              <option value="120">2 minutes</option>
+              <option value="0">Never</option>
+            </select>
+          </div>
+
+          <label class="toggle-row">
+            <input id="allowIpFallbackToggle" type="checkbox" checked>
+            <span>Allow IP geolocation fallback when browser geolocation is unavailable</span>
+          </label>
+        </div>
+
+        <!-- Powerwall & EV Tab (Last) -->
         <div id="tab-powerwall" class="tab-panel">
-          <p class="helper-text">Settings are saved locally in your browser. For privacy, Powerwall passwords stay strictly in volatile memory for this session only and are never written to <code>localStorage</code>. Run <code>python3 server/hallstat_server.py</code> for LAN discovery and CORS-free polling.</p>
+          <p class="helper-text">Settings are saved locally in your browser. Powerwall passwords stay strictly in volatile session memory and are never written to <code>localStorage</code>. Run <code>python3 server/hallstat_server.py</code> for LAN discovery and CORS-free polling.</p>
 
           <div class="surface-subcard">
             <div class="section-label">AUTO-DISCOVER TESLA DEVICES ON LAN</div>
@@ -251,80 +378,21 @@
           </div>
           <div id="pwTestMsg" class="test-msg"></div>
         </div>
-
-        <!-- Display & Feeds Tab -->
-        <div id="tab-display" class="tab-panel">
-          <div class="field-row">
-            <div class="field-group">
-              <label for="refreshSelect">Auto-Refresh Interval (Weather &amp; Powerwall)</label>
-              <select id="refreshSelect">
-                <option value="60000">1 minute</option>
-                <option value="300000">5 minutes</option>
-                <option value="900000">15 minutes</option>
-                <option value="3600000">1 hour</option>
-              </select>
-            </div>
-            <div class="field-group">
-              <label for="feedSelect">Free Weather Feed</label>
-              <select id="feedSelect">
-                <option value="open-meteo">Open-Meteo (Global Free)</option>
-                <option value="noaa">NOAA / NWS (US + Open-Meteo)</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="field-group">
-            <label>Weather Detail Metrics</label>
-            <div class="metric-checkbox-grid">
-              <label class="chip-check"><input id="chkSunrise" type="checkbox" checked>Sunrise</label>
-              <label class="chip-check"><input id="chkFeels" type="checkbox" checked>Feels Like</label>
-              <label class="chip-check"><input id="chkWind" type="checkbox" checked>Wind</label>
-              <label class="chip-check"><input id="chkHumidity" type="checkbox" checked>Humidity</label>
-              <label class="chip-check"><input id="chkUv" type="checkbox" checked>UV Index</label>
-              <label class="chip-check"><input id="chkSunset" type="checkbox" checked>Sunset</label>
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field-group">
-              <label for="layoutSelect">Orientation Layout</label>
-              <select id="layoutSelect">
-                <option value="landscape">Landscape</option>
-                <option value="portrait">Portrait</option>
-              </select>
-            </div>
-            <div class="field-group">
-              <label for="unitSelect">Units</label>
-              <select id="unitSelect">
-                <option value="F">Fahrenheit (°F, mph)</option>
-                <option value="C">Celsius (°C, km/h)</option>
-              </select>
-            </div>
-            <div class="field-group">
-              <label for="themeSelect">Theme</label>
-              <select id="themeSelect">
-                <option value="dark">Dark Obsidian</option>
-                <option value="light">Warm Linen Light</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="field-group">
-            <label for="idleSelect">Auto-Return to Current Location</label>
-            <select id="idleSelect">
-              <option value="30">30 seconds</option>
-              <option value="60">60 seconds</option>
-              <option value="120">2 minutes</option>
-              <option value="0">Never</option>
-            </select>
-          </div>
-
-          <label class="toggle-row">
-            <input id="allowIpFallbackToggle" type="checkbox" checked>
-            <span>Allow IP geolocation fallback when browser geolocation is unavailable</span>
-          </label>
-        </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Location Hazards Modal -->
+  <div id="hazardsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div>
+          <h2 id="hazardsTitle">Location Hazards</h2>
+          <p id="hazardsSubtitle" class="modal-subtitle">Active advisories and air quality</p>
+        </div>
+        <button id="btnCloseHazards" class="pill-btn" type="button" aria-label="Close">X</button>
+      </div>
+      <div id="hazardsBody" class="modal-body"></div>
     </div>
   </div>
 
@@ -339,7 +407,7 @@
         <button id="btnCloseAbout" class="pill-btn" type="button" aria-label="Close">X</button>
       </div>
       <div class="modal-body">
-        <p class="helper-text">Three-pillar hallway dashboard for multi-location weather forecasts, direct Tesla Powerwall energy telemetry, and Gen 3 Wall Connector EV status. Zero ads, zero tracking, and local-first privacy.</p>
+        <p class="helper-text">Three-pillar hallway dashboard for multi-location weather forecasts, hazard alerts, air quality, direct Tesla Powerwall telemetry, and Gen 3 Wall Connector EV status. Zero ads, zero tracking, and local-first privacy.</p>
         <div class="about-pills">
           <a href="https://medusko.github.io/Hallstat/" target="_blank" rel="noopener">Live Web App</a>
           <a href="https://github.com/medusko/Hallstat" target="_blank" rel="noopener">Source Code</a>
@@ -355,7 +423,7 @@
           <div><strong>Privacy:</strong> <a href="mailto:privacy@medusko.com">privacy@medusko.com</a></div>
           <div><strong>Social:</strong> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener">@meduskodev</a></div>
         </div>
-        <p class="version-line">Hallstat Web v1.0.0-beta.2 | Medusko Software</p>
+        <p class="version-line">Hallstat Web v1.0.0-beta.3 | Medusko Software</p>
       </div>
     </div>
   </div>

@@ -21,11 +21,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,7 +63,9 @@ import androidx.compose.ui.zIndex
 import com.medusko.hallstat.BuildConfig
 import com.medusko.hallstat.model.DiscoveredTeslaDevice
 import com.medusko.hallstat.model.GeocodedCity
+import com.medusko.hallstat.model.HazardSeverity
 import com.medusko.hallstat.model.LocationSlot
+import com.medusko.hallstat.model.LocationWeather
 import com.medusko.hallstat.model.PowerwallConfig
 import com.medusko.hallstat.model.PowerwallConnectionMode
 import com.medusko.hallstat.model.RefreshInterval
@@ -70,9 +73,13 @@ import com.medusko.hallstat.model.TempUnit
 import com.medusko.hallstat.model.TeslaDeviceKind
 import com.medusko.hallstat.model.ThemeMode
 import com.medusko.hallstat.model.WeatherFeedProvider
+import com.medusko.hallstat.model.WeatherHazard
 import com.medusko.hallstat.model.WeatherMetricToggles
 import com.medusko.hallstat.ui.HallstatUiState
+import com.medusko.hallstat.ui.theme.AlertRed
 import com.medusko.hallstat.ui.theme.BatteryEmerald
+import com.medusko.hallstat.ui.theme.SolarAmber
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,7 +90,8 @@ fun HallstatSettingsDialog(
     onDismiss: () -> Unit,
     onSearchCities: (String) -> Unit,
     onClearSearch: () -> Unit,
-    onSelectCityForSlot: (String, GeocodedCity) -> Unit,
+    onAddCity: (GeocodedCity) -> Unit,
+    onRemoveLocation: (String) -> Unit,
     onMoveLocation: (Int, Int) -> Unit,
     onSavePowerwall: (PowerwallConfig) -> Unit,
     onTestPowerwall: (PowerwallConfig) -> Unit,
@@ -94,13 +102,14 @@ fun HallstatSettingsDialog(
     onSetTempUnit: (TempUnit) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetPortraitMode: (Boolean) -> Unit,
+    onSetFullScreenMode: (Boolean) -> Unit,
     onSetIdleReturnSeconds: (Int) -> Unit,
     onSetAllowIpFallback: (Boolean) -> Unit
 ) {
+    // Tab order: 0 = Locations, 1 = Display & Feeds (middle), 2 = Powerwall & EV (last)
     var activeTab by remember(state.settingsInitialTab) { mutableIntStateOf(state.settingsInitialTab) }
-    val firstCustomId = state.locations.firstOrNull { !it.isCurrentLocation }?.id ?: "custom_1"
-    var editingLocationId by remember { mutableStateOf(firstCustomId) }
     var searchQuery by remember { mutableStateOf("") }
+    var isDraggingLocation by remember { mutableStateOf(false) }
 
     var pwMode by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.mode) }
     var pwHost by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.gatewayHost) }
@@ -110,6 +119,8 @@ fun HallstatSettingsDialog(
     var showWallCharger by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.showWallCharger) }
     var wallConnectorHost by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.wallConnectorHost) }
     var subnetPrefix by remember(defaultSubnetPrefix) { mutableStateOf(defaultSubnetPrefix) }
+
+    val bodyScroll = rememberScrollState()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -124,7 +135,6 @@ fun HallstatSettingsDialog(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
-                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -150,7 +160,7 @@ fun HallstatSettingsDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("Locations", "Powerwall & EV", "Display & Feeds").forEachIndexed { idx, label ->
+                    listOf("Locations", "Display & Feeds", "Powerwall & EV").forEachIndexed { idx, label ->
                         val selected = activeTab == idx
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -184,40 +194,175 @@ fun HallstatSettingsDialog(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(bodyScroll, enabled = !isDraggingLocation),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     when (activeTab) {
                         0 -> LocationsSettingsTab(
                             locations = state.locations,
-                            editingLocationId = editingLocationId,
                             searchQuery = searchQuery,
                             isSearching = state.isSearchingCities,
                             results = state.citySearchResults,
-                            onSelectSlot = { locId ->
-                                editingLocationId = locId
-                                searchQuery = ""
-                                onClearSearch()
-                            },
                             onMoveLocation = onMoveLocation,
+                            onDraggingChanged = { isDraggingLocation = it },
+                            onRemoveLocation = onRemoveLocation,
                             onSearchChange = { q ->
                                 searchQuery = q
                                 onSearchCities(q)
                             },
-                            onPickCity = { city ->
-                                onSelectCityForSlot(editingLocationId, city)
+                            onAddCity = { city ->
+                                onAddCity(city)
                                 searchQuery = ""
+                                onClearSearch()
                             }
                         )
 
                         1 -> {
+                            Text(
+                                text = "Auto-Refresh Interval (Weather, Hazards & Powerwall)",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                RefreshInterval.entries.forEach { interval ->
+                                    SelectableChip(
+                                        text = interval.label,
+                                        selected = state.refreshInterval == interval,
+                                        onClick = { onSetRefreshInterval(interval) }
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Weather Detail Metrics (Tap to Toggle On/Off)",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val t = state.metricToggles
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SelectableChip("Sunrise", t.showSunrise) {
+                                    onSetMetricToggles(t.copy(showSunrise = !t.showSunrise))
+                                }
+                                SelectableChip("Feels Like", t.showFeelsLike) {
+                                    onSetMetricToggles(t.copy(showFeelsLike = !t.showFeelsLike))
+                                }
+                                SelectableChip("Wind", t.showWind) {
+                                    onSetMetricToggles(t.copy(showWind = !t.showWind))
+                                }
+                                SelectableChip("Humidity", t.showHumidity) {
+                                    onSetMetricToggles(t.copy(showHumidity = !t.showHumidity))
+                                }
+                                SelectableChip("UV Index", t.showUv) {
+                                    onSetMetricToggles(t.copy(showUv = !t.showUv))
+                                }
+                                SelectableChip("Sunset", t.showSunset) {
+                                    onSetMetricToggles(t.copy(showSunset = !t.showSunset))
+                                }
+                            }
+
+                            Text(
+                                text = "Weather Data Feed (Free APIs)",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                WeatherFeedProvider.entries.forEach { provider ->
+                                    SelectableChip(
+                                        text = provider.label,
+                                        selected = state.weatherProvider == provider,
+                                        onClick = { onSetWeatherProvider(provider) }
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Display Mode, Orientation, Theme & Units",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SelectableChip("Full Screen", state.isFullScreenMode) {
+                                    onSetFullScreenMode(!state.isFullScreenMode)
+                                }
+                                SelectableChip("Landscape", !state.isPortraitMode) { onSetPortraitMode(false) }
+                                SelectableChip("Portrait", state.isPortraitMode) { onSetPortraitMode(true) }
+                                TempUnit.entries.forEach { unit ->
+                                    SelectableChip(unit.symbol, state.tempUnit == unit) { onSetTempUnit(unit) }
+                                }
+                                ThemeMode.entries.forEach { mode ->
+                                    SelectableChip(mode.label, state.themeMode == mode) { onSetThemeMode(mode) }
+                                }
+                            }
+
+                            Text(
+                                text = "Background Auto-Return to Current Location",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(30 to "30s", 60 to "60s", 120 to "2 min", 0 to "Never").forEach { (sec, label) ->
+                                    SelectableChip(
+                                        text = label,
+                                        selected = state.idleReturnConfiguredSeconds == sec,
+                                        onClick = { onSetIdleReturnSeconds(sec) }
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Allow IP Geolocation Fallback",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Used when GPS permission is unavailable. Disable for strict device-only location.",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = state.allowIpLocationFallback,
+                                    onCheckedChange = onSetAllowIpFallback
+                                )
+                            }
+                        }
+
+                        2 -> {
                             Text(
                                 text = "Configure Tesla Powerwall and Gen 3 Wall Connector endpoints. Credentials stay encrypted on this device inside Android Keystore.",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
-                            // Auto-Discovery Card
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -334,7 +479,6 @@ fun HallstatSettingsDialog(
                                 )
                             }
 
-                            // EV Wall Charger Settings
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -416,145 +560,212 @@ fun HallstatSettingsDialog(
                                     text = msg,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (msg.contains("failed", ignoreCase = true)) Color(0xFFEF4444) else BatteryEmerald
+                                    color = if (msg.contains("failed", ignoreCase = true)) AlertRed else BatteryEmerald
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
 
-                        2 -> {
+@Composable
+private fun LocationsSettingsTab(
+    locations: List<LocationSlot>,
+    searchQuery: String,
+    isSearching: Boolean,
+    results: List<GeocodedCity>,
+    onMoveLocation: (Int, Int) -> Unit,
+    onDraggingChanged: (Boolean) -> Unit,
+    onRemoveLocation: (String) -> Unit,
+    onSearchChange: (String) -> Unit,
+    onAddCity: (GeocodedCity) -> Unit
+) {
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var rowHeightPx by remember { mutableIntStateOf(66) }
+
+    // City search bar at the TOP of Locations settings
+    OutlinedTextField(
+        value = searchQuery,
+        onValueChange = onSearchChange,
+        label = { Text("Add a city (search Open-Meteo)", fontSize = 11.sp) },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        trailingIcon = {
+            if (isSearching) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            }
+        },
+        singleLine = true,
+        enabled = locations.size < 8,
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    if (results.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            results.forEach { city ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onAddCity(city) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Auto-Refresh Interval (Weather & Powerwall)",
-                                fontSize = 11.5.sp,
+                                text = city.name,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                RefreshInterval.entries.forEach { interval ->
-                                    SelectableChip(
-                                        text = interval.label,
-                                        selected = state.refreshInterval == interval,
-                                        onClick = { onSetRefreshInterval(interval) }
-                                    )
-                                }
-                            }
-
                             Text(
-                                text = "Weather Detail Metrics (Tap to Toggle On/Off)",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                text = city.displaySubtitle,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            val t = state.metricToggles
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                SelectableChip("Sunrise", t.showSunrise) {
-                                    onSetMetricToggles(t.copy(showSunrise = !t.showSunrise))
-                                }
-                                SelectableChip("Feels Like", t.showFeelsLike) {
-                                    onSetMetricToggles(t.copy(showFeelsLike = !t.showFeelsLike))
-                                }
-                                SelectableChip("Wind", t.showWind) {
-                                    onSetMetricToggles(t.copy(showWind = !t.showWind))
-                                }
-                                SelectableChip("Humidity", t.showHumidity) {
-                                    onSetMetricToggles(t.copy(showHumidity = !t.showHumidity))
-                                }
-                                SelectableChip("UV Index", t.showUv) {
-                                    onSetMetricToggles(t.copy(showUv = !t.showUv))
-                                }
-                                SelectableChip("Sunset", t.showSunset) {
-                                    onSetMetricToggles(t.copy(showSunset = !t.showSunset))
-                                }
-                            }
-
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add city",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
                             Text(
-                                text = "Weather Data Feed (Free APIs)",
-                                fontSize = 11.5.sp,
+                                text = "Add",
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                WeatherFeedProvider.entries.forEach { provider ->
-                                    SelectableChip(
-                                        text = provider.label,
-                                        selected = state.weatherProvider == provider,
-                                        onClick = { onSetWeatherProvider(provider) }
-                                    )
-                                }
-                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-                            Text(
-                                text = "Orientation, Theme & Units",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+    Text(
+        text = "Tap and drag any tile to reorder your display. Tap X to remove a custom city.",
+        fontSize = 10.5.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        locations.forEach { slot ->
+            val isDragging = draggingId == slot.id
+
+            val handleDrag: (Float) -> Unit = { delta ->
+                dragOffsetY += delta
+                val step = (rowHeightPx + 12).coerceAtLeast(48)
+                val activeIndex = locations.indexOfFirst { it.id == slot.id }
+                if (activeIndex >= 0) {
+                    if (dragOffsetY > step * 0.55f && activeIndex < locations.lastIndex) {
+                        onMoveLocation(activeIndex, activeIndex + 1)
+                        dragOffsetY -= step
+                    } else if (dragOffsetY < -step * 0.55f && activeIndex > 0) {
+                        onMoveLocation(activeIndex, activeIndex - 1)
+                        dragOffsetY += step
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .zIndex(if (isDragging) 12f else 0f)
+                    .onSizeChanged { if (it.height > 20) rowHeightPx = it.height }
+                    .graphicsLayer {
+                        translationY = if (isDragging) dragOffsetY else 0f
+                        shadowElevation = if (isDragging) 14f else 0f
+                        scaleX = if (isDragging) 1.02f else 1f
+                        scaleY = if (isDragging) 1.02f else 1f
+                    }
+                    .pointerInput(slot.id, locations.size) {
+                        detectDragGestures(
+                            onDragStart = {
+                                draggingId = slot.id
+                                dragOffsetY = 0f
+                                onDraggingChanged(true)
+                            },
+                            onDragEnd = {
+                                draggingId = null
+                                dragOffsetY = 0f
+                                onDraggingChanged(false)
+                            },
+                            onDragCancel = {
+                                draggingId = null
+                                dragOffsetY = 0f
+                                onDraggingChanged(false)
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                handleDrag(amount.y)
+                            }
+                        )
+                    },
+                shape = RoundedCornerShape(10.dp),
+                color = if (isDragging) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                },
+                border = BorderStroke(
+                    if (isDragging) 1.5.dp else 1.dp,
+                    if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DragIndicator,
+                        contentDescription = "Drag tile to reorder",
+                        tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (slot.isCurrentLocation) "${slot.name} (Current)" else slot.name,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (slot.isCurrentLocation) "Automatic GPS / IP location" else slot.region,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!slot.isCurrentLocation) {
+                        IconButton(
+                            onClick = { onRemoveLocation(slot.id) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Delete ${slot.name}",
+                                tint = AlertRed,
+                                modifier = Modifier.size(17.dp)
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                SelectableChip("Landscape", !state.isPortraitMode) { onSetPortraitMode(false) }
-                                SelectableChip("Portrait", state.isPortraitMode) { onSetPortraitMode(true) }
-                                TempUnit.entries.forEach { unit ->
-                                    SelectableChip(unit.symbol, state.tempUnit == unit) { onSetTempUnit(unit) }
-                                }
-                                ThemeMode.entries.forEach { mode ->
-                                    SelectableChip(mode.label, state.themeMode == mode) { onSetThemeMode(mode) }
-                                }
-                            }
-
-                            Text(
-                                text = "Auto-Return to Current Location After Idle",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(30 to "30s", 60 to "60s", 120 to "2 min", 0 to "Never").forEach { (sec, label) ->
-                                    SelectableChip(
-                                        text = label,
-                                        selected = state.idleReturnConfiguredSeconds == sec,
-                                        onClick = { onSetIdleReturnSeconds(sec) }
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Allow IP Geolocation Fallback",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Used when GPS permission is unavailable. Disable for strict device-only location.",
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = state.allowIpLocationFallback,
-                                    onCheckedChange = onSetAllowIpFallback
-                                )
-                            }
                         }
                     }
                 }
@@ -604,202 +815,243 @@ private fun DiscoveredDeviceRow(device: DiscoveredTeslaDevice, onClick: () -> Un
 }
 
 @Composable
-private fun LocationsSettingsTab(
-    locations: List<LocationSlot>,
-    editingLocationId: String,
-    searchQuery: String,
-    isSearching: Boolean,
-    results: List<GeocodedCity>,
-    onSelectSlot: (String) -> Unit,
-    onMoveLocation: (Int, Int) -> Unit,
-    onSearchChange: (String) -> Unit,
-    onPickCity: (GeocodedCity) -> Unit
+fun LocationHazardsDialog(
+    location: LocationSlot,
+    weather: LocationWeather?,
+    onDismiss: () -> Unit
 ) {
-    var draggingId by remember { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var rowHeightPx by remember { mutableIntStateOf(64) }
+    val hazards = weather?.hazards.orEmpty()
+    val aqi = weather?.airQuality
 
-    Text(
-        text = "Drag the grip handle (or tap arrows) to reorder all 5 locations. Tap any custom city to replace it via Open-Meteo search.",
-        fontSize = 11.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        locations.forEachIndexed { index, slot ->
-            val isDragging = draggingId == slot.id
-            val isSelected = !slot.isCurrentLocation && slot.id == editingLocationId
-
-            val handleDrag: (Float) -> Unit = { delta ->
-                dragOffsetY += delta
-                val step = (rowHeightPx + 10).coerceAtLeast(48)
-                val activeIndex = locations.indexOfFirst { it.id == slot.id }
-                if (activeIndex >= 0) {
-                    if (dragOffsetY > step * 0.6f && activeIndex < locations.lastIndex) {
-                        onMoveLocation(activeIndex, activeIndex + 1)
-                        dragOffsetY -= step
-                    } else if (dragOffsetY < -step * 0.6f && activeIndex > 0) {
-                        onMoveLocation(activeIndex, activeIndex - 1)
-                        dragOffsetY += step
-                    }
-                }
-            }
-
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .zIndex(if (isDragging) 10f else 0f)
-                    .onSizeChanged { if (it.height > 20) rowHeightPx = it.height }
-                    .graphicsLayer {
-                        translationY = if (isDragging) dragOffsetY else 0f
-                        shadowElevation = if (isDragging) 10f else 0f
-                    }
-                    .clickable(enabled = !slot.isCurrentLocation) { onSelectSlot(slot.id) },
-                shape = RoundedCornerShape(9.dp),
-                color = when {
-                    isDragging -> MaterialTheme.colorScheme.surfaceVariant
-                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                },
-                border = BorderStroke(
-                    if (isSelected || isDragging) 1.5.dp else 1.dp,
-                    if (isSelected || isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                )
-            ) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.84f)
+                .fillMaxHeight(0.82f),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 24.dp, height = 32.dp)
-                            .pointerInput(slot.id) {
-                                detectDragGestures(
-                                    onDragStart = {
-                                        draggingId = slot.id
-                                        dragOffsetY = 0f
-                                    },
-                                    onDragEnd = {
-                                        draggingId = null
-                                        dragOffsetY = 0f
-                                    },
-                                    onDragCancel = {
-                                        draggingId = null
-                                        dragOffsetY = 0f
-                                    },
-                                    onDrag = { change, amount ->
-                                        change.consume()
-                                        handleDrag(amount.y)
-                                    }
-                                )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DragIndicator,
-                            contentDescription = "Drag to reorder",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (slot.isCurrentLocation) "${slot.name} (Auto)" else slot.name,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            text = "${location.name} Hazards",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (slot.isCurrentLocation) "Position ${index + 1} | Current Location" else "Position ${index + 1} | ${slot.region}",
-                            fontSize = 9.5.sp,
+                            text = if (location.isCurrentLocation) "Current Location alerts and air quality" else "${location.region} alerts and air quality",
+                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(
-                        onClick = { if (index > 0) onMoveLocation(index, index - 1) },
-                        enabled = index > 0,
-                        modifier = Modifier.size(28.dp)
-                    ) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
                         Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = "Move up",
-                            modifier = Modifier.size(15.dp)
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(
-                        onClick = { if (index < locations.lastIndex) onMoveLocation(index, index + 1) },
-                        enabled = index < locations.lastIndex,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowDownward,
-                            contentDescription = "Move down",
-                            modifier = Modifier.size(15.dp)
-                        )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Air Quality Card
+                    if (aqi != null) {
+                        val aqiColor = when {
+                            aqi.usAqi <= 50 -> BatteryEmerald
+                            aqi.usAqi <= 100 -> SolarAmber
+                            else -> AlertRed
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "AIR QUALITY",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 0.7.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = aqi.categoryLabel,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = String.format(Locale.US, "PM2.5: %.1f ug/m3  |  PM10: %.1f ug/m3", aqi.pm25, aqi.pm10),
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "AQI ${aqi.usAqi}",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = aqiColor
+                                )
+                            }
+                        }
                     }
+
+                    if (hazards.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = BatteryEmerald.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, BatteryEmerald.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Clear",
+                                    tint = BatteryEmerald,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "No Active Weather Hazards",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "No active advisories, watches, warnings, or severe local weather conditions reported for ${location.name}.",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        hazards.forEach { hazard ->
+                            HazardCard(hazard)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
                 }
             }
         }
     }
+}
 
-    val selectedName = locations.firstOrNull { it.id == editingLocationId }?.name ?: "Selected Slot"
-    OutlinedTextField(
-        value = searchQuery,
-        onValueChange = onSearchChange,
-        label = { Text("Replace $selectedName (Open-Meteo search)", fontSize = 11.sp) },
-        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-        trailingIcon = {
-            if (isSearching) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-            }
-        },
-        singleLine = true,
+@Composable
+private fun HazardCard(hazard: WeatherHazard) {
+    val accent = when (hazard.severity) {
+        HazardSeverity.EXTREME, HazardSeverity.SEVERE -> AlertRed
+        HazardSeverity.MODERATE, HazardSeverity.ADVISORY -> SolarAmber
+    }
+    Surface(
+        shape = RoundedCornerShape(11.dp),
+        color = accent.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
-    )
-
-    if (results.isNotEmpty()) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            results.forEach { city ->
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPickCity(city) },
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = city.name,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = city.displaySubtitle,
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = "Apply",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = hazard.severity.label,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = hazard.event,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Black,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
+                Text(
+                    text = hazard.severity.label.uppercase(Locale.US),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black,
+                    color = accent
+                )
             }
+            Text(
+                text = hazard.headline,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (hazard.description.isNotBlank()) {
+                Text(
+                    text = hazard.description,
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 14.sp
+                )
+            }
+            if (hazard.instruction.isNotBlank()) {
+                Text(
+                    text = "Guidance: ${hazard.instruction}",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    lineHeight = 14.sp
+                )
+            }
+            Text(
+                text = "Status: ${hazard.expires}  |  ${hazard.source}",
+                fontSize = 9.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -904,38 +1156,10 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
                                 modifier = Modifier.padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                InfoBullet("Three-Pillar Landscape & Portrait Kiosk", "Switch orientation from the top bar with symmetrical columns, large clock, and keep-screen-awake support.")
-                                InfoBullet("Drag-Reorderable Locations", "Reorder Current Location and 4 custom cities directly on the display or in Settings with idle auto-return.")
-                                InfoBullet("Powerwall & Wall Connector LAN Telemetry", "Auto-discovers local Tesla Energy devices and Gen 3 Wall Connectors with encrypted Keystore credential storage.")
-                                InfoBullet("Privacy-First Free Feeds", "Queries Open-Meteo and NOAA/NWS directly with zero ads, zero tracking, and optional IP fallback control.")
-                            }
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            text = "RELEASE NOTES (v${BuildConfig.VERSION_NAME})",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.8.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text("- Enlarged hallway clock and date header with Flip Screen orientation toggle", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
-                                Text("- Symmetrical Left/Right columns and lighter Edit/Setup controls", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
-                                Text("- Drag-and-drop city ordering on both display and Settings", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
-                                Text("- Fully scrollable weather center with Sunrise toggle and larger metrics", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
-                                Text("- Unified refresh interval (1 min, 5 min, 15 min, 1 hour)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
-                                Text("- Powerwall LAN scanner and Tesla Gen 3 Wall Connector EV status tile", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
+                                InfoBullet("Full Screen Kiosk & Control Drawer", "Hide top chrome to expand pillars vertically, move the clock above current weather, and tuck controls into a drawer.")
+                                InfoBullet("Hazards & Air Quality Inspection", "Tap the selected location or weather header to inspect active NWS alerts, local weather risks, and US AQI.")
+                                InfoBullet("Dynamic City Manager", "Search to add cities, drag entire tiles to reorder, and tap X to delete custom locations.")
+                                InfoBullet("Powerwall & Wall Connector Telemetry", "Enlarged right-aligned kW readouts across Solar, Battery, House, Grid, Car Charger, and Self-Powered tiles.")
                             }
                         }
                     }
