@@ -632,6 +632,9 @@ class WeatherRepository(private val context: Context?) {
                 }
             }
 
+            val timezoneId = root.optString("timezone", "")
+            val utcOffsetSeconds = if (root.has("utc_offset_seconds")) root.optInt("utc_offset_seconds", 0) else null
+
             return LocationWeather(
                 locationId = locationId,
                 tempF = tempF,
@@ -653,7 +656,9 @@ class WeatherRepository(private val context: Context?) {
                 dailyForecast = dailyItems,
                 isError = false,
                 sunriseIso = sunriseIso,
-                sunsetIso = sunsetIso
+                sunsetIso = sunsetIso,
+                timezoneId = timezoneId,
+                utcOffsetSeconds = utcOffsetSeconds
             )
         }
 

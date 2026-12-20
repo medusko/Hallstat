@@ -348,6 +348,104 @@
     return new Date(`${dateStr}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
   }
 
+  function formatUtcOffset(totalSecs) {
+    if (!totalSecs) return "UTC+0";
+    const sign = totalSecs >= 0 ? "+" : "-";
+    const absSec = Math.abs(Math.round(totalSecs));
+    const hrs = Math.floor(absSec / 3600);
+    const mins = Math.floor((absSec % 3600) / 60);
+    return mins === 0 ? `UTC${sign}${hrs}` : `UTC${sign}${hrs}:${String(mins).padStart(2, "0")}`;
+  }
+
+  function formatRemoteCityTime(w, now = new Date()) {
+    let timeStr = "";
+    if (w.timezoneId) {
+      try {
+        timeStr = now.toLocaleTimeString("en-US", {
+          timeZone: w.timezoneId,
+          hour: state.settings.use24Hour ? "2-digit" : "numeric",
+          minute: "2-digit",
+          hour12: !state.settings.use24Hour
+        });
+      } catch {}
+    }
+    if (!timeStr) {
+      const offsetMs = (typeof w.utcOffsetSeconds === "number" ? w.utcOffsetSeconds : 0) * 1000;
+      const shifted = new Date(now.getTime() + offsetMs);
+      const h = shifted.getUTCHours();
+      const m = String(shifted.getUTCMinutes()).padStart(2, "0");
+      timeStr = state.settings.use24Hour
+        ? `${String(h).padStart(2, "0")}:${m}`
+        : `${h % 12 === 0 ? 12 : h % 12}:${m} ${h >= 12 ? "PM" : "AM"}`;
+    }
+    const offsetSecs = typeof w.utcOffsetSeconds === "number"
+      ? w.utcOffsetSeconds
+      : (-now.getTimezoneOffset() * 60);
+    return `Current time: ${timeStr} (${formatUtcOffset(offsetSecs)})`;
+  }
+
+  function isSameTimeZone(cityW, refW, now = new Date()) {
+    if (!cityW) return true;
+    const localOffsetSecs = -now.getTimezoneOffset() * 60;
+    const cityOffset = typeof cityW.utcOffsetSeconds === "number" ? cityW.utcOffsetSeconds : localOffsetSecs;
+    if (refW) {
+      if (cityW.timezoneId && refW.timezoneId && cityW.timezoneId.toLowerCase() === refW.timezoneId.toLowerCase()) {
+        return true;
+      }
+      const refOffset = typeof refW.utcOffsetSeconds === "number" ? refW.utcOffsetSeconds : localOffsetSecs;
+      return cityOffset === refOffset;
+    }
+    const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    if (cityW.timezoneId && browserTz && cityW.timezoneId.toLowerCase() === browserTz.toLowerCase()) {
+      return true;
+    }
+    return cityOffset === localOffsetSecs;
+  }
+
+  function formatLastRefreshed(updatedMs, now = new Date()) {
+    const dt = new Date(updatedMs || now.getTime());
+    const timePart = dt.toLocaleTimeString("en-US", {
+      hour: state.settings.use24Hour ? "2-digit" : "numeric",
+      minute: "2-digit",
+      hour12: !state.settings.use24Hour
+    });
+    const datePart = dt.toLocaleDateString("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric"
+    });
+    const mins = Math.max(0, Math.floor((now.getTime() - dt.getTime()) / 60000));
+    const agoLabel = mins === 0 ? "(<1 min ago)" : `(${mins} min ago)`;
+    return `Last refreshed at ${timePart} on ${datePart} ${agoLabel}`;
+  }
+
+  function updateLiveWeatherTimeNotes() {
+    const slot = state.settings.locations.find((l) => l.id === state.selectedId) || state.settings.locations[0];
+    const w = slot ? (state.weatherById[slot.id] || state.weatherById.current) : null;
+    const refW = state.weatherById.current || null;
+    const remoteEl = document.getElementById("heroRemoteTime");
+    const refreshedEl = document.getElementById("weatherRefreshedNote");
+    const now = new Date();
+    if (remoteEl) {
+      if (slot && !slot.isCurrent && w && !isSameTimeZone(w, refW, now)) {
+        remoteEl.classList.remove("hidden");
+        remoteEl.textContent = formatRemoteCityTime(w, now);
+      } else {
+        remoteEl.classList.add("hidden");
+      }
+    }
+    if (refreshedEl) {
+      if (w && w.updatedMs) {
+        const isStale = (now.getTime() - w.updatedMs) > 3600000;
+        refreshedEl.textContent = formatLastRefreshed(w.updatedMs, now);
+        refreshedEl.classList.toggle("stale", isStale);
+      } else {
+        refreshedEl.textContent = "";
+        refreshedEl.classList.remove("stale");
+      }
+    }
+  }
+
   function moveLocation(fromIdx, toIdx) {
     const arr = state.settings.locations;
     if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= arr.length || toIdx >= arr.length) return;
@@ -540,6 +638,9 @@
       sunset: dy.sunset ? fmtClockTime(dy.sunset[0]) : "--",
       weatherCode: cur.weather_code,
       conditionLabel: wmoLabel(cur.weather_code),
+      timezoneId: data.timezone || "",
+      utcOffsetSeconds: typeof data.utc_offset_seconds === "number" ? data.utc_offset_seconds : null,
+      updatedMs: Date.now(),
       hourly,
       daily,
       hazards,
@@ -828,6 +929,7 @@
     document.getElementById("clockDate").textContent = d;
     document.getElementById("fsClockTime").textContent = t;
     document.getElementById("fsClockDate").textContent = d;
+    updateLiveWeatherTimeNotes();
   }
 
   const systemDarkQuery = typeof window.matchMedia === "function"
@@ -1008,6 +1110,114 @@
         </div>
       `;
     }).join("");
+    updateLiveWeatherTimeNotes();
+  }
+
+  function buildDetailedFlowExplanation(s, wc, showWallCharger) {
+    if (s.error) return s.error;
+    const fmt = (v) => Math.abs(Number(v || 0)).toFixed(2);
+    const solarActive = s.solarKw > 0.05;
+    const houseActive = s.houseKw > 0.05;
+    const pwCharging = s.batteryKw < -0.05;
+    const pwDischarging = s.batteryKw > 0.05;
+    const gridPulling = s.gridKw > 0.05;
+    const gridExporting = s.gridKw < -0.05;
+    const evCharging = Boolean(showWallCharger && wc && wc.isCharging);
+
+    const parts = [];
+    if (!s.gridConnected) {
+      parts.push("Off-grid backup");
+      if (solarActive) parts.push(`Solar generating ${fmt(s.solarKw)} kW`);
+      if (pwDischarging) parts.push(`Powerwall powering home (${fmt(s.batteryKw)} kW)`);
+      else if (pwCharging) parts.push(`Charging Powerwall from solar (+${fmt(s.batteryKw)} kW)`);
+    } else if (solarActive) {
+      if (pwDischarging && gridPulling) parts.push(`Solar (${fmt(s.solarKw)} kW), Powerwall & Grid powering home`);
+      else if (pwDischarging) parts.push(`Solar (${fmt(s.solarKw)} kW) & Powerwall (${fmt(s.batteryKw)} kW) powering home`);
+      else if (gridPulling) parts.push(`Solar (${fmt(s.solarKw)} kW) & Grid (${fmt(s.gridKw)} kW) powering home`);
+      else if (houseActive) parts.push(`Solar powering home (${fmt(s.houseKw)} kW)`);
+      else parts.push(`Solar generating ${fmt(s.solarKw)} kW`);
+      if (pwCharging) parts.push(`Charging Powerwall (+${fmt(s.batteryKw)} kW)`);
+      if (gridExporting) parts.push(`Exporting to grid (${fmt(s.gridKw)} kW)`);
+    } else {
+      if (pwDischarging && gridPulling) parts.push(`Powerwall (${fmt(s.batteryKw)} kW) & Grid (${fmt(s.gridKw)} kW) powering home`);
+      else if (pwDischarging) parts.push(`Powerwall powering home (${fmt(s.batteryKw)} kW)`);
+      else if (pwCharging) {
+        parts.push(`Charging Powerwall from grid (+${fmt(s.batteryKw)} kW)`);
+        if (houseActive) parts.push(`Grid powering home (${fmt(s.houseKw)} kW)`);
+      } else if (gridPulling) parts.push(`Powering home from grid (${fmt(s.gridKw)} kW)`);
+      else parts.push(`Standby (holding ${Math.round(s.reservePercent)}% reserve)`);
+      if (gridExporting) parts.push(`Exporting to grid (${fmt(s.gridKw)} kW)`);
+    }
+    if (evCharging) parts.push(`Charging EV (${fmt(wc.powerKw)} kW)`);
+    return parts.join(" \u2022 ");
+  }
+
+  function buildEnergyFlowSvg(s, wc, showWallCharger) {
+    const solarActive = !s.error && s.solarKw > 0.05;
+    const houseActive = !s.error && s.houseKw > 0.05;
+    const pwCharging = !s.error && s.batteryKw < -0.05;
+    const pwDischarging = !s.error && s.batteryKw > 0.05;
+    const gridPulling = !s.error && s.gridKw > 0.05;
+    const gridExporting = !s.error && s.gridKw < -0.05;
+    const evCharging = Boolean(showWallCharger && wc && wc.isCharging);
+    const evPlugged = Boolean(showWallCharger && wc && wc.vehicleConnected);
+    const isLight = effectiveTheme(state.settings.theme) === "light";
+    const houseFill = isLight ? "#E6DFD2" : "#1A2130";
+    const roofIdle = isLight ? "#D7CEBE" : "#242D40";
+    const pwBody = isLight ? "#FFFFFF" : "#263042";
+    const hubDot = isLight ? "#1E1A16" : "#F1F3F8";
+    const socPct = s.error ? 8 : Math.max(8, Math.min(100, Number(s.batteryPercent || 0)));
+    const ledH = Math.round(24 * (socPct / 100));
+    const ledY = 81 - ledH;
+
+    const animPipe = (d, active, col) => active
+      ? `<path d="${d}" fill="none" stroke="${col}" stroke-opacity="0.30" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+         <path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+         <circle r="4.2" fill="${col}" fill-opacity="0.38"><animateMotion dur="1.6s" repeatCount="indefinite" path="${d}"/></circle>
+         <circle r="2.2" fill="#FFFFFF" fill-opacity="0.95"><animateMotion dur="1.6s" repeatCount="indefinite" path="${d}"/></circle>
+         <circle r="4.2" fill="${col}" fill-opacity="0.38"><animateMotion dur="1.6s" begin="-0.8s" repeatCount="indefinite" path="${d}"/></circle>
+         <circle r="2.2" fill="#FFFFFF" fill-opacity="0.95"><animateMotion dur="1.6s" begin="-0.8s" repeatCount="indefinite" path="${d}"/></circle>`
+      : `<path d="${d}" fill="none" stroke="var(--border)" stroke-opacity="0.7" stroke-width="1.2" stroke-dasharray="3 3" stroke-linecap="round"/>`;
+
+    const gridCol = (!s.error && !s.gridConnected) ? "var(--danger)" : ((gridPulling || gridExporting) ? "var(--grid)" : "var(--text-muted)");
+    const gridPipeCol = gridExporting ? "var(--battery)" : "var(--grid)";
+    const carCol = evCharging ? "var(--ev)" : (evPlugged ? "var(--solar)" : "var(--text-muted)");
+
+    const solarPath = "M 106 31 L 112 31 L 112 63";
+    const homePath = "M 112 63 L 90 61";
+    const pwPath = pwDischarging ? "M 131 68 L 112 63" : "M 112 63 L 131 68";
+    const evPath = "M 112 63 L 64 63 L 44 76";
+    const gridPath = gridPulling ? "M 196 76 L 152 76 L 112 63" : "M 112 63 L 152 76 L 196 76";
+
+    return `<svg viewBox="0 0 220 100" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <radialGradient id="pwSunGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="var(--solar)" stop-opacity="0.6"/>
+          <stop offset="100%" stop-color="var(--solar)" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      ${solarActive ? `<circle cx="148" cy="17" r="17" fill="url(#pwSunGlow)"><animate attributeName="r" values="15;21;15" dur="2.2s" repeatCount="indefinite"/></circle><circle cx="148" cy="17" r="5" fill="var(--solar)"/>` : ""}
+      <line x1="10" y1="85" x2="210" y2="85" stroke="var(--border)" stroke-opacity="0.5" stroke-width="1"/>
+      <rect x="24" y="52" width="43" height="33" fill="${houseFill}" stroke="var(--border)" stroke-width="1.15"/>
+      <polygon points="21,52 67,40 67,52" fill="${roofIdle}" stroke="var(--border)" stroke-width="1.15"/>
+      ${showWallCharger ? `<rect x="29" y="71" width="31" height="10" rx="3" fill="${carCol}" fill-opacity="${evCharging ? "0.38" : "0.18"}" stroke="${carCol}" stroke-width="1.2"/>` : ""}
+      <rect x="65" y="44" width="82" height="41" fill="${houseFill}" stroke="var(--border)" stroke-width="1.2"/>
+      <rect x="80" y="54" width="20" height="15" rx="2.5" fill="${houseActive ? "var(--house)" : "var(--text-muted)"}" fill-opacity="${houseActive ? "0.32" : "0.12"}" stroke="${houseActive ? "var(--house)" : "var(--text-muted)"}" stroke-width="1.2"/>
+      <polygon points="59,44 106,17 153,44" fill="${solarActive ? "var(--solar)" : roofIdle}" fill-opacity="${solarActive ? "0.24" : "1"}" stroke="${solarActive ? "var(--solar)" : "var(--border)"}" stroke-width="${solarActive ? "1.6" : "1.2"}" stroke-linejoin="round"/>
+      <line x1="83" y1="31" x2="129" y2="31" stroke="${solarActive ? "var(--solar)" : "var(--border)"}" stroke-opacity="0.78" stroke-width="1"/>
+      <line x1="106" y1="19" x2="106" y2="44" stroke="${solarActive ? "var(--solar)" : "var(--border)"}" stroke-opacity="0.78" stroke-width="1"/>
+      <rect x="131" y="55" width="11" height="28" rx="2.5" fill="${pwBody}" stroke="var(--battery)" stroke-width="1.2"/>
+      <rect x="138" y="${ledY}" width="2.2" height="${ledH}" rx="1.1" fill="var(--battery)"/>
+      <line x1="196" y1="85" x2="196" y2="33" stroke="${gridCol}" stroke-width="1.5"/>
+      <line x1="188" y1="39" x2="204" y2="39" stroke="${gridCol}" stroke-width="1.5"/>
+      <line x1="190" y1="46" x2="202" y2="46" stroke="${gridCol}" stroke-width="1.5"/>
+      ${animPipe(solarPath, solarActive, "var(--solar)")}
+      ${animPipe(homePath, houseActive, "var(--house)")}
+      ${animPipe(pwPath, pwCharging || pwDischarging, "var(--battery)")}
+      ${showWallCharger ? (evCharging ? animPipe(evPath, true, "var(--ev)") : (evPlugged ? `<path d="${evPath}" fill="none" stroke="var(--solar)" stroke-opacity="0.6" stroke-width="1.4" stroke-linecap="round"/>` : animPipe(evPath, false, "var(--ev)"))) : ""}
+      ${animPipe(gridPath, !s.error && s.gridConnected && (gridPulling || gridExporting), gridPipeCol)}
+      <circle cx="112" cy="63" r="3.2" fill="${hubDot}"/>
+    </svg>`;
   }
 
   function renderPowerwall() {
@@ -1037,6 +1247,10 @@
     }
 
     const gridBadge = document.getElementById("pwGridBadge");
+    const graphicEl = document.getElementById("pwEnergyGraphic");
+    if (graphicEl) {
+      graphicEl.innerHTML = buildEnergyFlowSvg(s, state.wcStats, state.settings.powerwall.showWallCharger);
+    }
     if (s.error) {
       document.getElementById("pwPercent").textContent = "--%";
       document.getElementById("pwBarFill").style.width = "0%";
@@ -1051,7 +1265,7 @@
     document.getElementById("pwReserve").textContent = `Res ${Math.round(s.reservePercent)}%`;
     document.getElementById("pwBarFill").style.width = `${s.batteryPercent}%`;
     document.getElementById("pwReserveMark").style.left = `${s.reservePercent}%`;
-    document.getElementById("pwActivityText").textContent = s.activity;
+    document.getElementById("pwActivityText").textContent = buildDetailedFlowExplanation(s, state.wcStats, state.settings.powerwall.showWallCharger);
     document.getElementById("pwActivityDot").style.background = s.accent;
     gridBadge.textContent = s.gridConnected ? "Grid Connected" : "Off-Grid Islanded";
     gridBadge.classList.toggle("offline", !s.gridConnected);
@@ -1289,8 +1503,23 @@
       : (cur === "black" ? "light" : "dark");
     saveSettings();
     applyDisplayState();
+    if (state.pwStats) renderPowerwall();
   };
-  const toggleFull = () => { state.settings.fullScreen = !state.settings.fullScreen; saveSettings(); applyDisplayState(); };
+  const syncBrowserFullscreen = (wantFull) => {
+    try {
+      if (wantFull && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else if (!wantFull && document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch {}
+  };
+  const toggleFull = () => {
+    state.settings.fullScreen = !state.settings.fullScreen;
+    saveSettings();
+    applyDisplayState();
+    syncBrowserFullscreen(state.settings.fullScreen);
+  };
 
   document.getElementById("btnUnit").addEventListener("click", toggleUnit);
   document.getElementById("btnFlip").addEventListener("click", toggleLayout);
@@ -1377,7 +1606,12 @@
   document.getElementById("layoutSelect").addEventListener("change", (e) => { state.settings.layout = e.target.value; saveSettings(); applyDisplayState(); });
   document.getElementById("unitSelect").addEventListener("change", (e) => { state.settings.unit = e.target.value; saveSettings(); applyDisplayState(); renderLocations(); renderCenterWeather(); });
   document.getElementById("themeSelect").addEventListener("change", (e) => { state.settings.theme = e.target.value; saveSettings(); applyDisplayState(); });
-  document.getElementById("fullScreenToggle").addEventListener("change", (e) => { state.settings.fullScreen = e.target.checked; saveSettings(); applyDisplayState(); });
+  document.getElementById("fullScreenToggle").addEventListener("change", (e) => {
+    state.settings.fullScreen = e.target.checked;
+    saveSettings();
+    applyDisplayState();
+    syncBrowserFullscreen(state.settings.fullScreen);
+  });
   document.getElementById("use24HourToggle").addEventListener("change", (e) => { state.settings.use24Hour = e.target.checked; saveSettings(); renderClock(); renderCenterWeather(); });
   document.getElementById("fontScaleRange").addEventListener("input", (e) => {
     const val = Math.max(100, Math.min(200, Math.round(Number(e.target.value) / 25) * 25));

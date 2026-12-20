@@ -181,4 +181,77 @@ final class HallstatKitTests: XCTestCase {
         XCTAssertEqual(oledPalette.surface, .black)
         XCTAssertEqual(HallstatDefaults.maxVisibleSlots, 20)
     }
+
+    func testUtcOffsetAndRefreshStaleness() {
+        XCTAssertEqual(LocationWeather.formatUtcOffset(0), "UTC+0")
+        XCTAssertEqual(LocationWeather.formatUtcOffset(32400), "UTC+9")
+        XCTAssertEqual(LocationWeather.formatUtcOffset(-28800), "UTC-8")
+        XCTAssertEqual(LocationWeather.formatUtcOffset(19800), "UTC+5:30")
+
+        let fixedNow = Date(timeIntervalSince1970: 1_734_735_600) // 2024-12-20T23:00:00Z
+        let freshWeather = LocationWeather(
+            locationId: "tokyo",
+            tempF: 42,
+            feelsLikeF: 39,
+            highF: 48,
+            lowF: 35,
+            humidityPercent: 55,
+            windSpeedMph: 6,
+            windCardinal: "N",
+            uvIndex: 2,
+            weatherCode: 1,
+            conditionLabel: "Mostly Clear",
+            sunrise: "6:45 AM",
+            sunset: "4:32 PM",
+            sunriseIso: "2024-12-20T06:45",
+            sunsetIso: "2024-12-20T16:32",
+            hourlyRestOfDay: [],
+            dailyForecast: [],
+            hazards: [],
+            airQuality: nil,
+            updatedAt: fixedNow.addingTimeInterval(-1800),
+            timezoneId: "Asia/Tokyo",
+            utcOffsetSeconds: 32400
+        )
+        XCTAssertFalse(freshWeather.isRefreshStale(at: fixedNow))
+        XCTAssertEqual(freshWeather.formattedCurrentTimeWithUtc(at: fixedNow, use24Hour: true), "Current time: 08:00 (UTC+9)")
+        XCTAssertEqual(freshWeather.formattedCurrentTimeWithUtc(at: fixedNow, use24Hour: false), "Current time: 8:00 AM (UTC+9)")
+
+        var staleWeather = freshWeather
+        staleWeather.updatedAt = fixedNow.addingTimeInterval(-3605)
+        XCTAssertTrue(staleWeather.isRefreshStale(at: fixedNow))
+        XCTAssertTrue(staleWeather.formattedLastRefreshed(at: fixedNow, use24Hour: false).contains("(60 min ago)"))
+
+        var sameTzCity = freshWeather
+        sameTzCity.timezoneId = "Asia/Tokyo"
+        XCTAssertTrue(sameTzCity.isSameTimeZone(as: freshWeather, at: fixedNow))
+
+        var diffTzCity = freshWeather
+        diffTzCity.timezoneId = "America/Los_Angeles"
+        diffTzCity.utcOffsetSeconds = -28800
+        XCTAssertFalse(diffTzCity.isSameTimeZone(as: freshWeather, at: fixedNow))
+
+        let pw = PowerwallStats(
+            batteryPercent: 90,
+            backupReservePercent: 20,
+            activityState: .chargingFromSolar,
+            activitySummary: "Charging",
+            houseLoadKw: 2.50,
+            solarPowerKw: 4.60,
+            batteryFlowKw: -1.50,
+            gridFlowKw: -0.60,
+            gridConnected: true,
+            gridStatusLabel: "Grid Connected",
+            voltageV: 241,
+            frequencyHz: 60,
+            selfPoweredPercent: 100,
+            modeUsed: .demo,
+            sourceLabel: "Simulated",
+            errorMessage: nil
+        )
+        let explanation = pw.detailedFlowExplanation(wallConnector: WallConnectorStats(), showWallCharger: true)
+        XCTAssertTrue(explanation.contains("Solar powering home"))
+        XCTAssertTrue(explanation.contains("Charging Powerwall"))
+        XCTAssertTrue(explanation.contains("Exporting to grid"))
+    }
 }

@@ -31,6 +31,10 @@
     <string>Hallstat connects locally to your Tesla Powerwall Gateway and Gen 3 Wall Connector on your home Wi-Fi network.</string>
     <key>UILaunchScreen</key>
     <dict/>
+    <key>UIStatusBarHidden</key>
+    <false/>
+    <key>UIViewControllerBasedStatusBarAppearance</key>
+    <true/>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>

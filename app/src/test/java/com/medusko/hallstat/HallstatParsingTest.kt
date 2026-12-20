@@ -289,4 +289,41 @@ class HallstatParsingTest {
             PowerwallClient.sha256Hex("abc".toByteArray())
         )
     }
+
+    @Test
+    fun utcOffsetAndRefreshStaleness_formatCorrectly() {
+        assertEquals("UTC+0", com.medusko.hallstat.model.LocationWeather.formatUtcOffset(0))
+        assertEquals("UTC+9", com.medusko.hallstat.model.LocationWeather.formatUtcOffset(32400))
+        assertEquals("UTC-8", com.medusko.hallstat.model.LocationWeather.formatUtcOffset(-28800))
+        assertEquals("UTC+5:30", com.medusko.hallstat.model.LocationWeather.formatUtcOffset(19800))
+
+        val sampleJson = """
+            {
+              "timezone": "Asia/Tokyo",
+              "utc_offset_seconds": 32400,
+              "current": {
+                "time": "2026-12-20T08:00",
+                "temperature_2m": 42.0,
+                "relative_humidity_2m": 55,
+                "apparent_temperature": 39.0,
+                "weather_code": 1,
+                "wind_speed_10m": 6.0,
+                "wind_direction_10m": 0
+              },
+              "hourly": {"time": [], "temperature_2m": [], "weather_code": [], "precipitation_probability": []},
+              "daily": {"time": ["2026-12-20"], "weather_code": [1], "temperature_2m_max": [48.0], "temperature_2m_min": [35.0], "sunrise": ["2026-12-20T06:45"], "sunset": ["2026-12-20T16:32"], "uv_index_max": [2.0], "precipitation_probability_max": [0]}
+            }
+        """.trimIndent()
+        val fixedNowMs = 1_734_735_600_000L // 2024-12-20T23:00:00Z -> 08:00 JST
+        val parsed = WeatherRepository.parseOpenMeteoForecast("tokyo", sampleJson, "Open-Meteo", nowEpochMs = fixedNowMs - 1_800_000L)
+        assertEquals("Asia/Tokyo", parsed.timezoneId)
+        assertFalse(parsed.isRefreshStale(fixedNowMs))
+        assertTrue(parsed.isRefreshStale(fixedNowMs + 2_000_000L))
+        assertEquals("Current time: 08:00 (UTC+9)", parsed.formattedCurrentTimeWithUtc(fixedNowMs, true))
+        assertEquals("Current time: 8:00 AM (UTC+9)", parsed.formattedCurrentTimeWithUtc(fixedNowMs, false))
+        assertTrue(parsed.formattedLastRefreshed(fixedNowMs, false).contains("(30 min ago)"))
+        assertTrue(parsed.isSameTimeZone(parsed, fixedNowMs))
+        val laCity = parsed.copy(timezoneId = "America/Los_Angeles", utcOffsetSeconds = -28800)
+        assertFalse(laCity.isSameTimeZone(parsed, fixedNowMs))
+    }
 }

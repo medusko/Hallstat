@@ -103,6 +103,10 @@ public enum HallstatWeatherParser {
             }
         }
 
+        let timezoneId = (root["timezone"] as? String) ?? ""
+        let utcOffsetSeconds: Int? = (root["utc_offset_seconds"] as? Int)
+            ?? (root["utc_offset_seconds"] as? Double).map { Int($0.rounded()) }
+
         return LocationWeather(
             locationId: locationId,
             tempF: tempF,
@@ -122,7 +126,10 @@ public enum HallstatWeatherParser {
             hourlyRestOfDay: hourlyItems,
             dailyForecast: dailyItems,
             hazards: [],
-            airQuality: nil
+            airQuality: nil,
+            updatedAt: Date(),
+            timezoneId: timezoneId,
+            utcOffsetSeconds: utcOffsetSeconds
         )
     }
 

@@ -301,8 +301,12 @@ public struct HallstatRootView: View {
                     }
                 }
             }
-            .ignoresSafeArea(.container, edges: ignoredSafeEdges)
+            .ignoresSafeArea(.container, edges: (viewModel.isFullScreenMode && !isPhoneIdiom) ? .all : ignoredSafeEdges)
         }
+        #if os(iOS)
+        .statusBarHidden(viewModel.isFullScreenMode)
+        #endif
+        .persistentSystemOverlays(viewModel.isFullScreenMode ? .hidden : .automatic)
         .preferredColorScheme(palette.colorScheme)
         .sheet(isPresented: $viewModel.showSettings) {
             HallstatSettingsSheet(viewModel: viewModel, palette: palette)
@@ -389,8 +393,8 @@ public struct HallstatRootView: View {
                 if !isPortrait && availableWidth >= 520 {
                     HallstatClockView(
                         use24Hour: viewModel.use24HourTime,
-                        timeSize: compact ? 17 : 21,
-                        dateSize: compact ? 12 : 14,
+                        timeSize: compact ? 18.7 : 23.1,
+                        dateSize: compact ? 13.2 : 15.4,
                         palette: palette,
                         spacing: compact ? 6 : 8
                     )
@@ -430,8 +434,8 @@ public struct HallstatRootView: View {
             if isPortrait || availableWidth < 520 {
                 HallstatClockView(
                     use24Hour: viewModel.use24HourTime,
-                    timeSize: 20,
-                    dateSize: 13.5,
+                    timeSize: 22.0,
+                    dateSize: 14.85,
                     palette: palette
                 )
             }
@@ -564,10 +568,10 @@ public struct HallstatRootView: View {
         trailPad: CGFloat,
         bottomPad: CGFloat
     ) -> some View {
-        // On iPad, give 55% to the center weather pillar and 22.5% to each side pillar (~18% trimmed from sides).
+        // Trim another ~5% off the side pillars so Center Weather gets ~60% on iPad (~53.6% on iPhone).
         let colSpacing: CGFloat = isPhoneIdiom ? 7 : 10
-        let sideFraction: CGFloat = isPhoneIdiom ? 0.258 : 0.225
-        let sideW = max(isPhoneIdiom ? 168 : 190, (usableWidth - colSpacing * 2) * sideFraction)
+        let sideFraction: CGFloat = isPhoneIdiom ? 0.232 : 0.198
+        let sideW = max(isPhoneIdiom ? 152 : 172, (usableWidth - colSpacing * 2) * sideFraction)
         return HStack(alignment: .top, spacing: colSpacing) {
             locationsPillar
                 .frame(width: sideW)
@@ -635,8 +639,8 @@ public struct HallstatRootView: View {
                 let count = max(1, viewModel.locations.count)
                 let visibleSlots = min(5, count)
                 let naturalH = (colGeo.size.height - spacing * CGFloat(visibleSlots - 1)) / CGFloat(visibleSlots)
-                let minCardH: CGFloat = (isPhoneIdiom ? 44 : 74) * min(fontScale, 1.8)
-                let maxCardH: CGFloat = isPhoneIdiom ? 125 * fontScale : 240 * fontScale
+                let minCardH: CGFloat = (isPhoneIdiom ? 50 : 78) * min(fontScale, 1.8)
+                let maxCardH: CGFloat = isPhoneIdiom ? 130 * fontScale : 245 * fontScale
                 let targetH = min(maxCardH, max(minCardH, naturalH))
                 let totalNeeded = targetH * CGFloat(count) + spacing * CGFloat(count - 1)
                 let needsScroll = totalNeeded > colGeo.size.height + 1
@@ -686,7 +690,8 @@ public struct HallstatRootView: View {
                                     Text(slot.name)
                                         .font(.system(size: fs(10.5, pad: 13), weight: .bold))
                                         .foregroundColor(palette.textPrimary)
-                                        .lineLimit(1)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
                                         .minimumScaleFactor(0.75)
                                     if w?.hazards.isEmpty == false {
                                         Circle().fill(palette.solar).frame(width: 6, height: 6)
@@ -709,8 +714,8 @@ public struct HallstatRootView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
                             .frame(
-                                width: (isPhoneIdiom ? 112 : 142) * min(fontScale, 1.75),
-                                height: (isPhoneIdiom ? 56 : 70) * min(fontScale, 1.75)
+                                width: (isPhoneIdiom ? 116 : 148) * min(fontScale, 1.75),
+                                height: (isPhoneIdiom ? 64 : 78) * min(fontScale, 1.75)
                             )
                             .background(RoundedRectangle(cornerRadius: 10).fill(selected ? palette.accent.opacity(0.15) : palette.surface))
                             .overlay(
@@ -749,8 +754,10 @@ public struct HallstatRootView: View {
                     Text(slot.name)
                         .font(.system(size: fs(11.5, pad: 14.5), weight: .black))
                         .foregroundColor(palette.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.55)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .minimumScaleFactor(0.72)
                 }
                 Spacer(minLength: 4)
                 if let w {
@@ -789,65 +796,79 @@ public struct HallstatRootView: View {
     // MARK: - Center Pillar: Weather
 
     private func centerWeatherPillar(isPortrait: Bool) -> some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: isPhoneIdiom ? 7 : 12) {
-                if viewModel.isFullScreenMode {
-                    HallstatClockView(
-                        use24Hour: viewModel.use24HourTime,
-                        timeSize: fs(18, pad: 26),
-                        dateSize: fs(11.5, pad: 16),
-                        palette: palette,
-                        spacing: 9
-                    )
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 2)
-                    Rectangle().fill(palette.border).frame(height: 1)
-                }
+        VStack(spacing: 0) {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: isPhoneIdiom ? 6 : 8.5) {
+                    if viewModel.isFullScreenMode {
+                        HallstatClockView(
+                            use24Hour: viewModel.use24HourTime,
+                            timeSize: fs(19.8, pad: 28.6),
+                            dateSize: fs(12.65, pad: 17.6),
+                            palette: palette,
+                            spacing: 9
+                        )
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 2)
+                        Rectangle().fill(palette.border).frame(height: 1)
+                    }
 
-                if let loc = viewModel.activeLocation, let w = viewModel.activeWeather {
-                    Button {
-                        viewModel.showHazards = true
-                    } label: {
-                        HStack(alignment: .center, spacing: 8) {
-                            VStack(alignment: .leading, spacing: isPhoneIdiom ? 2 : 4) {
-                                HStack(spacing: 7) {
-                                    Text(loc.name)
-                                        .font(.system(size: fs(17.5, pad: 26), weight: .black))
-                                        .foregroundColor(palette.textPrimary)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.65)
-                                    if !w.hazards.isEmpty {
-                                        Text("\(w.hazards.count) \(w.hazards.count == 1 ? "Hazard" : "Hazards")")
-                                            .font(.system(size: fs(8, pad: 11), weight: .bold))
-                                            .foregroundColor(palette.solar)
+                    if let loc = viewModel.activeLocation, let w = viewModel.activeWeather {
+                        let refWeather = viewModel.weatherById[HallstatDefaults.currentLocationId]
+                        Button {
+                            viewModel.showHazards = true
+                        } label: {
+                            HStack(alignment: .center, spacing: 8) {
+                                VStack(alignment: .leading, spacing: isPhoneIdiom ? 2 : 4) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                        Text(loc.name)
+                                            .font(.system(size: fs(17.5, pad: 26), weight: .black))
+                                            .foregroundColor(palette.textPrimary)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                            .minimumScaleFactor(0.72)
+                                        if !w.hazards.isEmpty {
+                                            Text("\(w.hazards.count) \(w.hazards.count == 1 ? "Hazard" : "Hazards")")
+                                                .font(.system(size: fs(8, pad: 11), weight: .bold))
+                                                .foregroundColor(palette.solar)
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.75)
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 2.5)
+                                                .background(Capsule().fill(palette.solar.opacity(0.16)))
+                                                .overlay(Capsule().strokeBorder(palette.solar.opacity(0.45), lineWidth: 1))
+                                        }
+                                    }
+                                    HStack(spacing: 6) {
+                                        Text("\(loc.isCurrentLocation ? "Current Location" : loc.region) | H:\(viewModel.tempUnit.formatTemp(w.highF)) L:\(viewModel.tempUnit.formatTemp(w.lowF))")
+                                            .font(.system(size: fs(9.5, pad: 13), weight: .medium))
+                                            .foregroundColor(palette.textSecondary)
                                             .lineLimit(1)
-                                            .minimumScaleFactor(0.75)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2.5)
-                                            .background(Capsule().fill(palette.solar.opacity(0.16)))
-                                            .overlay(Capsule().strokeBorder(palette.solar.opacity(0.45), lineWidth: 1))
+                                            .minimumScaleFactor(0.72)
+                                        if let aqi = w.airQuality {
+                                            let aqiCol = Color(hex: aqi.severity.darkHex)
+                                            Text("AQI \(aqi.usAqi)")
+                                                .font(.system(size: fs(8, pad: 10.5), weight: .heavy))
+                                                .foregroundColor(aqiCol)
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.75)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1.5)
+                                                .background(Capsule().fill(aqiCol.opacity(0.16)))
+                                                .overlay(Capsule().strokeBorder(aqiCol.opacity(0.55), lineWidth: 1))
+                                        }
+                                    }
+                                    if !loc.isCurrentLocation {
+                                        TimelineView(.everyMinute) { ctx in
+                                            if !w.isSameTimeZone(as: refWeather, at: ctx.date) {
+                                                Text(w.formattedCurrentTimeWithUtc(at: ctx.date, use24Hour: viewModel.use24HourTime))
+                                                    .font(.system(size: fs(9, pad: 12), weight: .semibold))
+                                                    .foregroundColor(palette.accent)
+                                                    .lineLimit(1)
+                                                    .minimumScaleFactor(0.75)
+                                            }
+                                        }
                                     }
                                 }
-                                HStack(spacing: 6) {
-                                    Text("\(loc.isCurrentLocation ? "Current Location" : loc.region) | H:\(viewModel.tempUnit.formatTemp(w.highF)) L:\(viewModel.tempUnit.formatTemp(w.lowF))")
-                                        .font(.system(size: fs(9.5, pad: 13), weight: .medium))
-                                        .foregroundColor(palette.textSecondary)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.72)
-                                    if let aqi = w.airQuality {
-                                        let aqiCol = Color(hex: aqi.severity.darkHex)
-                                        Text("AQI \(aqi.usAqi)")
-                                            .font(.system(size: fs(8, pad: 10.5), weight: .heavy))
-                                            .foregroundColor(aqiCol)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.75)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1.5)
-                                            .background(Capsule().fill(aqiCol.opacity(0.16)))
-                                            .overlay(Capsule().strokeBorder(aqiCol.opacity(0.55), lineWidth: 1))
-                                    }
-                                }
-                            }
                             Spacer(minLength: 6)
                             HStack(spacing: isPhoneIdiom ? 6 : 10) {
                                 HallstatWeatherIcon(
@@ -938,7 +959,25 @@ public struct HallstatRootView: View {
                         .frame(maxWidth: .infinity, minHeight: 160)
                 }
             }
-            .padding(isPhoneIdiom ? 9 : 14)
+            .padding(.horizontal, isPhoneIdiom ? 9 : 11)
+            .padding(.top, isPhoneIdiom ? 8 : 10)
+            .padding(.bottom, 4)
+            }
+
+            if let w = viewModel.activeWeather {
+                TimelineView(.everyMinute) { ctx in
+                    let stale = w.isRefreshStale(at: ctx.date)
+                    Text(w.formattedLastRefreshed(at: ctx.date, use24Hour: viewModel.use24HourTime))
+                        .font(.system(size: fs(8.5, pad: 10.5, maxScale: 1.35), weight: stale ? .semibold : .light))
+                        .foregroundColor(stale ? palette.danger : palette.textSecondary.opacity(0.85))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 3)
+                        .padding(.bottom, isPhoneIdiom ? 5 : 8)
+                }
+            }
         }
         .background(RoundedRectangle(cornerRadius: 14).fill(palette.surface))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(palette.border, lineWidth: palette.cardBorderWidth))
@@ -1041,7 +1080,7 @@ public struct HallstatRootView: View {
         let minAll = days.map(\.lowF).min() ?? 40
         let maxAll = days.map(\.highF).max() ?? 80
         let span = max(1, maxAll - minAll)
-        return VStack(spacing: isPhoneIdiom ? 4 : 7) {
+        return VStack(spacing: isPhoneIdiom ? 4 : 5.5) {
             ForEach(days) { d in
                 HStack(spacing: isPhoneIdiom ? 6 : 10) {
                     Text(d.dayLabel)
@@ -1083,7 +1122,7 @@ public struct HallstatRootView: View {
                         .frame(width: (isPhoneIdiom ? 28 : 40) * min(fontScale, 1.75), alignment: .trailing)
                 }
                 .padding(.horizontal, isPhoneIdiom ? 8 : 12)
-                .padding(.vertical, isPhoneIdiom ? 4.5 : 8.5)
+                .padding(.vertical, isPhoneIdiom ? 4.5 : 6.5)
                 .background(RoundedRectangle(cornerRadius: 9).fill(palette.surfaceVariant))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.border.opacity(0.65), lineWidth: 1))
             }
@@ -1119,7 +1158,7 @@ public struct HallstatRootView: View {
             .frame(minHeight: pillarHeaderHeight)
 
             if isPortrait {
-                powerwallBatteryCard(s: s)
+                powerwallBatteryCard(s: s, wc: wc)
                 powerwallTileRows(
                     s: s,
                     wc: wc,
@@ -1133,14 +1172,14 @@ public struct HallstatRootView: View {
                 )
             } else {
                 GeometryReader { pwGeo in
-                    let estBatteryH: CGFloat = (isPhoneIdiom ? 62 : 88) * min(fontScale, 1.65)
-                    let minTileH: CGFloat = (isPhoneIdiom ? 52 : 86) * min(fontScale, 1.75)
+                    let estBatteryH: CGFloat = (isPhoneIdiom ? 148 : 258) * min(fontScale, 1.32)
+                    let minTileH: CGFloat = (isPhoneIdiom ? 42 : 56) * min(fontScale, 1.55)
                     let naturalTileH = (pwGeo.size.height - estBatteryH - spacing * 3) / 3.0
                     let canFill = naturalTileH >= minTileH && s.errorMessage == nil
 
                     if canFill {
                         VStack(spacing: spacing) {
-                            powerwallBatteryCard(s: s)
+                            powerwallBatteryCard(s: s, wc: wc)
                             powerwallTileRows(
                                 s: s,
                                 wc: wc,
@@ -1157,7 +1196,7 @@ public struct HallstatRootView: View {
                     } else {
                         ScrollView(.vertical, showsIndicators: false) {
                             VStack(spacing: spacing) {
-                                powerwallBatteryCard(s: s)
+                                powerwallBatteryCard(s: s, wc: wc)
                                 powerwallTileRows(
                                     s: s,
                                     wc: wc,
@@ -1177,62 +1216,85 @@ public struct HallstatRootView: View {
         }
     }
 
-    private func powerwallBatteryCard(s: PowerwallStats) -> some View {
-        VStack(alignment: .leading, spacing: isPhoneIdiom ? 4 : 6) {
-            HStack(alignment: .center, spacing: isPhoneIdiom ? 4 : 5) {
-                Image(systemName: s.batteryFlowKw < -0.05 ? "battery.100.bolt" : "battery.100")
-                    .font(.system(size: fs(12, pad: 15, maxScale: 1.45)))
-                    .foregroundColor(palette.battery)
-                Text("\(Int(s.batteryPercent.rounded()))%")
-                    .font(.system(size: fs(17.5, pad: 20), weight: .black))
-                    .foregroundColor(palette.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .layoutPriority(2)
-                Spacer(minLength: 4)
+    private func powerwallBatteryCard(s: PowerwallStats, wc: WallConnectorStats) -> some View {
+        let heroGraphicH: CGFloat = (isPhoneIdiom ? 66 : 125) * min(fontScale, 1.25)
+        let explanation = s.detailedFlowExplanation(
+            wallConnector: wc,
+            showWallCharger: viewModel.powerwallConfig.showWallCharger
+        )
+        return VStack(alignment: .leading, spacing: isPhoneIdiom ? 4.5 : 6.5) {
+            HStack(alignment: .center, spacing: 4) {
                 Text(s.gridStatusLabel)
                     .font(.system(size: fs(7.5, pad: 9, maxScale: 1.3), weight: .bold))
                     .foregroundColor(s.gridConnected ? palette.battery : palette.danger)
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
                     .padding(.horizontal, isPhoneIdiom ? 6 : 7)
-                    .padding(.vertical, 2.5)
+                    .padding(.vertical, 2)
                     .background(Capsule().fill((s.gridConnected ? palette.battery : palette.danger).opacity(0.14)))
                     .overlay(Capsule().strokeBorder((s.gridConnected ? palette.battery : palette.danger).opacity(0.45), lineWidth: 1))
-                    .layoutPriority(1)
-            }
-            GeometryReader { barGeo in
-                let fillW = barGeo.size.width * CGFloat(max(0, min(1, s.batteryPercent / 100)))
-                let resX = barGeo.size.width * CGFloat(max(0.02, min(0.98, s.backupReservePercent / 100)))
-                ZStack(alignment: .leading) {
-                    Capsule().fill(palette.surfaceVariant).frame(height: 6.5)
-                    Capsule()
-                        .fill(palette.battery)
-                        .frame(width: fillW, height: 6.5)
-                    Rectangle()
-                        .fill(palette.textPrimary.opacity(0.78))
-                        .frame(width: 2, height: 6.5)
-                        .offset(x: resX - 1)
-                }
-            }
-            .frame(height: 6.5)
-            HStack(spacing: 4) {
-                Text(s.errorMessage ?? s.activitySummary)
-                    .font(.system(size: fs(8.5, pad: 11.5), weight: .semibold))
-                    .foregroundColor(s.errorMessage != nil ? palette.danger : palette.textPrimary)
-                    .lineLimit(s.errorMessage != nil ? 2 : 1)
-                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 4)
                 if s.errorMessage == nil {
-                    Spacer(minLength: 4)
                     Text("Res \(Int(s.backupReservePercent.rounded()))%")
-                        .font(.system(size: fs(7.5, pad: 10.5), weight: .semibold))
+                        .font(.system(size: fs(7.5, pad: 9.5, maxScale: 1.35), weight: .semibold))
                         .foregroundColor(palette.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
             }
+
+            HStack(alignment: .firstTextBaseline, spacing: isPhoneIdiom ? 5 : 7) {
+                Image(systemName: s.batteryFlowKw < -0.05 ? "battery.100.bolt" : "battery.100")
+                    .font(.system(size: fs(20, pad: 27, maxScale: 1.45)))
+                    .foregroundColor(palette.battery)
+                Text("\(Int(s.batteryPercent.rounded()))%")
+                    .font(.system(size: fs(38, pad: 47, maxScale: 1.55), weight: .black))
+                    .foregroundColor(palette.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+
+            GeometryReader { barGeo in
+                let fillW = barGeo.size.width * CGFloat(max(0, min(1, s.batteryPercent / 100)))
+                let resX = barGeo.size.width * CGFloat(max(0.02, min(0.98, s.backupReservePercent / 100)))
+                ZStack(alignment: .leading) {
+                    Capsule().fill(palette.surfaceVariant).frame(height: 7)
+                    Capsule()
+                        .fill(palette.battery)
+                        .frame(width: fillW, height: 7)
+                    Rectangle()
+                        .fill(palette.textPrimary.opacity(0.8))
+                        .frame(width: 2, height: 7)
+                        .offset(x: resX - 1)
+                }
+            }
+            .frame(height: 7)
+
+            HallstatEnergyFlowGraphic(
+                stats: s,
+                wallConnector: wc,
+                showWallCharger: viewModel.powerwallConfig.showWallCharger,
+                palette: palette
+            )
+            .frame(height: heroGraphicH)
+            .frame(maxWidth: .infinity)
+
+            HStack(alignment: .top, spacing: 5) {
+                Circle()
+                    .fill(s.errorMessage != nil ? palette.danger : palette.battery)
+                    .frame(width: 5.5, height: 5.5)
+                    .padding(.top, 4)
+                Text(explanation)
+                    .font(.system(size: fs(8, pad: 9.8, maxScale: 1.35), weight: .semibold))
+                    .foregroundColor(s.errorMessage != nil ? palette.danger : palette.textPrimary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .minimumScaleFactor(0.72)
+            }
         }
-        .padding(.horizontal, isPhoneIdiom ? 8 : 11)
+        .padding(.horizontal, isPhoneIdiom ? 8 : 10)
         .padding(.vertical, isPhoneIdiom ? 6 : 9)
         .background(RoundedRectangle(cornerRadius: 12).fill(palette.surface))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(palette.border, lineWidth: palette.cardBorderWidth))
@@ -1468,5 +1530,249 @@ struct HallstatClockView: View {
                     .minimumScaleFactor(0.75)
             }
         }
+    }
+}
+
+/// Animated architectural Smart Home + Solar Roof + Powerwall + EV + Grid neon power-flow visualization.
+struct HallstatEnergyFlowGraphic: View {
+    let stats: PowerwallStats
+    let wallConnector: WallConnectorStats
+    let showWallCharger: Bool
+    let palette: HallstatPalette
+
+    private var hasAnyActiveFlow: Bool {
+        stats.errorMessage == nil && (
+            stats.solarPowerKw > 0.05 ||
+            stats.houseLoadKw > 0.05 ||
+            abs(stats.batteryFlowKw) > 0.05 ||
+            abs(stats.gridFlowKw) > 0.05 ||
+            (showWallCharger && wallConnector.isCharging)
+        )
+    }
+
+    private static func pointAlongPolyline(_ pts: [CGPoint], progress rawT: CGFloat) -> CGPoint {
+        guard pts.count >= 2 else { return pts.first ?? .zero }
+        let t = max(0, min(1, rawT))
+        var segLengths: [CGFloat] = []
+        var total: CGFloat = 0
+        for i in 0..<(pts.count - 1) {
+            let len = hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
+            segLengths.append(len)
+            total += len
+        }
+        guard total > 0.001 else { return pts[0] }
+        let target = total * t
+        var acc: CGFloat = 0
+        for i in 0..<segLengths.count {
+            let len = segLengths[i]
+            if acc + len >= target || i == segLengths.count - 1 {
+                let localT = len > 0.001 ? (target - acc) / len : 0
+                return CGPoint(
+                    x: pts[i].x + (pts[i + 1].x - pts[i].x) * localT,
+                    y: pts[i].y + (pts[i + 1].y - pts[i].y) * localT
+                )
+            }
+            acc += len
+        }
+        return pts.last!
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !hasAnyActiveFlow)) { timeline in
+            let sec = timeline.date.timeIntervalSinceReferenceDate
+            let phase = CGFloat((sec.truncatingRemainder(dividingBy: 1.6)) / 1.6)
+            let pulse = CGFloat(0.5 + 0.5 * sin(sec * 3.4))
+
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+                guard w > 40, h > 30 else { return }
+
+                let solarActive = stats.errorMessage == nil && stats.solarPowerKw > 0.05
+                let houseActive = stats.errorMessage == nil && stats.houseLoadKw > 0.05
+                let pwCharging = stats.errorMessage == nil && stats.batteryFlowKw < -0.05
+                let pwDischarging = stats.errorMessage == nil && stats.batteryFlowKw > 0.05
+                let gridPulling = stats.errorMessage == nil && stats.gridFlowKw > 0.05
+                let gridExporting = stats.errorMessage == nil && stats.gridFlowKw < -0.05
+                let evCharging = showWallCharger && wallConnector.isCharging
+                let evPlugged = showWallCharger && wallConnector.vehicleConnected
+
+                let dimLine = palette.border.opacity(0.65)
+                let houseFill = palette.isDark ? Color(hex: 0x1A2130) : Color(hex: 0xE6DFD2)
+                let roofIdleFill = palette.isDark ? Color(hex: 0x242D40) : Color(hex: 0xD7CEBE)
+
+                // Pulsing Sun glow in sky when solar is generating
+                if solarActive {
+                    let sunCenter = CGPoint(x: w * 0.67, y: h * 0.17)
+                    let glowR: CGFloat = 16 + pulse * 5
+                    let sunGlow = CGRect(x: sunCenter.x - glowR, y: sunCenter.y - glowR, width: glowR * 2, height: glowR * 2)
+                    ctx.fill(
+                        Path(ellipseIn: sunGlow),
+                        with: .radialGradient(
+                            Gradient(colors: [palette.solar.opacity(0.45 + Double(pulse) * 0.2), palette.solar.opacity(0.0)]),
+                            center: sunCenter,
+                            startRadius: 2,
+                            endRadius: glowR
+                        )
+                    )
+                    ctx.fill(Path(ellipseIn: CGRect(x: sunCenter.x - 5, y: sunCenter.y - 5, width: 10, height: 10)), with: .color(palette.solar))
+                }
+
+                let groundY = h * 0.85
+                let garageL = w * 0.10
+                let houseL = w * 0.29
+                let houseR = w * 0.67
+                let eaveY = h * 0.44
+                let ridgeY = h * 0.17
+
+                var ground = Path()
+                ground.move(to: CGPoint(x: w * 0.04, y: groundY))
+                ground.addLine(to: CGPoint(x: w * 0.96, y: groundY))
+                ctx.stroke(ground, with: .color(palette.border.opacity(0.45)), lineWidth: 1)
+
+                // Attached Garage bay on left
+                let garageRect = CGRect(x: garageL, y: h * 0.52, width: houseL - garageL + 2, height: groundY - h * 0.52)
+                ctx.fill(Path(garageRect), with: .color(houseFill.opacity(0.9)))
+                ctx.stroke(Path(garageRect), with: .color(palette.border), lineWidth: 1)
+
+                var garageRoof = Path()
+                garageRoof.move(to: CGPoint(x: garageL - 3, y: h * 0.52))
+                garageRoof.addLine(to: CGPoint(x: houseL + 2, y: h * 0.39))
+                garageRoof.addLine(to: CGPoint(x: houseL + 2, y: h * 0.52))
+                garageRoof.closeSubpath()
+                ctx.fill(garageRoof, with: .color(roofIdleFill))
+                ctx.stroke(garageRoof, with: .color(palette.border), lineWidth: 1)
+
+                if showWallCharger {
+                    let carColor = evCharging ? palette.ev : (evPlugged ? palette.solar : palette.textSecondary.opacity(0.5))
+                    let carH: CGFloat = max(8, (groundY - h * 0.52) * 0.30)
+                    let carBody = CGRect(x: garageL + 4, y: groundY - carH - 2, width: max(12, (houseL - garageL) - 8), height: carH)
+                    ctx.fill(Path(roundedRect: carBody, cornerRadius: 3), with: .color(carColor.opacity(evCharging ? (0.30 + Double(pulse) * 0.18) : 0.2)))
+                    ctx.stroke(Path(roundedRect: carBody, cornerRadius: 3), with: .color(carColor), lineWidth: 1.2)
+                }
+
+                // Main House body
+                let houseRect = CGRect(x: houseL, y: eaveY, width: houseR - houseL, height: groundY - eaveY)
+                ctx.fill(Path(houseRect), with: .color(houseFill))
+                ctx.stroke(Path(houseRect), with: .color(palette.border), lineWidth: 1.15)
+
+                // Home illuminated window
+                let winW = max(11, (houseR - houseL) * 0.24)
+                let winH = max(10, (groundY - eaveY) * 0.34)
+                let winRect = CGRect(x: houseL + (houseR - houseL) * 0.18, y: eaveY + (groundY - eaveY) * 0.26, width: winW, height: winH)
+                let winCol = houseActive ? palette.house : palette.textSecondary.opacity(0.35)
+                ctx.fill(Path(roundedRect: winRect, cornerRadius: 2.5), with: .color(winCol.opacity(houseActive ? (0.28 + Double(pulse) * 0.12) : 0.12)))
+                ctx.stroke(Path(roundedRect: winRect, cornerRadius: 2.5), with: .color(winCol), lineWidth: 1.2)
+
+                // Pitched Solar Roof
+                var roof = Path()
+                let roofPeakX = (houseL + houseR) * 0.50
+                roof.move(to: CGPoint(x: houseL - 5, y: eaveY))
+                roof.addLine(to: CGPoint(x: roofPeakX, y: ridgeY))
+                roof.addLine(to: CGPoint(x: houseR + 5, y: eaveY))
+                roof.closeSubpath()
+                ctx.fill(roof, with: .color(solarActive ? palette.solar.opacity(0.20 + Double(pulse) * 0.10) : roofIdleFill))
+                ctx.stroke(roof, with: .color(solarActive ? palette.solar : palette.border), lineWidth: solarActive ? 1.5 : 1.15)
+
+                var panelLines = Path()
+                let midRoofY = (ridgeY + eaveY) * 0.52
+                panelLines.move(to: CGPoint(x: (houseL - 3 + roofPeakX) * 0.5, y: midRoofY))
+                panelLines.addLine(to: CGPoint(x: (houseR + 3 + roofPeakX) * 0.5, y: midRoofY))
+                panelLines.move(to: CGPoint(x: roofPeakX, y: ridgeY + 2))
+                panelLines.addLine(to: CGPoint(x: roofPeakX, y: eaveY))
+                ctx.stroke(panelLines, with: .color(solarActive ? palette.solar.opacity(0.78) : palette.border.opacity(0.6)), lineWidth: 0.95)
+
+                // Wall-mounted Powerwall unit on right side of house
+                let pwW: CGFloat = 10.5
+                let pwH: CGFloat = max(20, (groundY - eaveY) * 0.60)
+                let pwRect = CGRect(x: houseR - pwW - 6, y: groundY - pwH - 2, width: pwW, height: pwH)
+                ctx.fill(Path(roundedRect: pwRect, cornerRadius: 2.5), with: .color(palette.isDark ? Color(hex: 0x263042) : Color.white))
+                ctx.stroke(Path(roundedRect: pwRect, cornerRadius: 2.5), with: .color(palette.battery.opacity(0.9)), lineWidth: 1.2)
+                let socFrac = CGFloat(max(0.08, min(1.0, stats.batteryPercent / 100.0)))
+                let ledH = (pwH - 4) * socFrac
+                let ledRect = CGRect(x: pwRect.maxX - 3.0, y: pwRect.maxY - 2 - ledH, width: 1.8, height: ledH)
+                ctx.fill(Path(roundedRect: ledRect, cornerRadius: 0.9), with: .color(palette.battery.opacity(pwCharging ? (0.65 + Double(pulse) * 0.35) : 1.0)))
+
+                // Utility Grid Pylon on far right
+                let gridX = w * 0.89
+                let poleTopY = h * 0.31
+                let gridCol = !stats.gridConnected ? palette.danger : ((gridPulling || gridExporting) ? palette.grid : palette.textSecondary.opacity(0.55))
+                var pylon = Path()
+                pylon.move(to: CGPoint(x: gridX, y: groundY))
+                pylon.addLine(to: CGPoint(x: gridX, y: poleTopY))
+                pylon.move(to: CGPoint(x: gridX - 8, y: poleTopY + 5))
+                pylon.addLine(to: CGPoint(x: gridX + 8, y: poleTopY + 5))
+                pylon.move(to: CGPoint(x: gridX - 5.5, y: poleTopY + 12))
+                pylon.addLine(to: CGPoint(x: gridX + 5.5, y: poleTopY + 12))
+                ctx.stroke(pylon, with: .color(gridCol), lineWidth: 1.4)
+
+                let hub = CGPoint(x: houseL + (houseR - houseL) * 0.56, y: eaveY + (groundY - eaveY) * 0.48)
+                let solarNode = CGPoint(x: roofPeakX, y: (ridgeY + eaveY) * 0.55)
+                let homeNode = CGPoint(x: winRect.midX, y: winRect.midY)
+                let pwNode = CGPoint(x: pwRect.minX, y: pwRect.midY)
+                let evNode = CGPoint(x: garageRect.midX, y: groundY - 7)
+                let gridNode = CGPoint(x: gridX, y: groundY - 8)
+
+                func drawAnimatedConduit(_ rawPts: [CGPoint], active: Bool, color: Color, reverseFlow: Bool = false) {
+                    guard rawPts.count >= 2 else { return }
+                    var path = Path()
+                    path.move(to: rawPts[0])
+                    for pt in rawPts.dropFirst() {
+                        path.addLine(to: pt)
+                    }
+
+                    if active {
+                        ctx.stroke(path, with: .color(color.opacity(0.30)), style: StrokeStyle(lineWidth: 4.8, lineCap: .round, lineJoin: .round))
+                        ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round))
+
+                        let flowPts = reverseFlow ? Array(rawPts.reversed()) : rawPts
+                        for idx in 0..<2 {
+                            let t = (phase + CGFloat(idx) * 0.5).truncatingRemainder(dividingBy: 1.0)
+                            let orb = Self.pointAlongPolyline(flowPts, progress: t)
+                            ctx.fill(Path(ellipseIn: CGRect(x: orb.x - 4.5, y: orb.y - 4.5, width: 9, height: 9)), with: .color(color.opacity(0.35)))
+                            ctx.fill(Path(ellipseIn: CGRect(x: orb.x - 2.3, y: orb.y - 2.3, width: 4.6, height: 4.6)), with: .color(Color.white.opacity(0.92)))
+                        }
+                    } else {
+                        ctx.stroke(path, with: .color(dimLine), style: StrokeStyle(lineWidth: 1.0, lineCap: .round, dash: [2.8, 2.8]))
+                    }
+                }
+
+                // 1. Solar Roof -> Hub
+                drawAnimatedConduit([solarNode, CGPoint(x: hub.x, y: solarNode.y), hub], active: solarActive, color: palette.solar)
+                // 2. Hub -> Home Window
+                drawAnimatedConduit([hub, homeNode], active: houseActive, color: palette.house)
+                // 3. Hub <-> Powerwall
+                drawAnimatedConduit([hub, pwNode], active: pwCharging || pwDischarging, color: palette.battery, reverseFlow: pwDischarging)
+                // 4. Hub -> EV Charger
+                if showWallCharger {
+                    if evCharging {
+                        drawAnimatedConduit([hub, CGPoint(x: houseL, y: hub.y), evNode], active: true, color: palette.ev)
+                    } else if evPlugged {
+                        var plugPath = Path()
+                        plugPath.move(to: hub)
+                        plugPath.addLine(to: CGPoint(x: houseL, y: hub.y))
+                        plugPath.addLine(to: evNode)
+                        ctx.stroke(plugPath, with: .color(palette.solar.opacity(0.6)), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                    } else {
+                        drawAnimatedConduit([hub, CGPoint(x: houseL, y: hub.y), evNode], active: false, color: palette.ev)
+                    }
+                }
+                // 5. Hub <-> Grid Pylon
+                let gridFlowColor = gridExporting ? palette.battery : palette.grid
+                drawAnimatedConduit(
+                    [hub, CGPoint(x: houseR + 4, y: gridNode.y), gridNode],
+                    active: stats.gridConnected && (gridPulling || gridExporting),
+                    color: gridFlowColor,
+                    reverseFlow: gridPulling
+                )
+
+                // Hub center dot
+                ctx.fill(Path(ellipseIn: CGRect(x: hub.x - 3.0, y: hub.y - 3.0, width: 6.0, height: 6.0)), with: .color(palette.textPrimary))
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(RoundedRectangle(cornerRadius: 9).fill(palette.surfaceVariant.opacity(palette.isBlack ? 0.85 : 0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.border.opacity(0.8), lineWidth: 1))
     }
 }

@@ -1,8 +1,12 @@
 package com.medusko.hallstat.model
 
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToInt
 
@@ -209,10 +213,68 @@ data class LocationWeather(
     val airQuality: AirQualitySnapshot? = null,
     val isError: Boolean = false,
     val sunriseIso: String = "",
-    val sunsetIso: String = ""
+    val sunsetIso: String = "",
+    val timezoneId: String = "",
+    val utcOffsetSeconds: Int? = null
 ) {
     fun formattedSunrise(use24Hour: Boolean): String = formatClockFromIso(sunriseIso, sunrise, use24Hour)
     fun formattedSunset(use24Hour: Boolean): String = formatClockFromIso(sunsetIso, sunset, use24Hour)
+
+    fun resolvedZoneId(): ZoneId {
+        if (timezoneId.isNotBlank()) {
+            try {
+                return ZoneId.of(timezoneId)
+            } catch (_: Exception) {}
+        }
+        val secs = utcOffsetSeconds
+        if (secs != null) {
+            try {
+                return ZoneOffset.ofTotalSeconds(secs)
+            } catch (_: Exception) {}
+        }
+        return ZoneId.systemDefault()
+    }
+
+    fun resolvedOffsetSeconds(nowEpochMs: Long): Int {
+        val zone = resolvedZoneId()
+        return Instant.ofEpochMilli(nowEpochMs).atZone(zone).offset.totalSeconds
+    }
+
+    fun isSameTimeZone(referenceWeather: LocationWeather?, nowEpochMs: Long): Boolean {
+        if (referenceWeather != null) {
+            if (timezoneId.isNotBlank() && referenceWeather.timezoneId.isNotBlank() &&
+                timezoneId.equals(referenceWeather.timezoneId, ignoreCase = true)
+            ) {
+                return true
+            }
+            return resolvedOffsetSeconds(nowEpochMs) == referenceWeather.resolvedOffsetSeconds(nowEpochMs)
+        }
+        val sysZone = ZoneId.systemDefault()
+        if (timezoneId.isNotBlank() && timezoneId.equals(sysZone.id, ignoreCase = true)) {
+            return true
+        }
+        val sysOffset = Instant.ofEpochMilli(nowEpochMs).atZone(sysZone).offset.totalSeconds
+        return resolvedOffsetSeconds(nowEpochMs) == sysOffset
+    }
+
+    fun formattedCurrentTimeWithUtc(nowEpochMs: Long, use24Hour: Boolean): String {
+        val zone = resolvedZoneId()
+        val zoned = Instant.ofEpochMilli(nowEpochMs).atZone(zone)
+        val timeStr = zoned.format(if (use24Hour) FMT_24H_TIME else FMT_12H_TIME)
+        val totalSecs = zoned.offset.totalSeconds
+        return "Current time: $timeStr (${formatUtcOffset(totalSecs)})"
+    }
+
+    fun formattedLastRefreshed(nowEpochMs: Long, use24Hour: Boolean): String {
+        val zoned = Instant.ofEpochMilli(updatedEpochMs).atZone(ZoneId.systemDefault())
+        val timeStr = zoned.format(if (use24Hour) FMT_24H_TIME else FMT_12H_TIME)
+        val dateStr = zoned.format(FMT_REFRESH_DATE)
+        val mins = kotlin.math.max(0L, (nowEpochMs - updatedEpochMs) / 60_000L)
+        val agoLabel = if (mins == 0L) "(<1 min ago)" else "($mins min ago)"
+        return "Last refreshed at $timeStr on $dateStr $agoLabel"
+    }
+
+    fun isRefreshStale(nowEpochMs: Long): Boolean = (nowEpochMs - updatedEpochMs) > 3_600_000L
 
     private fun formatClockFromIso(iso: String, fallback: String, use24Hour: Boolean): String {
         if (iso.isBlank()) return fallback
@@ -227,6 +289,20 @@ data class LocationWeather(
     companion object {
         private val FMT_12H_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
         private val FMT_24H_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+        private val FMT_REFRESH_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.US)
+
+        fun formatUtcOffset(totalSeconds: Int): String {
+            if (totalSeconds == 0) return "UTC+0"
+            val sign = if (totalSeconds >= 0) "+" else "-"
+            val absSec = abs(totalSeconds)
+            val hours = absSec / 3600
+            val mins = (absSec % 3600) / 60
+            return if (mins == 0) {
+                "UTC$sign$hours"
+            } else {
+                String.format(Locale.US, "UTC%s%d:%02d", sign, hours, mins)
+            }
+        }
     }
 }
 
@@ -262,7 +338,57 @@ data class PowerwallStats(
     val sourceLabel: String,
     val updatedEpochMs: Long,
     val errorMessage: String? = null
-)
+) {
+    fun detailedFlowExplanation(wallConnector: WallConnectorStats, showWallCharger: Boolean): String {
+        if (!errorMessage.isNullOrBlank()) return errorMessage
+        fun fmt(v: Double): String = String.format(Locale.US, "%.2f", abs(v))
+        val solarActive = solarPowerKw > 0.05
+        val houseActive = houseLoadKw > 0.05
+        val pwCharging = batteryFlowKw < -0.05
+        val pwDischarging = batteryFlowKw > 0.05
+        val gridPulling = gridFlowKw > 0.05
+        val gridExporting = gridFlowKw < -0.05
+        val evCharging = showWallCharger && wallConnector.isCharging
+
+        val parts = mutableListOf<String>()
+        if (!gridConnected) {
+            parts.add("Off-grid backup")
+            if (solarActive) parts.add("Solar generating ${fmt(solarPowerKw)} kW")
+            if (pwDischarging) {
+                parts.add("Powerwall powering home (${fmt(batteryFlowKw)} kW)")
+            } else if (pwCharging) {
+                parts.add("Charging Powerwall from solar (+${fmt(batteryFlowKw)} kW)")
+            }
+        } else if (solarActive) {
+            when {
+                pwDischarging && gridPulling -> parts.add("Solar (${fmt(solarPowerKw)} kW), Powerwall & Grid powering home")
+                pwDischarging -> parts.add("Solar (${fmt(solarPowerKw)} kW) & Powerwall (${fmt(batteryFlowKw)} kW) powering home")
+                gridPulling -> parts.add("Solar (${fmt(solarPowerKw)} kW) & Grid (${fmt(gridFlowKw)} kW) powering home")
+                houseActive -> parts.add("Solar powering home (${fmt(houseLoadKw)} kW)")
+                else -> parts.add("Solar generating ${fmt(solarPowerKw)} kW")
+            }
+            if (pwCharging) parts.add("Charging Powerwall (+${fmt(batteryFlowKw)} kW)")
+            if (gridExporting) parts.add("Exporting to grid (${fmt(gridFlowKw)} kW)")
+        } else {
+            when {
+                pwDischarging && gridPulling -> parts.add("Powerwall (${fmt(batteryFlowKw)} kW) & Grid (${fmt(gridFlowKw)} kW) powering home")
+                pwDischarging -> parts.add("Powerwall powering home (${fmt(batteryFlowKw)} kW)")
+                pwCharging -> {
+                    parts.add("Charging Powerwall from grid (+${fmt(batteryFlowKw)} kW)")
+                    if (houseActive) parts.add("Grid powering home (${fmt(houseLoadKw)} kW)")
+                }
+                gridPulling -> parts.add("Powering home from grid (${fmt(gridFlowKw)} kW)")
+                else -> parts.add("Standby (holding ${backupReservePercent.roundToInt()}% reserve)")
+            }
+            if (gridExporting) parts.add("Exporting to grid (${fmt(gridFlowKw)} kW)")
+        }
+
+        if (evCharging) {
+            parts.add("Charging EV (${fmt(wallConnector.powerKw)} kW)")
+        }
+        return parts.joinToString(" • ")
+    }
+}
 
 data class PowerwallConfig(
     val mode: PowerwallConnectionMode = PowerwallConnectionMode.DEMO,

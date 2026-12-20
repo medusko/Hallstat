@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.0.0-rc.2] - 2026-12-20 - Hallway Layout Expansion, Energy Flow Graphic, OLED Black & 20-City Support
+
+### Added
+- **Animated Smart Home Energy Flow Graphic & 200% Capacity Hero:** Enlarged the top Powerwall hero card across iOS, iPadOS, Android, and Web with a 2x larger battery capacity percentage, an expanded live-animated vector home, solar roof, wall-mounted Powerwall, EV garage bay, and utility grid diagram with directional flowing energy pulses, and a multi-clause plain-English solar/battery/grid explanation.
+- **Immersive Status-Bar-Free Full Screen Mode:** Full Screen mode on iOS and iPadOS now hides the system date/time, Wi-Fi/battery status bar, and system overlays (matching Android immersive kiosk bars and Web Fullscreen API) so 100% of the physical display is utilized.
+- **Pure Black (OLED) Theme:** Added a `Black` (`#000000`) theme mode across all platforms with crisp `#384152` light widget outlines.
+- **Remote City Live Clock & UTC Offset:** Selecting a non-current city in a different timezone displays a live `Current time:` row below `Region | H: L:` honoring 12-hour or 24-hour clock preferences alongside the city's UTC offset (automatically omitted when in the same timezone as Current Location).
+- **Pinned Weather Refresh Timestamp & Age Alert:** Anchored a light-weight `Last refreshed at <time> on <date> (X min ago)` footer at the very bottom of the weather display that automatically highlights in red when weather data is older than 1 hour.
+- **Up to 20 Saved Cities & Full-Screen Refresh Button:** Raised the saved location limit from 5 to 20 cities (scrolling smoothly past 5 visible slots) and placed a dedicated Refresh button directly beside the Menu button in Full Screen mode.
+
+### Changed
+- **Expanded Center Weather Proportions (`20 / 60 / 20`):** Trimmed side pillars down to ~20% each to give ~60% horizontal space to the center weather forecast, allowed city names to wrap onto a second line, and increased clock typography by 10%.
+- **Condition-Coded Weather Icons & Enlarged Alerts:** Color-coded iOS, iPadOS, and Web weather icons per WMO condition to match Android, softened `LOCATIONS` and `POWERWALL` headers to a smaller light-gray font, improved Settings tab contrast, unlocked smooth 100% to 200% font scaling across all platforms, and enlarged Weather Hazards typography and NWS text limits (up to 2400 characters).
+- **Physical iOS/iPadOS Hardware Signing & Local Proxy Script:** Enabled automatic Xcode signing for physical devices while keeping Simulator builds unsigned, and added `server/hallstat_pypowerwall_proxy.py`.
+
 ## [1.0.0-rc.1] - 2026-12-19 - Hallway Polish, Icons, Security & Privacy Hardening
 
 ### Security
