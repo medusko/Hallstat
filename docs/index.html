@@ -36,7 +36,7 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
         </button>
         <span class="top-divider"></span>
-        <button id="btnAbout" class="pill-btn" type="button" title="Information" aria-label="Information">
+        <button id="btnAbout" class="pill-btn" type="button" title="About Hallstat" aria-label="About">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="7.5" r="0.6" fill="currentColor"/></svg>
         </button>
         <button id="btnTheme" class="pill-btn" type="button" title="Toggle dark and light theme" aria-label="Toggle theme"></button>
@@ -61,7 +61,7 @@
       <button id="drwRefresh" class="drawer-item" type="button">Refresh Now</button>
       <button id="drwFlip" class="drawer-item" type="button">Flip Orientation</button>
       <button id="drwTheme" class="drawer-item" type="button">Toggle Theme</button>
-      <button id="drwAbout" class="drawer-item" type="button">Information</button>
+      <button id="drwAbout" class="drawer-item" type="button">About</button>
       <button id="drwSettings" class="drawer-item" type="button">Settings</button>
       <button id="drwPowerwall" class="drawer-item" type="button">Powerwall &amp; EV</button>
     </aside>
@@ -93,6 +93,7 @@
                 <span id="heroHazardBadge" class="hazard-pill hidden"></span>
               </div>
               <div id="heroSubtitle" class="hero-subtitle">Current Location</div>
+              <span id="heroAqiBadge" class="aqi-pill hidden"></span>
             </div>
             <div class="hero-right">
               <span id="heroIcon" class="hero-icon"></span>
@@ -151,59 +152,39 @@
 
         <div class="pw-grid" id="pwGrid">
           <div class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span class="label-solar">SOLAR</span><span class="tile-ico label-solar" data-ico="sun"></span></div>
-              <span id="pwSolarSub" class="pw-tile-sub">Idle</span>
-            </div>
+            <div class="pw-tile-top"><span class="pw-tile-title"><span class="label-solar">SOLAR</span><span id="pwSolarSub" class="pw-tile-sub">Idle</span></span><span class="tile-ico label-solar" data-ico="sun"></span></div>
             <div class="pw-tile-bottom">
               <span class="pw-tile-val"><span id="pwSolarVal">0.00</span><small>kW</small></span>
             </div>
           </div>
           <div class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span class="label-battery">BATTERY</span><span class="tile-ico label-battery" data-ico="bolt"></span></div>
-              <span id="pwBatterySub" class="pw-tile-sub">Standby</span>
-            </div>
+            <div class="pw-tile-top"><span class="pw-tile-title"><span class="label-battery">BATTERY</span><span id="pwBatterySub" class="pw-tile-sub">Standby</span></span><span class="tile-ico label-battery" data-ico="bolt"></span></div>
             <div class="pw-tile-bottom">
               <span class="pw-tile-val"><span id="pwBatteryVal">0.00</span><small>kW</small></span>
             </div>
           </div>
           <div class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span class="label-house">HOUSE</span><span class="tile-ico label-house" data-ico="home"></span></div>
-              <span class="pw-tile-sub">Pulling</span>
-            </div>
+            <div class="pw-tile-top"><span class="pw-tile-title"><span class="label-house">HOUSE</span><span class="pw-tile-sub">Pulling</span></span><span class="tile-ico label-house" data-ico="home"></span></div>
             <div class="pw-tile-bottom">
               <span class="pw-tile-val"><span id="pwHouseVal">0.00</span><small>kW</small></span>
             </div>
           </div>
           <div class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span class="label-grid">GRID</span><span class="tile-ico label-grid" data-ico="grid"></span></div>
-              <span id="pwGridSub" class="pw-tile-sub">Balanced</span>
-            </div>
+            <div class="pw-tile-top"><span class="pw-tile-title"><span class="label-grid">GRID</span><span id="pwGridSub" class="pw-tile-sub">Balanced</span></span><span class="tile-ico label-grid" data-ico="grid"></span></div>
             <div class="pw-tile-bottom">
               <span class="pw-tile-val"><span id="pwGridVal">0.00</span><small>kW</small></span>
             </div>
           </div>
           <div id="pwCarTile" class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span id="pwCarLabel" class="label-ev">CAR</span><span id="pwCarIcon" class="tile-ico label-ev" data-ico="ev"></span></div>
-              <span id="pwCarSub" class="pw-tile-sub">Unplugged</span>
-            </div>
+            <div class="pw-tile-top"><span class="pw-tile-title"><span id="pwCarLabel" class="label-ev">CAR</span><span id="pwCarSub" class="pw-tile-sub">Unplugged</span></span><span id="pwCarIcon" class="tile-ico label-ev" data-ico="ev"></span></div>
             <div class="pw-tile-bottom">
               <span class="pw-tile-val"><span id="pwCarVal">0.00</span><small>kW</small></span>
             </div>
           </div>
           <div id="pwSelfTile" class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span class="label-battery">SELF</span><span class="tile-ico label-battery" data-ico="shield"></span></div>
-              <div class="self-mini-wrap">
-                <div class="self-bar-track"><div id="pwSelfBar" class="self-bar-fill"></div></div>
-                <div id="pwElecMeta" class="pw-elec-meta">Simulated</div>
-              </div>
-            </div>
-            <div class="pw-tile-bottom">
+            <div class="pw-tile-top"><span class="pw-tile-title"><span class="label-battery">SELF</span><span id="pwElecMeta" class="pw-elec-meta">Simulated</span></span><span class="tile-ico label-battery" data-ico="shield"></span></div>
+            <div class="pw-tile-bottom self-row">
+              <div class="self-bar-track"><div id="pwSelfBar" class="self-bar-fill"></div></div>
               <span class="pw-tile-val label-battery"><span id="pwSelfPowered">0%</span></span>
             </div>
           </div>
@@ -233,7 +214,11 @@
             <input id="citySearchInput" type="text" placeholder="Type city name (e.g. Seattle, London, Zurich)">
           </div>
           <div id="citySearchResults" class="search-results"></div>
-          <p class="helper-text">Drag any tile to reorder your display. Tap X to remove a custom city.</p>
+          <label class="toggle-row surface-subcard">
+            <input id="hideCurrentToggle" type="checkbox">
+            <span>Remove Current Location (unlocks 1 extra custom city slot, 5 custom cities total)</span>
+          </label>
+          <p class="helper-text">Current Location stays pinned on top when enabled. Drag custom city tiles to reorder or tap X to remove.</p>
           <div id="settingsLocationsList" class="settings-loc-list"></div>
         </div>
 
@@ -294,9 +279,22 @@
             </div>
           </div>
 
+          <div class="surface-subcard">
+            <div class="field-row" style="align-items:center;justify-content:space-between;">
+              <label for="fontScaleRange" style="font-size:11.5px;font-weight:800;color:var(--text);">Font Size Scale</label>
+              <strong id="fontScaleVal" style="color:var(--accent);font-size:12px;">100%</strong>
+            </div>
+            <input id="fontScaleRange" type="range" min="100" max="200" step="25" value="100" style="width:100%;">
+          </div>
+
+          <label class="toggle-row">
+            <input id="use24HourToggle" type="checkbox">
+            <span>Use 24-Hour Clock (e.g. 18:30, Sunrise 07:18, Sunset 16:53)</span>
+          </label>
+
           <label class="toggle-row">
             <input id="fullScreenToggle" type="checkbox">
-            <span>Full Screen Mode (hide top bar, move clock above weather, tuck buttons in drawer)</span>
+            <span>Full Screen Mode (hide top bar, Edit/Setup buttons, move clock above weather)</span>
           </label>
 
           <div class="field-group">
@@ -396,12 +394,12 @@
     </div>
   </div>
 
-  <!-- Expanded Information Modal -->
+  <!-- About Modal -->
   <div id="aboutModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card modal-md">
       <div class="modal-header">
         <div>
-          <h2>Hallstat</h2>
+          <h2>About Hallstat</h2>
           <p class="modal-subtitle">Medusko Weather &amp; Powerwall Kiosk Dashboard</p>
         </div>
         <button id="btnCloseAbout" class="pill-btn" type="button" aria-label="Close">X</button>

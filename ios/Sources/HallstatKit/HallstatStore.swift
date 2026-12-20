@@ -39,6 +39,29 @@ public final class HallstatStore {
         set { defaults.set(newValue, forKey: "portrait_override") }
     }
 
+    public var use24HourTime: Bool {
+        get { defaults.bool(forKey: "use_24_hour_time") }
+        set { defaults.set(newValue, forKey: "use_24_hour_time") }
+    }
+
+    public var hideCurrentLocation: Bool {
+        get { defaults.bool(forKey: "hide_current_location") }
+        set { defaults.set(newValue, forKey: "hide_current_location") }
+    }
+
+    public var fontScalePercent: Int {
+        get {
+            let raw = defaults.object(forKey: "font_scale_percent") == nil ? 100 : defaults.integer(forKey: "font_scale_percent")
+            return Self.snapFontScale(raw)
+        }
+        set { defaults.set(Self.snapFontScale(newValue), forKey: "font_scale_percent") }
+    }
+
+    public static func snapFontScale(_ percent: Int) -> Int {
+        let snapped = ((percent + 12) / 25) * 25
+        return min(200, max(100, snapped))
+    }
+
     public var allowIpFallback: Bool {
         get {
             if defaults.object(forKey: "allow_ip_fallback") == nil { return true }
@@ -74,12 +97,20 @@ public final class HallstatStore {
         guard let data = defaults.data(forKey: "ordered_locations"),
               let decoded = try? JSONDecoder().decode([LocationSlot].self, from: data),
               !decoded.isEmpty else {
-            return HallstatDefaults.defaultLocations
+            return normalizeLocations(HallstatDefaults.defaultLocations, hideCurrent: hideCurrentLocation)
         }
-        if decoded.contains(where: { $0.isCurrentLocation }) {
-            return decoded
+        return normalizeLocations(decoded, hideCurrent: hideCurrentLocation)
+    }
+
+    private func normalizeLocations(_ raw: [LocationSlot], hideCurrent: Bool) -> [LocationSlot] {
+        let customs = raw.filter { !$0.isCurrentLocation }
+        if hideCurrent {
+            return customs.isEmpty
+                ? Array(HallstatDefaults.defaultLocations.filter { !$0.isCurrentLocation }.prefix(HallstatDefaults.maxVisibleSlots))
+                : Array(customs.prefix(HallstatDefaults.maxVisibleSlots))
         }
-        return [HallstatDefaults.defaultLocations[0]] + decoded
+        let current = raw.first(where: { $0.isCurrentLocation }) ?? HallstatDefaults.defaultLocations[0]
+        return [current] + Array(customs.prefix(HallstatDefaults.maxVisibleSlots - 1))
     }
 
     public func saveLocations(_ locations: [LocationSlot]) {

@@ -52,7 +52,7 @@ public struct HallstatRootView: View {
 
     private var timeText: String {
         let f = DateFormatter()
-        f.dateFormat = "h:mm a"
+        f.dateFormat = viewModel.use24HourTime ? "HH:mm" : "h:mm a"
         return f.string(from: now)
     }
 
@@ -273,7 +273,7 @@ public struct HallstatRootView: View {
                 viewModel.themeMode = palette.isDark ? .light : .dark
                 viewModel.persistDisplayPrefs()
             }
-            drawerRow("Information", icon: "info.circle") {
+            drawerRow("About", icon: "info.circle") {
                 viewModel.showDrawer = false
                 viewModel.showInfo = true
             }
@@ -340,9 +340,11 @@ public struct HallstatRootView: View {
                     .font(.system(size: 10.5, weight: .black))
                     .foregroundColor(palette.accent)
                 Spacer()
-                headerPill("Edit") {
-                    viewModel.settingsTab = 0
-                    viewModel.showSettings = true
+                if !viewModel.isFullScreenMode {
+                    headerPill("Edit") {
+                        viewModel.settingsTab = 0
+                        viewModel.showSettings = true
+                    }
                 }
             }
             ScrollView {
@@ -362,9 +364,11 @@ public struct HallstatRootView: View {
                     .font(.system(size: 10.5, weight: .black))
                     .foregroundColor(palette.accent)
                 Spacer()
-                headerPill("Edit") {
-                    viewModel.settingsTab = 0
-                    viewModel.showSettings = true
+                if !viewModel.isFullScreenMode {
+                    headerPill("Edit") {
+                        viewModel.settingsTab = 0
+                        viewModel.showSettings = true
+                    }
                 }
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -491,11 +495,23 @@ public struct HallstatRootView: View {
                                             .clipShape(Capsule())
                                     }
                                 }
-                                let aqiStr = w.airQuality.map { "  |  AQI \($0.usAqi)" } ?? ""
-                                Text("\(loc.isCurrentLocation ? "Current Location" : loc.region)  |  H:\(viewModel.tempUnit.formatTemp(w.highF)) L:\(viewModel.tempUnit.formatTemp(w.lowF))\(aqiStr)")
-                                    .font(.system(size: 10.5))
-                                    .foregroundColor(palette.textSecondary)
-                                    .lineLimit(1)
+                                HStack(spacing: 6) {
+                                    Text("\(loc.isCurrentLocation ? "Current Location" : loc.region) | H:\(viewModel.tempUnit.formatTemp(w.highF)) L:\(viewModel.tempUnit.formatTemp(w.lowF))")
+                                        .font(.system(size: 10.5))
+                                        .foregroundColor(palette.textSecondary)
+                                        .lineLimit(1)
+                                    if let aqi = w.airQuality {
+                                        let aqiCol = Color(hex: aqi.severity.darkHex)
+                                        Text("AQI \(aqi.usAqi)")
+                                            .font(.system(size: 9, weight: .heavy))
+                                            .foregroundColor(aqiCol)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(aqiCol.opacity(0.16))
+                                            .overlay(Capsule().stroke(aqiCol.opacity(0.55), lineWidth: 1))
+                                            .clipShape(Capsule())
+                                    }
+                                }
                             }
                             Spacer()
                             HStack(spacing: 8) {
@@ -522,28 +538,30 @@ public struct HallstatRootView: View {
                         .font(.system(size: 9.5, weight: .black))
                         .foregroundColor(palette.accent)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 4) {
                             ForEach(w.hourlyRestOfDay) { hr in
-                                VStack(spacing: 3) {
-                                    Text(hr.timeLabel)
-                                        .font(.system(size: 9.5, weight: hr.isNow ? .black : .semibold))
+                                VStack(spacing: 2) {
+                                    Text(hr.formattedTime(use24Hour: viewModel.use24HourTime))
+                                        .font(.system(size: 9, weight: hr.isNow ? .black : .semibold))
                                         .foregroundColor(hr.isNow ? palette.accent : palette.textSecondary)
+                                        .lineLimit(1)
                                     Image(systemName: WmoWeatherCodes.sfSymbol(for: hr.weatherCode))
                                         .foregroundColor(palette.solar)
                                         .font(.system(size: 15))
                                     Text(viewModel.tempUnit.formatTemp(hr.tempF))
                                         .font(.system(size: 13, weight: .black))
                                         .foregroundColor(palette.textPrimary)
-                                    Text(hr.precipProbPercent > 0 ? "\(hr.precipProbPercent)% rain" : hr.condition)
-                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .lineLimit(1)
+                                    Text(hr.precipProbPercent > 0 ? "\(hr.precipProbPercent)%" : hr.condition)
+                                        .font(.system(size: 8, weight: .semibold))
                                         .foregroundColor(hr.precipProbPercent >= 25 ? palette.accent : palette.textSecondary)
                                         .lineLimit(1)
                                 }
-                                .padding(.vertical, 7)
-                                .frame(width: 64)
+                                .padding(.vertical, 6)
+                                .frame(width: 51)
                                 .background(hr.isNow ? palette.accent.opacity(0.14) : palette.surfaceVariant)
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(hr.isNow ? palette.accent : palette.border, lineWidth: 1))
-                                .cornerRadius(10)
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(hr.isNow ? palette.accent : palette.border, lineWidth: 1))
+                                .cornerRadius(9)
                             }
                         }
                     }
@@ -573,30 +591,69 @@ public struct HallstatRootView: View {
 
     private func metricsGrid(_ w: LocationWeather, isPortrait: Bool) -> some View {
         let t = viewModel.metricToggles
+        let sr = w.formattedSunrise(use24Hour: viewModel.use24HourTime)
+        let ss = w.formattedSunset(use24Hour: viewModel.use24HourTime)
+        if isPortrait {
+            return AnyView(
+                HStack(alignment: .top, spacing: 8) {
+                    if t.showSunrise || t.showSunset {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if t.showSunrise { metricCell("Sunrise", sr) }
+                            if t.showSunset { metricCell("Sunset", ss) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if t.showFeelsLike || t.showHumidity {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if t.showFeelsLike { metricCell("Feels", viewModel.tempUnit.formatTemp(w.feelsLikeF)) }
+                            if t.showHumidity { metricCell("Humid", "\(w.humidityPercent)%") }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if t.showWind || t.showUv {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if t.showWind { metricCell("Wind", "\(viewModel.tempUnit.formatWind(w.windSpeedMph)) \(w.windCardinal)") }
+                            if t.showUv { metricCell("UV", "\(Int(w.uvIndex.rounded()))") }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(10)
+                .background(palette.surfaceVariant)
+                .cornerRadius(10)
+            )
+        }
         var items: [(String, String)] = []
-        if t.showSunrise { items.append(("Sunrise", w.sunrise)) }
+        if t.showSunrise { items.append(("Sunrise", sr)) }
         if t.showFeelsLike { items.append(("Feels", viewModel.tempUnit.formatTemp(w.feelsLikeF))) }
         if t.showWind { items.append(("Wind", "\(viewModel.tempUnit.formatWind(w.windSpeedMph)) \(w.windCardinal)")) }
         if t.showHumidity { items.append(("Humid", "\(w.humidityPercent)%")) }
         if t.showUv { items.append(("UV", "\(Int(w.uvIndex.rounded()))")) }
-        if t.showSunset { items.append(("Sunset", w.sunset)) }
-
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: isPortrait ? 3 : max(1, items.count))
-        return LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
-            ForEach(items, id: \.0) { pair in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(pair.0)
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundColor(palette.textSecondary)
-                    Text(pair.1)
-                        .font(.system(size: 12.5, weight: .heavy))
-                        .foregroundColor(palette.textPrimary)
+        if t.showSunset { items.append(("Sunset", ss)) }
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: max(1, items.count))
+        return AnyView(
+            LazyVGrid(columns: cols, alignment: .leading, spacing: 8) {
+                ForEach(items, id: \.0) { pair in
+                    metricCell(pair.0, pair.1)
                 }
             }
+            .padding(10)
+            .background(palette.surfaceVariant)
+            .cornerRadius(10)
+        )
+    }
+
+    private func metricCell(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundColor(palette.textSecondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 12.5, weight: .heavy))
+                .foregroundColor(palette.textPrimary)
+                .lineLimit(1)
         }
-        .padding(10)
-        .background(palette.surfaceVariant)
-        .cornerRadius(10)
     }
 
     private func dailyRows(_ days: [DailyForecastItem]) -> some View {
@@ -649,7 +706,7 @@ public struct HallstatRootView: View {
         let evColor = wc.isCharging ? palette.ev : (wc.vehicleConnected ? palette.solar : palette.textSecondary)
         let effV = s.voltageV ?? wc.gridVoltageV
         let effHz = s.frequencyHz ?? wc.gridHz
-        let footer = (effV != nil && effHz != nil) ? String(format: "%.0fV %.1fHz", effV!, effHz!) : s.sourceLabel
+        let footer = (effV != nil && effHz != nil) ? String(format: "%.0fV %.0fHz", effV!, effHz!) : s.sourceLabel
 
         return VStack(spacing: 6) {
             HStack {
@@ -657,12 +714,13 @@ public struct HallstatRootView: View {
                     .font(.system(size: 10.5, weight: .black))
                     .foregroundColor(palette.accent)
                 Spacer()
-                headerPill("Setup") {
-                    viewModel.settingsTab = 2
-                    viewModel.showSettings = true
+                if !viewModel.isFullScreenMode {
+                    headerPill("Setup") {
+                        viewModel.settingsTab = 2
+                        viewModel.showSettings = true
+                    }
                 }
             }
-            .padding(.trailing, (viewModel.isFullScreenMode && !isPortrait) ? 44 : 0)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack {

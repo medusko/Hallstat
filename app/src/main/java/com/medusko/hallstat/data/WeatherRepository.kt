@@ -144,7 +144,7 @@ class WeatherRepository(private val context: Context?) {
                 "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m" +
                 "&hourly=temperature_2m,weather_code,precipitation_probability" +
                 "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max" +
-                "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7",
+                "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8",
             slot.latitude,
             slot.longitude
         )
@@ -525,8 +525,10 @@ class WeatherRepository(private val context: Context?) {
             val todayLow = dailyMin?.optDouble(0, tempF - 5.0) ?: (tempF - 5.0)
             val todayUv = dailyUv?.optDouble(0, 0.0) ?: 0.0
             val todayPrecip = dailyPrecip?.optInt(0, 0) ?: 0
-            val sunrise = formatIsoTime(dailySunrise?.optString(0, "").orEmpty())
-            val sunset = formatIsoTime(dailySunset?.optString(0, "").orEmpty())
+            val sunriseIso = dailySunrise?.optString(0, "").orEmpty()
+            val sunsetIso = dailySunset?.optString(0, "").orEmpty()
+            val sunrise = formatIsoTime(sunriseIso)
+            val sunset = formatIsoTime(sunsetIso)
 
             val hourlyTimes = hourly?.optJSONArray("time")
             val hourlyTemps = hourly?.optJSONArray("temperature_2m")
@@ -558,7 +560,8 @@ class WeatherRepository(private val context: Context?) {
                             weatherCode = code,
                             condition = WmoWeatherCodes.shortLabelFor(code),
                             precipProbPercent = hourlyPrecip?.optInt(i, 0) ?: 0,
-                            isNow = isNow
+                            isNow = isNow,
+                            isoTimestamp = iso
                         )
                     )
                 }
@@ -567,14 +570,14 @@ class WeatherRepository(private val context: Context?) {
             val currentPrecip = hourlyItems.firstOrNull()?.precipProbPercent ?: todayPrecip
 
             val dailyItems = mutableListOf<DailyForecastItem>()
-            if (dailyTimes != null && dailyTimes.length() > 0) {
-                val count = minOf(dailyTimes.length(), 6)
-                for (i in 0 until count) {
+            if (dailyTimes != null && dailyTimes.length() > 1) {
+                val count = minOf(dailyTimes.length(), 7)
+                for (i in 1 until count) {
                     val dateStr = dailyTimes.optString(i, "")
                     val code = dailyCodes?.optInt(i, weatherCode) ?: weatherCode
                     dailyItems.add(
                         DailyForecastItem(
-                            dayLabel = if (i == 0) "Today" else formatDayName(dateStr),
+                            dayLabel = formatDayName(dateStr),
                             dateLabel = formatShortDate(dateStr),
                             weatherCode = code,
                             condition = WmoWeatherCodes.shortLabelFor(code),
@@ -605,7 +608,9 @@ class WeatherRepository(private val context: Context?) {
                 updatedEpochMs = nowEpochMs,
                 hourlyRestOfDay = hourlyItems,
                 dailyForecast = dailyItems,
-                isError = false
+                isError = false,
+                sunriseIso = sunriseIso,
+                sunsetIso = sunsetIso
             )
         }
 

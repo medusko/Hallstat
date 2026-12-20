@@ -13,6 +13,9 @@
     theme: "dark",
     layout: "landscape",
     fullScreen: false,
+    use24Hour: false,
+    hideCurrentLocation: false,
+    fontScalePercent: 100,
     unit: "F",
     feed: "open-meteo",
     refreshMs: 60000,
@@ -30,6 +33,24 @@
     }
   };
 
+  function normalizeLocations(raw, hideCurrent) {
+    const customs = (Array.isArray(raw) ? raw : []).filter((l) => !l.isCurrent);
+    if (hideCurrent) {
+      return customs.length > 0 ? customs.slice(0, 5) : structuredClone(DEFAULT_LOCATIONS.filter((l) => !l.isCurrent)).slice(0, 5);
+    }
+    const cur = (Array.isArray(raw) ? raw : []).find((l) => l.isCurrent) || structuredClone(DEFAULT_LOCATIONS[0]);
+    return [cur, ...customs.slice(0, 4)];
+  }
+
+  function aqiMeta(v) {
+    if (v <= 50) return { label: "Good", color: "#10B981" };
+    if (v <= 100) return { label: "Moderate", color: "#F59E0B" };
+    if (v <= 150) return { label: "Unhealthy for Sensitive", color: "#F97316" };
+    if (v <= 200) return { label: "Unhealthy", color: "#EF4444" };
+    if (v <= 300) return { label: "Very Unhealthy", color: "#E11D48" };
+    return { label: "Hazardous", color: "#9F1239" };
+  }
+
   let sessionGatewayPassword = "";
 
   function loadSettings() {
@@ -37,13 +58,13 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return structuredClone(defaultSettings);
       const parsed = JSON.parse(raw);
-      const locs = Array.isArray(parsed.locations) && parsed.locations.length > 0
-        ? parsed.locations
-        : structuredClone(DEFAULT_LOCATIONS);
-      if (!locs.some((l) => l.isCurrent)) locs.unshift(structuredClone(DEFAULT_LOCATIONS[0]));
+      const hideCurrent = Boolean(parsed.hideCurrentLocation);
+      const locs = normalizeLocations(parsed.locations, hideCurrent);
       return {
         ...structuredClone(defaultSettings),
         ...parsed,
+        hideCurrentLocation: hideCurrent,
+        fontScalePercent: Math.max(100, Math.min(200, Math.round((Number(parsed.fontScalePercent) || 100) / 25) * 25)),
         metrics: { ...defaultSettings.metrics, ...(parsed.metrics || {}) },
         locations: locs,
         powerwall: { ...defaultSettings.powerwall, ...(parsed.powerwall || {}) }
@@ -148,30 +169,35 @@
   }
 
   function fmtHour(iso) {
-    const part = iso.split("T")[1] || "";
+    const part = (iso || "").split("T")[1] || "";
     const h = parseInt(part.slice(0, 2), 10);
     if (Number.isNaN(h)) return part.slice(0, 5);
+    if (state.settings.use24Hour) return `${String(h).padStart(2, "0")}:00`;
     return `${h % 12 === 0 ? 12 : h % 12} ${h >= 12 ? "PM" : "AM"}`;
   }
 
   function fmtClockTime(iso) {
-    const part = iso.split("T")[1] || "";
+    const part = (iso || "").split("T")[1] || "";
     const h = parseInt(part.slice(0, 2), 10);
     const m = part.slice(3, 5) || "00";
     if (Number.isNaN(h)) return part.slice(0, 5);
+    if (state.settings.use24Hour) return `${String(h).padStart(2, "0")}:${m}`;
     return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h >= 12 ? "PM" : "AM"}`;
   }
 
-  function fmtDayName(dateStr, idx) {
-    if (idx === 0) return "Today";
+  function fmtDayName(dateStr) {
     return new Date(`${dateStr}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
   }
 
   function moveLocation(fromIdx, toIdx) {
     const arr = state.settings.locations;
     if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= arr.length || toIdx >= arr.length) return;
+    if (arr[fromIdx].isCurrent) return;
+    const minIdx = arr[0] && arr[0].isCurrent ? 1 : 0;
+    const clampedTo = Math.max(minIdx, Math.min(arr.length - 1, toIdx));
+    if (clampedTo === fromIdx) return;
     const [moved] = arr.splice(fromIdx, 1);
-    arr.splice(toIdx, 0, moved);
+    arr.splice(clampedTo, 0, moved);
     saveSettings();
     renderLocations();
     renderSettingsLocations();
@@ -215,7 +241,7 @@
   }
 
   async function fetchWeatherAndHazardsForSlot(slot) {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${slot.latitude.toFixed(4)}&longitude=${slot.longitude.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${slot.latitude.toFixed(4)}&longitude=${slot.longitude.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8`;
     const data = await (await fetch(url)).json();
     const cur = data.current;
     const hr = data.hourly;
@@ -227,6 +253,7 @@
     const hourly = [];
     for (let i = startIdx; i < Math.min(startIdx + 18, hr.time.length); i++) {
       hourly.push({
+        iso: hr.time[i],
         timeLabel: i === startIdx ? "Now" : fmtHour(hr.time[i]),
         tempF: hr.temperature_2m[i],
         weatherCode: hr.weather_code[i],
@@ -237,9 +264,9 @@
     }
 
     const daily = [];
-    for (let i = 0; i < Math.min(7, dy.time.length); i++) {
+    for (let i = 1; i < Math.min(7, dy.time.length); i++) {
       daily.push({
-        dayLabel: fmtDayName(dy.time[i], i),
+        dayLabel: fmtDayName(dy.time[i]),
         weatherCode: dy.weather_code[i],
         lowF: dy.temperature_2m_min[i],
         highF: dy.temperature_2m_max[i],
@@ -278,8 +305,9 @@
         const aqiCur = (await aqiRes.json()).current;
         if (aqiCur && aqiCur.us_aqi != null) {
           const v = Number(aqiCur.us_aqi);
-          const category = v <= 50 ? "Good" : (v <= 100 ? "Moderate" : (v <= 150 ? "Unhealthy for Sensitive" : "Unhealthy"));
-          airQuality = { usAqi: Math.round(v), pm25: Number(aqiCur.pm2_5 || 0), pm10: Number(aqiCur.pm10 || 0), category };
+          const meta = aqiMeta(v);
+          const category = meta.label;
+          airQuality = { usAqi: Math.round(v), pm25: Number(aqiCur.pm2_5 || 0), pm10: Number(aqiCur.pm10 || 0), category, color: meta.color };
           if (v > 100) {
             hazards.push({
               event: "Air Quality Advisory",
@@ -320,6 +348,8 @@
       uvIndex: dy.uv_index_max ? dy.uv_index_max[0] : 0,
       highF: dy.temperature_2m_max[0],
       lowF: dy.temperature_2m_min[0],
+      sunriseIso: dy.sunrise ? dy.sunrise[0] : "",
+      sunsetIso: dy.sunset ? dy.sunset[0] : "",
       sunrise: dy.sunrise ? fmtClockTime(dy.sunrise[0]) : "--",
       sunset: dy.sunset ? fmtClockTime(dy.sunset[0]) : "--",
       weatherCode: cur.weather_code,
@@ -494,7 +524,11 @@
 
   function renderClock() {
     const now = new Date();
-    const t = now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    const t = now.toLocaleTimeString("en-US", {
+      hour: state.settings.use24Hour ? "2-digit" : "numeric",
+      minute: "2-digit",
+      hour12: !state.settings.use24Hour
+    });
     const d = now.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
     document.getElementById("clockTime").textContent = t;
     document.getElementById("clockDate").textContent = d;
@@ -506,11 +540,14 @@
     document.documentElement.setAttribute("data-theme", state.settings.theme);
     document.documentElement.setAttribute("data-layout", state.settings.layout);
     document.documentElement.setAttribute("data-fullscreen", String(Boolean(state.settings.fullScreen)));
+    const scale = Math.max(100, Math.min(200, Number(state.settings.fontScalePercent) || 100)) / 100;
+    document.querySelector(".pillars").style.fontSize = `${Math.round(scale * 100)}%`;
     document.getElementById("btnTheme").innerHTML = state.settings.theme === "dark" ? SVG.themeSun : SVG.moon;
     document.getElementById("btnUnit").textContent = `°${state.settings.unit}`;
     document.getElementById("drawerTrigger").classList.toggle("hidden", !state.settings.fullScreen);
     document.getElementById("embeddedClockRow").classList.toggle("hidden", !state.settings.fullScreen);
     if (!state.settings.fullScreen) setDrawerOpen(false);
+    renderClock();
   }
 
   function setDrawerOpen(open) {
@@ -527,10 +564,10 @@
       const isSev = hasHaz && w.hazards.some((h) => h.severity === "severe");
       const card = document.createElement("div");
       card.className = `location-card${slot.id === state.selectedId ? " selected" : ""}${slot.isCurrent ? " is-current" : ""}`;
-      card.draggable = true;
+      card.draggable = !slot.isCurrent;
       const tag = slot.isCurrent ? "CURRENT" : (slot.region || "").split(",")[0].trim().toUpperCase();
       card.innerHTML = `
-        <span class="drag-grip" title="Drag to reorder">${SVG.grip}</span>
+        ${slot.isCurrent ? "" : `<span class="drag-grip" title="Drag to reorder">${SVG.grip}</span>`}
         <div class="loc-left">
           <span class="loc-tag-row"><span class="loc-tag">${tag || "SAVED"}</span>${hasHaz ? `<span class="hazard-dot${isSev ? " severe" : ""}"></span>` : ""}</span>
           <span class="loc-name">${slot.name}</span>
@@ -570,31 +607,60 @@
       hazBadge.classList.add("hidden");
     }
 
-    const aqiTxt = w.airQuality ? `  |  AQI ${w.airQuality.usAqi}` : "";
-    document.getElementById("heroSubtitle").textContent = `${slot.isCurrent ? "Current Location" : slot.region}  |  H:${fmtTemp(w.highF)}  L:${fmtTemp(w.lowF)}${aqiTxt}`;
+    document.getElementById("heroSubtitle").textContent = `${slot.isCurrent ? "Current Location" : slot.region} | H:${fmtTemp(w.highF)} L:${fmtTemp(w.lowF)}`;
+    const aqiBadge = document.getElementById("heroAqiBadge");
+    if (w.airQuality) {
+      const meta = aqiMeta(w.airQuality.usAqi);
+      aqiBadge.classList.remove("hidden");
+      aqiBadge.textContent = `AQI ${w.airQuality.usAqi}`;
+      aqiBadge.style.color = meta.color;
+      aqiBadge.style.borderColor = `${meta.color}88`;
+      aqiBadge.style.background = `${meta.color}22`;
+    } else {
+      aqiBadge.classList.add("hidden");
+    }
     document.getElementById("heroIcon").innerHTML = wmoIcon(w.weatherCode, 38);
     document.getElementById("heroTemp").textContent = fmtTemp(w.tempF);
     document.getElementById("heroCondition").textContent = w.conditionLabel;
 
     const m = state.settings.metrics;
-    const metricItems = [];
-    if (m.sunrise) metricItems.push(["Sunrise", w.sunrise]);
-    if (m.feels) metricItems.push(["Feels", fmtTemp(w.feelsLikeF)]);
-    if (m.wind) metricItems.push(["Wind", `${fmtWind(w.windMph)} ${w.windCard}`]);
-    if (m.humidity) metricItems.push(["Humid", `${Math.round(w.humidity)}%`]);
-    if (m.uv) metricItems.push(["UV", String(Math.round(w.uvIndex))]);
-    if (m.sunset) metricItems.push(["Sunset", w.sunset]);
-
+    const srVal = w.sunriseIso ? fmtClockTime(w.sunriseIso) : w.sunrise;
+    const ssVal = w.sunsetIso ? fmtClockTime(w.sunsetIso) : w.sunset;
     const strip = document.getElementById("metricsStrip");
-    strip.classList.toggle("hidden", metricItems.length === 0);
-    strip.innerHTML = metricItems.map(([label, val]) => `<div class="metric-item"><span class="m-label">${label}</span><span class="m-val">${val}</span></div>`).join("");
+    if (state.settings.layout === "portrait") {
+      const cols = [];
+      const c1 = [];
+      if (m.sunrise) c1.push(["Sunrise", srVal]);
+      if (m.sunset) c1.push(["Sunset", ssVal]);
+      if (c1.length) cols.push(c1);
+      const c2 = [];
+      if (m.feels) c2.push(["Feels", fmtTemp(w.feelsLikeF)]);
+      if (m.humidity) c2.push(["Humid", `${Math.round(w.humidity)}%`]);
+      if (c2.length) cols.push(c2);
+      const c3 = [];
+      if (m.wind) c3.push(["Wind", `${fmtWind(w.windMph)} ${w.windCard}`]);
+      if (m.uv) c3.push(["UV", String(Math.round(w.uvIndex))]);
+      if (c3.length) cols.push(c3);
+      strip.classList.toggle("hidden", cols.length === 0);
+      strip.innerHTML = cols.map((col) => `<div class="metric-col">${col.map(([label, val]) => `<div class="metric-item"><span class="m-label">${label}</span><span class="m-val">${val}</span></div>`).join("")}</div>`).join("");
+    } else {
+      const metricItems = [];
+      if (m.sunrise) metricItems.push(["Sunrise", srVal]);
+      if (m.feels) metricItems.push(["Feels", fmtTemp(w.feelsLikeF)]);
+      if (m.wind) metricItems.push(["Wind", `${fmtWind(w.windMph)} ${w.windCard}`]);
+      if (m.humidity) metricItems.push(["Humid", `${Math.round(w.humidity)}%`]);
+      if (m.uv) metricItems.push(["UV", String(Math.round(w.uvIndex))]);
+      if (m.sunset) metricItems.push(["Sunset", ssVal]);
+      strip.classList.toggle("hidden", metricItems.length === 0);
+      strip.innerHTML = metricItems.map(([label, val]) => `<div class="metric-item"><span class="m-label">${label}</span><span class="m-val">${val}</span></div>`).join("");
+    }
 
     document.getElementById("hourlyRow").innerHTML = w.hourly.map((h) => `
       <div class="hourly-tile${h.isNow ? " now" : ""}">
-        <span class="hr-time">${h.timeLabel}</span>
+        <span class="hr-time">${h.isNow ? "Now" : (h.iso ? fmtHour(h.iso) : h.timeLabel)}</span>
         <span>${wmoIcon(h.weatherCode, 17)}</span>
         <span class="hr-temp">${fmtTemp(h.tempF)}</span>
-        <span class="hr-sub${h.precipProb >= 25 ? " rain" : ""}">${h.precipProb > 0 ? `${h.precipProb}% rain` : h.condition}</span>
+        <span class="hr-sub${h.precipProb >= 25 ? " rain" : ""}">${h.precipProb > 0 ? `${h.precipProb}%` : h.condition}</span>
       </div>
     `).join("");
 
@@ -674,7 +740,7 @@
     document.getElementById("pwSelfBar").style.width = `${s.selfPowered}%`;
     const effV = s.voltageV || state.wcStats.gridVoltageV;
     const effHz = s.frequencyHz || state.wcStats.gridHz;
-    document.getElementById("pwElecMeta").textContent = (effV && effHz) ? `${Math.round(effV)}V ${effHz.toFixed(1)}Hz` : s.sourceLabel;
+    document.getElementById("pwElecMeta").textContent = (effV && effHz) ? `${Math.round(effV)}V ${Math.round(effHz)}Hz` : s.sourceLabel;
   }
 
   function openHazardsModal() {
@@ -686,7 +752,8 @@
     const parts = [];
     if (w && w.airQuality) {
       const a = w.airQuality;
-      parts.push(`<div class="surface-subcard"><strong>AIR QUALITY: AQI ${a.usAqi} (${a.category})</strong><small class="helper-text">PM2.5: ${a.pm25.toFixed(1)} ug/m3 | PM10: ${a.pm10.toFixed(1)} ug/m3</small></div>`);
+      const meta = aqiMeta(a.usAqi);
+      parts.push(`<div class="surface-subcard" style="border-color:${meta.color}88;background:${meta.color}1A;"><strong style="color:${meta.color}">AIR QUALITY: AQI ${a.usAqi} (${meta.label})</strong><small class="helper-text">PM2.5: ${a.pm25.toFixed(1)} ug/m3 | PM10: ${a.pm10.toFixed(1)} ug/m3</small></div>`);
     }
     const hazards = (w && w.hazards) ? w.hazards : [];
     if (hazards.length === 0) {
@@ -722,12 +789,12 @@
     state.settings.locations.forEach((slot, idx) => {
       const row = document.createElement("div");
       row.className = "settings-loc-row";
-      row.draggable = true;
+      row.draggable = !slot.isCurrent;
       row.innerHTML = `
-        <span class="drag-grip">${SVG.grip}</span>
+        ${slot.isCurrent ? "" : `<span class="drag-grip">${SVG.grip}</span>`}
         <div class="settings-loc-info">
           <strong>${slot.isCurrent ? `${slot.name} (Current)` : slot.name}</strong>
-          <small>${slot.isCurrent ? "Automatic GPS / IP location" : slot.region}</small>
+          <small>${slot.isCurrent ? "Pinned on top (automatic GPS / IP location)" : slot.region}</small>
         </div>
         ${slot.isCurrent ? "" : `<button type="button" class="del-city-btn" title="Delete ${slot.name}">X</button>`}
       `;
@@ -762,6 +829,10 @@
     document.getElementById("layoutSelect").value = state.settings.layout;
     document.getElementById("unitSelect").value = state.settings.unit;
     document.getElementById("themeSelect").value = state.settings.theme;
+    document.getElementById("hideCurrentToggle").checked = Boolean(state.settings.hideCurrentLocation);
+    document.getElementById("use24HourToggle").checked = Boolean(state.settings.use24Hour);
+    document.getElementById("fontScaleRange").value = String(state.settings.fontScalePercent || 100);
+    document.getElementById("fontScaleVal").textContent = `${state.settings.fontScalePercent || 100}%`;
     document.getElementById("fullScreenToggle").checked = Boolean(state.settings.fullScreen);
     document.getElementById("idleSelect").value = String(state.settings.idleReturnSeconds);
     document.getElementById("allowIpFallbackToggle").checked = Boolean(state.settings.allowIpFallback);
@@ -793,7 +864,7 @@
           row.className = "search-result-item";
           row.innerHTML = `<div><strong>${city.name}</strong><br><small style="color:var(--text-muted)">${region}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">+ Add</span>`;
           row.addEventListener("click", async () => {
-            if (state.settings.locations.length >= 8) return;
+            if (state.settings.locations.length >= 5) return;
             const newId = `custom_${Date.now()}`;
             const newSlot = { id: newId, isCurrent: false, name: city.name, region, latitude: city.latitude, longitude: city.longitude };
             state.settings.locations.push(newSlot);
@@ -924,6 +995,25 @@
   document.getElementById("unitSelect").addEventListener("change", (e) => { state.settings.unit = e.target.value; saveSettings(); applyDisplayState(); renderLocations(); renderCenterWeather(); });
   document.getElementById("themeSelect").addEventListener("change", (e) => { state.settings.theme = e.target.value; saveSettings(); applyDisplayState(); });
   document.getElementById("fullScreenToggle").addEventListener("change", (e) => { state.settings.fullScreen = e.target.checked; saveSettings(); applyDisplayState(); });
+  document.getElementById("use24HourToggle").addEventListener("change", (e) => { state.settings.use24Hour = e.target.checked; saveSettings(); renderClock(); renderCenterWeather(); });
+  document.getElementById("fontScaleRange").addEventListener("input", (e) => {
+    const val = Math.max(100, Math.min(200, Math.round(Number(e.target.value) / 25) * 25));
+    state.settings.fontScalePercent = val;
+    document.getElementById("fontScaleVal").textContent = `${val}%`;
+    saveSettings();
+    applyDisplayState();
+  });
+  document.getElementById("hideCurrentToggle").addEventListener("change", (e) => {
+    state.settings.hideCurrentLocation = e.target.checked;
+    state.settings.locations = normalizeLocations(state.settings.locations, e.target.checked);
+    if (!state.settings.locations.some((l) => l.id === state.selectedId)) {
+      state.selectedId = state.settings.locations[0].id;
+    }
+    saveSettings();
+    renderSettingsLocations();
+    renderLocations();
+    refreshAllWeather();
+  });
   document.getElementById("idleSelect").addEventListener("change", (e) => { state.settings.idleReturnSeconds = Number(e.target.value); saveSettings(); });
   document.getElementById("allowIpFallbackToggle").addEventListener("change", (e) => { state.settings.allowIpFallback = e.target.checked; saveSettings(); refreshAllWeather(); });
 

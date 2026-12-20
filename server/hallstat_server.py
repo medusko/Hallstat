@@ -60,21 +60,36 @@ def fetch_powerwall_snapshot(host: str, email: str, password: str):
     if not host:
         raise ValueError("POWERWALL_HOST is not configured.")
 
+    def do_login(pw_value: str) -> str:
+        trimmed = pw_value.strip()
+        candidates = [trimmed, trimmed[-5:]] if len(trimmed) > 5 else [trimmed]
+        last_err = None
+        for cand in candidates:
+            try:
+                login_resp = gateway_request(
+                    host,
+                    "/api/login/Basic",
+                    method="POST",
+                    payload={
+                        "username": "customer",
+                        "password": cand,
+                        "email": email or "owner@local.lan",
+                        "force_sm_off": False,
+                    },
+                )
+                return login_resp.get("token", "")
+            except urllib.error.HTTPError as e:
+                last_err = e
+                if e.code != 401:
+                    raise
+        if last_err:
+            raise last_err
+        return ""
+
     with token_lock:
         token = cached_token
         if not token and password:
-            login_resp = gateway_request(
-                host,
-                "/api/login/Basic",
-                method="POST",
-                payload={
-                    "username": "customer",
-                    "password": password,
-                    "email": email or "owner@local.lan",
-                    "force_sm_off": False,
-                },
-            )
-            token = login_resp.get("token", "")
+            token = do_login(password)
             cached_token = token
 
     try:
@@ -83,18 +98,7 @@ def fetch_powerwall_snapshot(host: str, email: str, password: str):
     except urllib.error.HTTPError as err:
         if err.code in (401, 403) and password:
             with token_lock:
-                login_resp = gateway_request(
-                    host,
-                    "/api/login/Basic",
-                    method="POST",
-                    payload={
-                        "username": "customer",
-                        "password": password,
-                        "email": email or "owner@local.lan",
-                        "force_sm_off": False,
-                    },
-                )
-                token = login_resp.get("token", "")
+                token = do_login(password)
                 cached_token = token
             soe = gateway_request(host, "/api/system_status/soe", token=token)
             agg = gateway_request(host, "/api/meters/aggregates", token=token)

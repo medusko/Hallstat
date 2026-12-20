@@ -117,6 +117,9 @@ class MainActivity : ComponentActivity() {
                         onSetThemeMode = viewModel::setThemeMode,
                         onSetPortraitMode = viewModel::setPortraitMode,
                         onSetFullScreenMode = viewModel::setFullScreenMode,
+                        onSetUse24HourTime = viewModel::setUse24HourTime,
+                        onSetHideCurrentLocation = viewModel::setHideCurrentLocation,
+                        onSetFontScalePercent = viewModel::setFontScalePercent,
                         onSetIdleReturnSeconds = viewModel::setIdleReturnSeconds,
                         onSetAllowIpFallback = viewModel::setAllowIpLocationFallback
                     )

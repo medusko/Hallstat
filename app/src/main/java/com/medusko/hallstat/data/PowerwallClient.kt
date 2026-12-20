@@ -70,6 +70,22 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         )
     }
 
+    private data class HttpResponse(
+        val code: Int,
+        val body: String,
+        val cookies: String = ""
+    ) {
+        val isSuccess: Boolean get() = code in 200..299
+    }
+
+    private data class GatewaySession(
+        val token: String = "",
+        val cookies: String = "",
+        val lastStatusCode: Int = -1
+    )
+
+    private var sessionCookies: String = ""
+
     private fun fetchLocalGatewayStats(config: PowerwallConfig): PowerwallStats {
         val host = normalizeHost(config.gatewayHost)
         if (host.isBlank()) {
@@ -81,56 +97,125 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         }
         val allowSelfSigned = isPrivateLanHost(host)
         var token = prefs?.cachedGatewayToken.orEmpty()
+        var cookies = sessionCookies
+        var lastCode = -1
 
-        if (token.isBlank() && config.gatewayPassword.isNotBlank()) {
-            token = loginLocalGateway(host, config.gatewayEmail, config.gatewayPassword, allowSelfSigned).orEmpty()
-            if (token.isNotBlank()) {
+        if (token.isBlank() && cookies.isBlank() && config.gatewayPassword.isNotBlank()) {
+            val login = loginLocalGateway(host, config.gatewayEmail, config.gatewayPassword, allowSelfSigned)
+            lastCode = login.lastStatusCode
+            if (login.token.isNotBlank() || login.cookies.isNotBlank()) {
+                token = login.token
+                cookies = login.cookies
                 prefs?.cachedGatewayToken = token
+                sessionCookies = cookies
+            } else if (lastCode == 401 || lastCode == 429 || lastCode == -1) {
+                return errorStats(
+                    mode = PowerwallConnectionMode.LOCAL_GATEWAY,
+                    source = host,
+                    message = diagnoseGatewayError(host, lastCode, loginAttempted = true, hasPassword = true)
+                )
             }
         }
 
-        var response = queryLocalGatewayEndpoints(host, token, allowSelfSigned)
-        if (response == null && config.gatewayPassword.isNotBlank()) {
-            val freshToken = loginLocalGateway(host, config.gatewayEmail, config.gatewayPassword, allowSelfSigned).orEmpty()
-            if (freshToken.isNotBlank()) {
-                prefs?.cachedGatewayToken = freshToken
-                response = queryLocalGatewayEndpoints(host, freshToken, allowSelfSigned)
+        val firstTry = queryLocalGatewayEndpoints(host, token, cookies, allowSelfSigned)
+        if (firstTry.first != null) return firstTry.first!!
+        lastCode = firstTry.second
+
+        var loginSucceeded = token.isNotBlank() || cookies.isNotBlank()
+        if ((lastCode == 401 || lastCode == 403) && config.gatewayPassword.isNotBlank()) {
+            val login = loginLocalGateway(host, config.gatewayEmail, config.gatewayPassword, allowSelfSigned)
+            if (login.token.isNotBlank() || login.cookies.isNotBlank()) {
+                loginSucceeded = true
+                token = login.token
+                cookies = login.cookies
+                prefs?.cachedGatewayToken = token
+                sessionCookies = cookies
+                val retry = queryLocalGatewayEndpoints(host, token, cookies, allowSelfSigned)
+                if (retry.first != null) return retry.first!!
+                lastCode = retry.second
+            } else {
+                lastCode = login.lastStatusCode
+                return errorStats(
+                    mode = PowerwallConnectionMode.LOCAL_GATEWAY,
+                    source = host,
+                    message = diagnoseGatewayError(host, lastCode, loginAttempted = true, hasPassword = true)
+                )
             }
         }
 
-        return response ?: errorStats(
+        return errorStats(
             mode = PowerwallConnectionMode.LOCAL_GATEWAY,
             source = host,
-            message = "Unable to reach Powerwall Gateway at $host. Verify LAN Wi-Fi and customer password."
+            message = diagnoseGatewayError(
+                host = host,
+                statusCode = lastCode,
+                loginAttempted = loginSucceeded,
+                hasPassword = config.gatewayPassword.isNotBlank()
+            )
         )
+    }
+
+    private fun diagnoseGatewayError(
+        host: String,
+        statusCode: Int,
+        loginAttempted: Boolean,
+        hasPassword: Boolean
+    ): String {
+        return when {
+            statusCode == -1 ->
+                "No HTTPS response from $host:443. Check Wi-Fi subnet and Gateway IP."
+            statusCode == 429 ->
+                "Gateway $host rate-limited login attempts (HTTP 429). Wait 60 seconds and retry."
+            !hasPassword && (statusCode == 401 || statusCode == 403) ->
+                "Gateway $host is online (HTTP $statusCode), password required. Enter the last 5 characters of the QR sticker inside your leader Powerwall 3 cover."
+            loginAttempted && statusCode == 401 ->
+                "Gateway $host rejected password (HTTP 401). Enter the last 5 characters of your leader Powerwall 3 internal QR sticker (not your Tesla account password), and test both 192.168.0.55 and 192.168.0.132."
+            loginAttempted && statusCode == 403 ->
+                "Powerwall 3 at $host blocks direct home-LAN REST reads (HTTP 403). Run pypowerwall in TEDAPI v1r mode and switch Hallstat to Proxy mode."
+            statusCode == 404 ->
+                "Gateway $host returned HTTP 404 for legacy REST paths. Switch Hallstat to Proxy mode with pypowerwall for Powerwall 3 TEDAPI access."
+            else ->
+                "Gateway $host returned HTTP $statusCode. Verify LAN Wi-Fi, leader unit IP, and internal QR sticker password."
+        }
     }
 
     private fun queryLocalGatewayEndpoints(
         host: String,
         token: String,
+        cookies: String,
         allowSelfSigned: Boolean
-    ): PowerwallStats? {
+    ): Pair<PowerwallStats?, Int> {
         val headers = mutableMapOf("Accept" to "application/json")
         if (token.isNotBlank()) {
             headers["Authorization"] = "Bearer $token"
-            headers["Cookie"] = "AuthCookie=$token"
+        }
+        val cookieHeader = when {
+            cookies.isNotBlank() -> cookies
+            token.isNotBlank() -> "AuthCookie=$token"
+            else -> ""
+        }
+        if (cookieHeader.isNotBlank()) {
+            headers["Cookie"] = cookieHeader
         }
 
-        val soe = httpRequest("https://$host/api/system_status/soe", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
-            ?: return null
-        val aggregates = httpRequest("https://$host/api/meters/aggregates", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
-            ?: return null
-        val gridStatus = httpRequest("https://$host/api/system_status/grid_status", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
-        val operation = httpRequest("https://$host/api/operation", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
+        val soeResp = httpRequestDetailed("https://$host/api/system_status/soe", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
+        if (!soeResp.isSuccess || soeResp.body.isBlank()) return null to soeResp.code
 
-        return parsePowerwallTelemetry(
-            soeJson = soe,
-            aggregatesJson = aggregates,
-            gridStatusJson = gridStatus,
-            operationJson = operation,
+        val aggResp = httpRequestDetailed("https://$host/api/meters/aggregates", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
+        if (!aggResp.isSuccess || aggResp.body.isBlank()) return null to aggResp.code
+
+        val gridResp = httpRequestDetailed("https://$host/api/system_status/grid_status", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
+        val opResp = httpRequestDetailed("https://$host/api/operation", "GET", headers = headers, allowSelfSignedLan = allowSelfSigned)
+
+        val stats = parsePowerwallTelemetry(
+            soeJson = soeResp.body,
+            aggregatesJson = aggResp.body,
+            gridStatusJson = gridResp.body.takeIf { gridResp.isSuccess && it.isNotBlank() },
+            operationJson = opResp.body.takeIf { opResp.isSuccess && it.isNotBlank() },
             mode = PowerwallConnectionMode.LOCAL_GATEWAY,
             sourceLabel = "Gateway $host"
         )
+        return stats to (if (stats != null) 200 else soeResp.code)
     }
 
     private fun loginLocalGateway(
@@ -138,25 +223,42 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         email: String,
         password: String,
         allowSelfSigned: Boolean
-    ): String? {
-        val payload = JSONObject().apply {
-            put("username", "customer")
-            put("password", password)
-            put("email", email.ifBlank { "owner@local.lan" })
-            put("force_sm_off", false)
+    ): GatewaySession {
+        val trimmed = password.trim()
+        val candidates = if (trimmed.length > 5) {
+            listOf(trimmed, trimmed.takeLast(5))
+        } else {
+            listOf(trimmed)
         }
-        val raw = httpRequest(
-            urlStr = "https://$host/api/login/Basic",
-            method = "POST",
-            body = payload.toString(),
-            headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
-            allowSelfSignedLan = allowSelfSigned
-        ) ?: return null
-        return try {
-            JSONObject(raw).optString("token", "").takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
+        var lastCode = -1
+        for (candidate in candidates) {
+            val payload = JSONObject().apply {
+                put("username", "customer")
+                put("password", candidate)
+                put("email", email.ifBlank { "owner@local.lan" })
+                put("force_sm_off", false)
+            }
+            val resp = httpRequestDetailed(
+                urlStr = "https://$host/api/login/Basic",
+                method = "POST",
+                body = payload.toString(),
+                headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+                allowSelfSignedLan = allowSelfSigned
+            )
+            lastCode = resp.code
+            if (resp.isSuccess) {
+                val token = try {
+                    JSONObject(resp.body).optString("token", "")
+                } catch (_: Exception) {
+                    ""
+                }
+                if (token.isNotBlank() || resp.cookies.isNotBlank()) {
+                    return GatewaySession(token = token, cookies = resp.cookies, lastStatusCode = resp.code)
+                }
+            }
+            if (resp.code != 401) break
         }
+        return GatewaySession(lastStatusCode = lastCode)
     }
 
     private fun fetchProxyStats(config: PowerwallConfig): PowerwallStats {
@@ -235,6 +337,17 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         headers: Map<String, String> = emptyMap(),
         allowSelfSignedLan: Boolean = false
     ): String? {
+        val resp = httpRequestDetailed(urlStr, method, body, headers, allowSelfSignedLan)
+        return if (resp.isSuccess) resp.body else null
+    }
+
+    private fun httpRequestDetailed(
+        urlStr: String,
+        method: String,
+        body: String? = null,
+        headers: Map<String, String> = emptyMap(),
+        allowSelfSignedLan: Boolean = false
+    ): HttpResponse {
         var conn: HttpURLConnection? = null
         return try {
             val url = URL(urlStr)
@@ -267,12 +380,20 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
             }
 
             val code = conn.responseCode
+            val cookieList = conn.headerFields.entries
+                .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
+                .flatMap { it.value.orEmpty() }
+                .mapNotNull { it.substringBefore(";").trim().takeIf(String::isNotBlank) }
+            val cookies = cookieList.joinToString("; ")
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            if (stream == null) return null
-            val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-            if (code in 200..299) text else null
+            val text = if (stream != null) {
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            } else {
+                ""
+            }
+            HttpResponse(code = code, body = text, cookies = cookies)
         } catch (_: Exception) {
-            null
+            HttpResponse(code = -1, body = "")
         } finally {
             conn?.disconnect()
         }
@@ -500,7 +621,7 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
                 val isCharging = vehicleConnected && (contactorClosed || powerKw > 0.05)
                 val statusLabel = when {
                     isCharging -> "Charging (${currentA.roundToInt()}A)"
-                    vehicleConnected -> "Plugged In (Idle)"
+                    vehicleConnected -> "Plugged In"
                     else -> "Unplugged"
                 }
                 WallConnectorStats(

@@ -137,11 +137,42 @@ public struct WeatherHazard: Codable, Identifiable, Equatable {
     }
 }
 
+public enum AqiSeverity: String, Codable {
+    case good = "Good"
+    case moderate = "Moderate"
+    case sensitive = "Sensitive"
+    case unhealthy = "Unhealthy"
+    case veryUnhealthy = "Very Unhealthy"
+    case hazardous = "Hazardous"
+
+    public var darkHex: UInt32 {
+        switch self {
+        case .good: return 0x10B981
+        case .moderate: return 0xF59E0B
+        case .sensitive: return 0xF97316
+        case .unhealthy: return 0xEF4444
+        case .veryUnhealthy: return 0xE11D48
+        case .hazardous: return 0x9F1239
+        }
+    }
+
+    public static func from(usAqi: Int) -> AqiSeverity {
+        if usAqi <= 50 { return .good }
+        if usAqi <= 100 { return .moderate }
+        if usAqi <= 150 { return .sensitive }
+        if usAqi <= 200 { return .unhealthy }
+        if usAqi <= 300 { return .veryUnhealthy }
+        return .hazardous
+    }
+}
+
 public struct AirQualitySnapshot: Codable, Equatable {
     public let usAqi: Int
     public let pm25: Double
     public let pm10: Double
     public let categoryLabel: String
+
+    public var severity: AqiSeverity { AqiSeverity.from(usAqi: usAqi) }
 
     public init(usAqi: Int, pm25: Double, pm10: Double, categoryLabel: String) {
         self.usAqi = usAqi
@@ -219,13 +250,42 @@ public struct GeocodedCity: Codable, Identifiable, Equatable {
 }
 
 public struct HourlyForecastItem: Codable, Identifiable, Equatable {
-    public var id: String { "\(timeLabel)_\(tempF)" }
+    public var id: String { "\(timeLabel)_\(isoTimestamp)_\(tempF)" }
     public let timeLabel: String
     public let tempF: Double
     public let weatherCode: Int
     public let condition: String
     public let precipProbPercent: Int
     public let isNow: Bool
+    public let isoTimestamp: String
+
+    public init(
+        timeLabel: String,
+        tempF: Double,
+        weatherCode: Int,
+        condition: String,
+        precipProbPercent: Int,
+        isNow: Bool,
+        isoTimestamp: String = ""
+    ) {
+        self.timeLabel = timeLabel
+        self.tempF = tempF
+        self.weatherCode = weatherCode
+        self.condition = condition
+        self.precipProbPercent = precipProbPercent
+        self.isNow = isNow
+        self.isoTimestamp = isoTimestamp
+    }
+
+    public func formattedTime(use24Hour: Bool) -> String {
+        if isNow { return "Now" }
+        let parts = isoTimestamp.split(separator: "T")
+        guard parts.count == 2, let hour = Int(parts[1].prefix(2)) else { return timeLabel }
+        if use24Hour { return String(format: "%02d:00", hour) }
+        let suffix = hour >= 12 ? "PM" : "AM"
+        let h12 = hour % 12 == 0 ? 12 : hour % 12
+        return "\(h12) \(suffix)"
+    }
 }
 
 public struct DailyForecastItem: Codable, Identifiable, Equatable {
@@ -253,10 +313,32 @@ public struct LocationWeather: Codable, Equatable {
     public let conditionLabel: String
     public let sunrise: String
     public let sunset: String
+    public let sunriseIso: String
+    public let sunsetIso: String
     public let hourlyRestOfDay: [HourlyForecastItem]
     public let dailyForecast: [DailyForecastItem]
     public var hazards: [WeatherHazard]
     public var airQuality: AirQualitySnapshot?
+
+    public func formattedSunrise(use24Hour: Bool) -> String {
+        Self.formatClock(iso: sunriseIso, fallback: sunrise, use24Hour: use24Hour)
+    }
+
+    public func formattedSunset(use24Hour: Bool) -> String {
+        Self.formatClock(iso: sunsetIso, fallback: sunset, use24Hour: use24Hour)
+    }
+
+    private static func formatClock(iso: String, fallback: String, use24Hour: Bool) -> String {
+        let parts = iso.split(separator: "T")
+        guard parts.count == 2 else { return fallback }
+        let t = String(parts[1])
+        guard let hour = Int(t.prefix(2)) else { return fallback }
+        let minute = String(t.dropFirst(3).prefix(2))
+        if use24Hour { return String(format: "%02d:%@", hour, minute) }
+        let suffix = hour >= 12 ? "PM" : "AM"
+        let h12 = hour % 12 == 0 ? 12 : hour % 12
+        return "\(h12):\(minute) \(suffix)"
+    }
 }
 
 public struct WallConnectorStats: Codable, Equatable {
@@ -358,6 +440,7 @@ public struct DiscoveredTeslaDevice: Identifiable, Equatable {
 
 public enum HallstatDefaults {
     public static let currentLocationId = "current"
+    public static let maxVisibleSlots = 5
     public static let defaultPowerwallHost = "192.168.0.55"
     public static let defaultWallConnectorHost = "192.168.0.42"
     public static let defaultSubnetPrefix = "192.168.0"

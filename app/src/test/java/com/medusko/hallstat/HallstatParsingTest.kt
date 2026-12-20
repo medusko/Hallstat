@@ -1,7 +1,9 @@
 package com.medusko.hallstat
 
+import com.medusko.hallstat.data.HallstatPreferences
 import com.medusko.hallstat.data.PowerwallClient
 import com.medusko.hallstat.data.WeatherRepository
+import com.medusko.hallstat.model.AqiSeverity
 import com.medusko.hallstat.model.PowerwallActivityState
 import com.medusko.hallstat.model.PowerwallConnectionMode
 import com.medusko.hallstat.model.RefreshInterval
@@ -139,8 +141,27 @@ class HallstatParsingTest {
         assertEquals(3, parsed.hourlyRestOfDay.size)
         assertEquals("Now", parsed.hourlyRestOfDay.first().timeLabel)
         assertEquals("4 PM", parsed.hourlyRestOfDay[1].timeLabel)
+        assertEquals("16:00", parsed.hourlyRestOfDay[1].formattedTime(true))
         assertEquals("7:21 AM", parsed.sunrise)
-        assertEquals(2, parsed.dailyForecast.size)
+        assertEquals("07:21", parsed.formattedSunrise(true))
+        assertEquals("16:54", parsed.formattedSunset(true))
+        assertEquals(1, parsed.dailyForecast.size)
+        assertEquals("Sun", parsed.dailyForecast.first().dayLabel)
+    }
+
+    @Test
+    fun aqiSeverityAndFontScaleSnap() {
+        assertEquals(AqiSeverity.GOOD, AqiSeverity.fromUsAqi(42))
+        assertEquals(AqiSeverity.MODERATE, AqiSeverity.fromUsAqi(72))
+        assertEquals(AqiSeverity.SENSITIVE, AqiSeverity.fromUsAqi(125))
+        assertEquals(AqiSeverity.UNHEALTHY, AqiSeverity.fromUsAqi(175))
+        assertEquals(AqiSeverity.VERY_UNHEALTHY, AqiSeverity.fromUsAqi(250))
+        assertEquals(AqiSeverity.HAZARDOUS, AqiSeverity.fromUsAqi(350))
+
+        assertEquals(100, HallstatPreferences.snapFontScale(90))
+        assertEquals(125, HallstatPreferences.snapFontScale(124))
+        assertEquals(150, HallstatPreferences.snapFontScale(155))
+        assertEquals(200, HallstatPreferences.snapFontScale(220))
     }
 
     @Test

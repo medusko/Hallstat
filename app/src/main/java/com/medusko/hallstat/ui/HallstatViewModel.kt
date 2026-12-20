@@ -51,6 +51,9 @@ data class HallstatUiState(
     val tempUnit: TempUnit = TempUnit.FAHRENHEIT,
     val isPortraitMode: Boolean = false,
     val isFullScreenMode: Boolean = false,
+    val use24HourTime: Boolean = false,
+    val hideCurrentLocation: Boolean = false,
+    val fontScalePercent: Int = 100,
     val showFullScreenDrawer: Boolean = false,
     val showHazardsDialog: Boolean = false,
     val refreshInterval: RefreshInterval = RefreshInterval.ONE_MINUTE,
@@ -85,6 +88,9 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             tempUnit = prefs.tempUnit,
             isPortraitMode = prefs.isPortraitMode,
             isFullScreenMode = prefs.isFullScreenMode,
+            use24HourTime = prefs.use24HourTime,
+            hideCurrentLocation = prefs.hideCurrentLocation,
+            fontScalePercent = prefs.fontScalePercent,
             refreshInterval = prefs.refreshInterval,
             metricToggles = prefs.metricToggles,
             allowIpLocationFallback = prefs.allowIpLocationFallback,
@@ -152,18 +158,28 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun refreshWeatherInternal() {
-        val currentBefore = _uiState.value.locations.firstOrNull { it.isCurrentLocation }
-        val resolvedCurrent = weatherRepo.resolveCurrentLocation(
-            hasLocationPermission = hasLocationPermission,
-            allowIpFallback = _uiState.value.allowIpLocationFallback,
-            previousFallback = currentBefore
-        )
-
-        val updatedLocations = _uiState.value.locations.map { slot ->
-            if (slot.isCurrentLocation) resolvedCurrent else slot
+        val currentState = _uiState.value
+        val updatedLocations = if (!currentState.hideCurrentLocation) {
+            val currentBefore = currentState.locations.firstOrNull { it.isCurrentLocation }
+            val resolvedCurrent = weatherRepo.resolveCurrentLocation(
+                hasLocationPermission = hasLocationPermission,
+                allowIpFallback = currentState.allowIpLocationFallback,
+                previousFallback = currentBefore
+            )
+            val customs = currentState.locations.filterNot { it.isCurrentLocation }.take(HallstatDefaults.MAX_VISIBLE_SLOTS - 1)
+            listOf(resolvedCurrent) + customs
+        } else {
+            currentState.locations.filterNot { it.isCurrentLocation }.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
         }
         prefs.saveLocationsOrder(updatedLocations)
-        _uiState.update { it.copy(locations = updatedLocations) }
+        _uiState.update { state ->
+            val validSelected = if (updatedLocations.any { it.id == state.selectedLocationId }) {
+                state.selectedLocationId
+            } else {
+                updatedLocations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+            }
+            state.copy(locations = updatedLocations, selectedLocationId = validSelected)
+        }
 
         val provider = _uiState.value.weatherProvider
         val fetched = coroutineScope {
@@ -207,7 +223,8 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
 
     fun selectLocation(locationId: String) {
         _uiState.update { it.copy(selectedLocationId = locationId) }
-        if (locationId == HallstatDefaults.CURRENT_LOCATION_ID) {
+        val homeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+        if (locationId == homeId) {
             cancelIdleTimer()
         } else {
             resetIdleTimer()
@@ -243,14 +260,27 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     fun moveLocation(fromIndex: Int, toIndex: Int) {
         val current = _uiState.value.locations.toMutableList()
         if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        if (current[fromIndex].isCurrentLocation) return
+        val hasPinnedCurrent = current.firstOrNull()?.isCurrentLocation == true
+        val minTarget = if (hasPinnedCurrent) 1 else 0
+        val clampedTo = toIndex.coerceIn(minTarget, current.lastIndex)
+        if (clampedTo == fromIndex) return
         val item = current.removeAt(fromIndex)
-        current.add(toIndex, item)
-        prefs.saveLocationsOrder(current)
-        _uiState.update { it.copy(locations = current) }
+        current.add(clampedTo, item)
+        val normalized = if (hasPinnedCurrent) {
+            val currentSlot = current.firstOrNull { it.isCurrentLocation }
+            val customs = current.filterNot { it.isCurrentLocation }
+            if (currentSlot != null) listOf(currentSlot) + customs else customs
+        } else {
+            current
+        }
+        prefs.saveLocationsOrder(normalized)
+        _uiState.update { it.copy(locations = normalized) }
     }
 
     fun recordUserInteractionOnCustomLocation() {
-        if (_uiState.value.selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID) {
+        val homeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+        if (_uiState.value.selectedLocationId != homeId) {
             resetIdleTimer()
         }
     }
@@ -258,7 +288,8 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     private fun resetIdleTimer() {
         idleTimerJob?.cancel()
         val configured = _uiState.value.idleReturnConfiguredSeconds
-        if (configured <= 0 || _uiState.value.selectedLocationId == HallstatDefaults.CURRENT_LOCATION_ID) {
+        val homeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+        if (configured <= 0 || _uiState.value.selectedLocationId == homeId) {
             _uiState.update { it.copy(idleSecondsRemaining = 0) }
             return
         }
@@ -270,10 +301,11 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 remaining -= 1
                 _uiState.update { it.copy(idleSecondsRemaining = remaining) }
             }
-            if (isActive && _uiState.value.selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID) {
+            val latestHomeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+            if (isActive && _uiState.value.selectedLocationId != latestHomeId) {
                 _uiState.update {
                     it.copy(
-                        selectedLocationId = HallstatDefaults.CURRENT_LOCATION_ID,
+                        selectedLocationId = latestHomeId,
                         idleSecondsRemaining = 0
                     )
                 }
@@ -316,6 +348,49 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     fun setPortraitMode(portrait: Boolean) {
         prefs.isPortraitMode = portrait
         _uiState.update { it.copy(isPortraitMode = portrait) }
+    }
+
+    fun setUse24HourTime(enabled: Boolean) {
+        prefs.use24HourTime = enabled
+        _uiState.update { it.copy(use24HourTime = enabled) }
+    }
+
+    fun setFontScalePercent(percent: Int) {
+        val snapped = HallstatPreferences.snapFontScale(percent)
+        prefs.fontScalePercent = snapped
+        _uiState.update { it.copy(fontScalePercent = snapped) }
+    }
+
+    fun setHideCurrentLocation(hide: Boolean) {
+        prefs.hideCurrentLocation = hide
+        val existing = _uiState.value.locations
+        val customs = existing.filterNot { it.isCurrentLocation }
+        val updated = if (hide) {
+            if (customs.isNotEmpty()) {
+                customs.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
+            } else {
+                HallstatDefaults.defaultLocations.filterNot { it.isCurrentLocation }.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
+            }
+        } else {
+            val currentSlot = existing.firstOrNull { it.isCurrentLocation } ?: HallstatDefaults.defaultLocations.first()
+            listOf(currentSlot) + customs.take(HallstatDefaults.MAX_VISIBLE_SLOTS - 1)
+        }
+        prefs.saveLocationsOrder(updated)
+        val nextSelected = if (updated.any { it.id == _uiState.value.selectedLocationId }) {
+            _uiState.value.selectedLocationId
+        } else {
+            updated.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+        }
+        _uiState.update {
+            it.copy(
+                hideCurrentLocation = hide,
+                locations = updated,
+                selectedLocationId = nextSelected
+            )
+        }
+        if (!hide) {
+            refreshAllWeather()
+        }
     }
 
     fun setRefreshInterval(interval: RefreshInterval) {
@@ -403,7 +478,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
 
     fun addCustomLocation(city: GeocodedCity) {
         val existing = _uiState.value.locations
-        if (existing.size >= 8) return
+        if (existing.size >= HallstatDefaults.MAX_VISIBLE_SLOTS) return
         val newId = "custom_${System.currentTimeMillis()}"
         val newSlot = LocationSlot(
             id = newId,
@@ -431,12 +506,14 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun removeCustomLocation(locationId: String) {
-        if (locationId == HallstatDefaults.CURRENT_LOCATION_ID) return
-        val updated = _uiState.value.locations.filterNot { it.id == locationId }
+        val existing = _uiState.value.locations
+        val target = existing.firstOrNull { it.id == locationId } ?: return
+        if (target.isCurrentLocation) return
+        val updated = existing.filterNot { it.id == locationId }
         if (updated.isEmpty()) return
         prefs.saveLocationsOrder(updated)
         val nextSelected = if (_uiState.value.selectedLocationId == locationId) {
-            HallstatDefaults.CURRENT_LOCATION_ID
+            updated.first().id
         } else {
             _uiState.value.selectedLocationId
         }
@@ -447,7 +524,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 weatherById = it.weatherById - locationId
             )
         }
-        if (nextSelected == HallstatDefaults.CURRENT_LOCATION_ID) {
+        if (nextSelected == updated.first().id) {
             cancelIdleTimer()
         }
     }

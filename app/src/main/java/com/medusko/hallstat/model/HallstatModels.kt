@@ -1,5 +1,8 @@
 package com.medusko.hallstat.model
 
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class ThemeMode(val label: String) {
@@ -103,8 +106,21 @@ data class HourlyForecastItem(
     val weatherCode: Int,
     val condition: String,
     val precipProbPercent: Int,
-    val isNow: Boolean
-)
+    val isNow: Boolean,
+    val isoTimestamp: String = ""
+) {
+    fun formattedTime(use24Hour: Boolean): String {
+        if (isNow) return "Now"
+        if (isoTimestamp.isBlank()) return timeLabel
+        return try {
+            val dt = LocalDateTime.parse(isoTimestamp)
+            val pattern = if (use24Hour) "HH:00" else "h a"
+            dt.format(DateTimeFormatter.ofPattern(pattern, Locale.US))
+        } catch (_: Exception) {
+            timeLabel
+        }
+    }
+}
 
 data class DailyForecastItem(
     val dayLabel: String,
@@ -134,12 +150,35 @@ data class WeatherHazard(
     val source: String
 )
 
+enum class AqiSeverity(val label: String, val darkHex: Long, val lightHex: Long) {
+    GOOD("Good", 0xFF10B981, 0xFF059669),
+    MODERATE("Moderate", 0xFFF59E0B, 0xFFD97706),
+    SENSITIVE("Sensitive", 0xFFF97316, 0xFFEA580C),
+    UNHEALTHY("Unhealthy", 0xFFEF4444, 0xFFDC2626),
+    VERY_UNHEALTHY("Very Unhealthy", 0xFFE11D48, 0xFFB91C1C),
+    HAZARDOUS("Hazardous", 0xFF9F1239, 0xFF7F1D1D);
+
+    companion object {
+        fun fromUsAqi(aqi: Int): AqiSeverity = when {
+            aqi <= 50 -> GOOD
+            aqi <= 100 -> MODERATE
+            aqi <= 150 -> SENSITIVE
+            aqi <= 200 -> UNHEALTHY
+            aqi <= 300 -> VERY_UNHEALTHY
+            else -> HAZARDOUS
+        }
+    }
+}
+
 data class AirQualitySnapshot(
     val usAqi: Int,
     val pm25: Double,
     val pm10: Double,
     val categoryLabel: String
-)
+) {
+    val severity: AqiSeverity
+        get() = AqiSeverity.fromUsAqi(usAqi)
+}
 
 data class LocationWeather(
     val locationId: String,
@@ -162,8 +201,24 @@ data class LocationWeather(
     val dailyForecast: List<DailyForecastItem>,
     val hazards: List<WeatherHazard> = emptyList(),
     val airQuality: AirQualitySnapshot? = null,
-    val isError: Boolean = false
-)
+    val isError: Boolean = false,
+    val sunriseIso: String = "",
+    val sunsetIso: String = ""
+) {
+    fun formattedSunrise(use24Hour: Boolean): String = formatClockFromIso(sunriseIso, sunrise, use24Hour)
+    fun formattedSunset(use24Hour: Boolean): String = formatClockFromIso(sunsetIso, sunset, use24Hour)
+
+    private fun formatClockFromIso(iso: String, fallback: String, use24Hour: Boolean): String {
+        if (iso.isBlank()) return fallback
+        return try {
+            val dt = LocalDateTime.parse(iso)
+            val pattern = if (use24Hour) "HH:mm" else "h:mm a"
+            dt.format(DateTimeFormatter.ofPattern(pattern, Locale.US))
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+}
 
 data class WallConnectorStats(
     val isEnabled: Boolean = true,
@@ -211,6 +266,7 @@ data class PowerwallConfig(
 
 object HallstatDefaults {
     const val CURRENT_LOCATION_ID = "current"
+    const val MAX_VISIBLE_SLOTS = 5
     const val DEFAULT_POWERWALL_HOST = "192.168.0.55"
     const val DEFAULT_WALL_CONNECTOR_HOST = "192.168.0.42"
     const val DEFAULT_SUBNET_PREFIX = "192.168.0"

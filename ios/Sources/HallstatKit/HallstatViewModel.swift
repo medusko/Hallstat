@@ -16,6 +16,9 @@ public final class HallstatViewModel: ObservableObject {
     @Published public var metricToggles: WeatherMetricToggles
     @Published public var isFullScreenMode: Bool
     @Published public var isPortraitOverride: Bool
+    @Published public var use24HourTime: Bool
+    @Published public var hideCurrentLocation: Bool
+    @Published public var fontScalePercent: Int
     @Published public var allowIpFallback: Bool
     @Published public var idleReturnSeconds: Int
 
@@ -50,6 +53,9 @@ public final class HallstatViewModel: ObservableObject {
         self.metricToggles = store.metricToggles
         self.isFullScreenMode = store.isFullScreenMode
         self.isPortraitOverride = store.isPortraitOverride
+        self.use24HourTime = store.use24HourTime
+        self.hideCurrentLocation = store.hideCurrentLocation
+        self.fontScalePercent = store.fontScalePercent
         self.allowIpFallback = store.allowIpFallback
         self.idleReturnSeconds = store.idleReturnSeconds
     }
@@ -78,10 +84,13 @@ public final class HallstatViewModel: ObservableObject {
 
     public func refreshAll() async {
         isRefreshing = true
-        let currentFallback = locations.first(where: { $0.isCurrentLocation }) ?? HallstatDefaults.defaultLocations[0]
-        let resolvedCurrent = await client.resolveCurrentLocation(allowIpFallback: allowIpFallback, fallback: currentFallback)
-        locations = locations.map { $0.isCurrentLocation ? resolvedCurrent : $0 }
-        store.saveLocations(locations)
+        if !hideCurrentLocation {
+            let currentFallback = locations.first(where: { $0.isCurrentLocation }) ?? HallstatDefaults.defaultLocations[0]
+            let resolvedCurrent = await client.resolveCurrentLocation(allowIpFallback: allowIpFallback, fallback: currentFallback)
+            let customs = locations.filter { !$0.isCurrentLocation }.prefix(HallstatDefaults.maxVisibleSlots - 1)
+            locations = [resolvedCurrent] + Array(customs)
+            store.saveLocations(locations)
+        }
 
         let locs = locations
         await withTaskGroup(of: (String, LocationWeather?).self) { group in
@@ -118,12 +127,41 @@ public final class HallstatViewModel: ObservableObject {
     }
 
     public func moveLocations(fromOffsets: IndexSet, toOffset: Int) {
+        let hasPinnedCurrent = locations.first?.isCurrentLocation == true
+        if hasPinnedCurrent && (fromOffsets.contains(0) || toOffset == 0) {
+            return
+        }
         locations.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        if hasPinnedCurrent, let curIdx = locations.firstIndex(where: { $0.isCurrentLocation }), curIdx != 0 {
+            let cur = locations.remove(at: curIdx)
+            locations.insert(cur, at: 0)
+        }
         store.saveLocations(locations)
     }
 
+    public func setHideCurrentLocation(_ hide: Bool) {
+        hideCurrentLocation = hide
+        store.hideCurrentLocation = hide
+        let customs = locations.filter { !$0.isCurrentLocation }
+        if hide {
+            locations = customs.isEmpty
+                ? Array(HallstatDefaults.defaultLocations.filter { !$0.isCurrentLocation }.prefix(HallstatDefaults.maxVisibleSlots))
+                : Array(customs.prefix(HallstatDefaults.maxVisibleSlots))
+        } else {
+            let cur = locations.first(where: { $0.isCurrentLocation }) ?? HallstatDefaults.defaultLocations[0]
+            locations = [cur] + Array(customs.prefix(HallstatDefaults.maxVisibleSlots - 1))
+        }
+        if !locations.contains(where: { $0.id == selectedLocationId }), let first = locations.first {
+            selectedLocationId = first.id
+        }
+        store.saveLocations(locations)
+        if !hide {
+            Task { await refreshAll() }
+        }
+    }
+
     public func addCity(_ city: GeocodedCity) {
-        guard locations.count < 8 else { return }
+        guard locations.count < HallstatDefaults.maxVisibleSlots else { return }
         let newSlot = LocationSlot(
             id: "custom_\(Int(Date().timeIntervalSince1970 * 1000))",
             isCurrentLocation: false,
@@ -191,6 +229,9 @@ public final class HallstatViewModel: ObservableObject {
         store.metricToggles = metricToggles
         store.isFullScreenMode = isFullScreenMode
         store.isPortraitOverride = isPortraitOverride
+        store.use24HourTime = use24HourTime
+        store.hideCurrentLocation = hideCurrentLocation
+        store.fontScalePercent = HallstatStore.snapFontScale(fontScalePercent)
         store.allowIpFallback = allowIpFallback
         store.idleReturnSeconds = idleReturnSeconds
     }

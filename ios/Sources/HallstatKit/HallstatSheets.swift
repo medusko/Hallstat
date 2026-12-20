@@ -48,9 +48,14 @@ struct HallstatSettingsSheet: View {
         List {
             Section("Add a City") {
                 TextField("Search Open-Meteo cities", text: $searchQuery)
+                    .disabled(viewModel.locations.count >= HallstatDefaults.maxVisibleSlots)
                     .onChange(of: searchQuery) { _, newValue in
                         Task { await viewModel.searchCities(newValue) }
                     }
+                Toggle("Remove Current Location (5 custom cities)", isOn: Binding(
+                    get: { viewModel.hideCurrentLocation },
+                    set: { viewModel.setHideCurrentLocation($0) }
+                ))
                 ForEach(viewModel.citySearchResults) { city in
                     Button {
                         viewModel.addCity(city)
@@ -130,7 +135,20 @@ struct HallstatSettingsSheet: View {
                     }
                 }
                 Toggle("Full Screen Mode", isOn: $viewModel.isFullScreenMode)
+                Toggle("24-Hour Clock", isOn: $viewModel.use24HourTime)
                 Toggle("Portrait Layout", isOn: $viewModel.isPortraitOverride)
+                VStack(alignment: .leading) {
+                    Text("Font Size Scale: \(viewModel.fontScalePercent)%")
+                        .font(.subheadline)
+                    Slider(
+                        value: Binding(
+                            get: { Double(viewModel.fontScalePercent) },
+                            set: { viewModel.fontScalePercent = HallstatStore.snapFontScale(Int($0.rounded())) }
+                        ),
+                        in: 100...200,
+                        step: 25
+                    )
+                }
                 Picker("Units", selection: $viewModel.tempUnit) {
                     ForEach(TempUnit.allCases) { unit in
                         Text(unit.symbol).tag(unit)
@@ -146,6 +164,8 @@ struct HallstatSettingsSheet: View {
         }
         .onChange(of: viewModel.metricToggles) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.isFullScreenMode) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.use24HourTime) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.fontScalePercent) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.isPortraitOverride) { _, _ in viewModel.persistDisplayPrefs() }
     }
 
@@ -246,6 +266,7 @@ struct HallstatHazardsSheet: View {
                             Spacer()
                             Text("AQI \(aqi.usAqi)")
                                 .font(.title3.bold())
+                                .foregroundColor(Color(hex: aqi.severity.darkHex))
                         }
                     }
                 }
@@ -318,7 +339,7 @@ struct HallstatInfoSheet: View {
                     Link("privacy@medusko.com", destination: URL(string: "mailto:privacy@medusko.com")!)
                 }
             }
-            .navigationTitle("Information")
+            .navigationTitle("About")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Close") { dismiss() }

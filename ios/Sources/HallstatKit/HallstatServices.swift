@@ -73,7 +73,8 @@ public enum HallstatWeatherParser {
                         weatherCode: code,
                         condition: WmoWeatherCodes.shortLabel(for: code),
                         precipProbPercent: precip,
-                        isNow: isNow
+                        isNow: isNow,
+                        isoTimestamp: hourlyTimes[i]
                     )
                 )
             }
@@ -81,22 +82,24 @@ public enum HallstatWeatherParser {
 
         var dailyItems: [DailyForecastItem] = []
         let dayCount = min(7, dailyTimes.count)
-        for i in 0..<dayCount {
-            let code = i < dailyCodes.count ? dailyCodes[i] : weatherCode
-            let lo = i < dailyMin.count ? dailyMin[i] : tempF - 5
-            let hi = i < dailyMax.count ? dailyMax[i] : tempF + 5
-            let precip = i < dailyPrecip.count ? dailyPrecip[i] : 0
-            dailyItems.append(
-                DailyForecastItem(
-                    dayLabel: i == 0 ? "Today" : formatDay(dailyTimes[i]),
-                    dateLabel: dailyTimes[i],
-                    weatherCode: code,
-                    condition: WmoWeatherCodes.shortLabel(for: code),
-                    lowF: lo,
-                    highF: hi,
-                    precipProbPercent: precip
+        if dayCount > 1 {
+            for i in 1..<dayCount {
+                let code = i < dailyCodes.count ? dailyCodes[i] : weatherCode
+                let lo = i < dailyMin.count ? dailyMin[i] : tempF - 5
+                let hi = i < dailyMax.count ? dailyMax[i] : tempF + 5
+                let precip = i < dailyPrecip.count ? dailyPrecip[i] : 0
+                dailyItems.append(
+                    DailyForecastItem(
+                        dayLabel: formatDay(dailyTimes[i]),
+                        dateLabel: dailyTimes[i],
+                        weatherCode: code,
+                        condition: WmoWeatherCodes.shortLabel(for: code),
+                        lowF: lo,
+                        highF: hi,
+                        precipProbPercent: precip
+                    )
                 )
-            )
+            }
         }
 
         return LocationWeather(
@@ -113,6 +116,8 @@ public enum HallstatWeatherParser {
             conditionLabel: WmoWeatherCodes.label(for: weatherCode),
             sunrise: formatTime(dailySunrise.first ?? ""),
             sunset: formatTime(dailySunset.first ?? ""),
+            sunriseIso: dailySunrise.first ?? "",
+            sunsetIso: dailySunset.first ?? "",
             hourlyRestOfDay: hourlyItems,
             dailyForecast: dailyItems,
             hazards: [],
@@ -310,7 +315,7 @@ public enum HallstatEnergyParser {
         let charging = connected && (closed || powerKw > 0.05)
         let status: String = {
             if charging { return "Charging (\(Int(amps.rounded()))A)" }
-            if connected { return "Plugged In (Idle)" }
+            if connected { return "Plugged In" }
             return "Unplugged"
         }()
         return WallConnectorStats(
@@ -450,7 +455,7 @@ public final class HallstatNetworkClient {
 
     public func fetchWeather(for slot: LocationSlot) async -> LocationWeather? {
         let urlStr = String(
-            format: "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7",
+            format: "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8",
             slot.latitude,
             slot.longitude
         )
@@ -508,24 +513,33 @@ public final class HallstatNetworkClient {
                 return offlineStats(mode: .localGateway, source: "Not configured", msg: "Enter Powerwall Gateway IP in Settings.")
             }
             var token = store.cachedGatewayToken
+            var loginStatus = 0
             if token.isEmpty && !config.gatewayPassword.isEmpty,
                let loginUrl = URL(string: "https://\(host)/api/login/Basic") {
-                var req = URLRequest(url: loginUrl)
-                req.httpMethod = "POST"
-                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                let body: [String: Any] = [
-                    "username": "customer",
-                    "password": config.gatewayPassword,
-                    "email": config.gatewayEmail.isEmpty ? "owner@local.lan" : config.gatewayEmail,
-                    "force_sm_off": false
-                ]
-                req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-                if let (lData, lResp) = try? await lanSession.data(for: req),
-                   (200...299).contains((lResp as? HTTPURLResponse)?.statusCode ?? 0),
-                   let lObj = try? JSONSerialization.jsonObject(with: lData) as? [String: Any],
-                   let newToken = lObj["token"] as? String {
-                    token = newToken
-                    store.cachedGatewayToken = newToken
+                let trimmed = config.gatewayPassword.trimmingCharacters(in: .whitespacesAndNewlines)
+                let candidates = trimmed.count > 5 ? [trimmed, String(trimmed.suffix(5))] : [trimmed]
+                for cand in candidates {
+                    var req = URLRequest(url: loginUrl)
+                    req.httpMethod = "POST"
+                    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    let body: [String: Any] = [
+                        "username": "customer",
+                        "password": cand,
+                        "email": config.gatewayEmail.isEmpty ? "owner@local.lan" : config.gatewayEmail,
+                        "force_sm_off": false
+                    ]
+                    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+                    if let (lData, lResp) = try? await lanSession.data(for: req) {
+                        loginStatus = (lResp as? HTTPURLResponse)?.statusCode ?? 0
+                        if (200...299).contains(loginStatus),
+                           let lObj = try? JSONSerialization.jsonObject(with: lData) as? [String: Any],
+                           let newToken = lObj["token"] as? String, !newToken.isEmpty {
+                            token = newToken
+                            store.cachedGatewayToken = newToken
+                            break
+                        }
+                        if loginStatus != 401 { break }
+                    }
                 }
             }
             guard let soeUrl = URL(string: "https://\(host)/api/system_status/soe"),
@@ -537,10 +551,27 @@ public final class HallstatNetworkClient {
             if !token.isEmpty {
                 sReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                 aReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                sReq.setValue("AuthCookie=\(token)", forHTTPHeaderField: "Cookie")
+                aReq.setValue("AuthCookie=\(token)", forHTTPHeaderField: "Cookie")
             }
-            guard let (sData, sResp) = try? await lanSession.data(for: sReq),
-                  (sResp as? HTTPURLResponse)?.statusCode == 200,
-                  let (aData, aResp) = try? await lanSession.data(for: aReq),
+            guard let (sData, sResp) = try? await lanSession.data(for: sReq) else {
+                return offlineStats(mode: .localGateway, source: host, msg: "No HTTPS response from \(host):443.")
+            }
+            let sCode = (sResp as? HTTPURLResponse)?.statusCode ?? 0
+            if sCode != 200 {
+                let diag: String
+                if config.gatewayPassword.isEmpty && (sCode == 401 || sCode == 403) {
+                    diag = "Gateway \(host) is online (HTTP \(sCode)); enter last 5 chars of leader Powerwall 3 QR sticker."
+                } else if loginStatus == 401 {
+                    diag = "Gateway \(host) rejected password (HTTP 401). Check last 5 chars of internal QR sticker and test both LAN IPs."
+                } else if sCode == 403 && !token.isEmpty {
+                    diag = "Powerwall 3 at \(host) blocks home-LAN REST reads (HTTP 403). Use pypowerwall v1r Proxy mode."
+                } else {
+                    diag = "Gateway \(host) returned HTTP \(sCode)."
+                }
+                return offlineStats(mode: .localGateway, source: host, msg: diag)
+            }
+            guard let (aData, aResp) = try? await lanSession.data(for: aReq),
                   (aResp as? HTTPURLResponse)?.statusCode == 200,
                   let parsed = HallstatEnergyParser.parsePowerwall(
                     soeData: sData,
@@ -548,7 +579,7 @@ public final class HallstatNetworkClient {
                     mode: .localGateway,
                     sourceLabel: "Gateway \(host)"
                   ) else {
-                return offlineStats(mode: .localGateway, source: host, msg: "Unable to reach Powerwall at \(host).")
+                return offlineStats(mode: .localGateway, source: host, msg: "Unable to parse Powerwall data from \(host).")
             }
             return parsed
         }

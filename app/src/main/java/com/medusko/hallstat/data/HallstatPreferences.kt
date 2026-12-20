@@ -68,6 +68,24 @@ class HallstatPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_FULL_SCREEN_MODE, value).apply()
         }
 
+    var use24HourTime: Boolean
+        get() = prefs.getBoolean(KEY_USE_24_HOUR_TIME, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_USE_24_HOUR_TIME, value).apply()
+        }
+
+    var hideCurrentLocation: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_CURRENT_LOCATION, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_HIDE_CURRENT_LOCATION, value).apply()
+        }
+
+    var fontScalePercent: Int
+        get() = snapFontScale(prefs.getInt(KEY_FONT_SCALE_PERCENT, 100))
+        set(value) {
+            prefs.edit().putInt(KEY_FONT_SCALE_PERCENT, snapFontScale(value)).apply()
+        }
+
     var refreshInterval: RefreshInterval
         get() {
             val raw = prefs.getString(KEY_REFRESH_INTERVAL, RefreshInterval.ONE_MINUTE.name)
@@ -120,6 +138,7 @@ class HallstatPreferences(context: Context) {
 
     fun loadLocations(): List<LocationSlot> {
         val defaults = HallstatDefaults.defaultLocations
+        val hideCurrent = hideCurrentLocation
         val rawOrdered = prefs.getString(KEY_ORDERED_LOCATIONS, null)
         if (!rawOrdered.isNullOrBlank()) {
             try {
@@ -141,13 +160,30 @@ class HallstatPreferences(context: Context) {
                     )
                 }
                 if (parsed.isNotEmpty()) {
-                    val hasCurrent = parsed.any { it.isCurrentLocation }
-                    return if (hasCurrent) parsed else listOf(defaults.first()) + parsed
+                    return normalizeLocationsList(parsed, hideCurrent, defaults)
                 }
             } catch (_: Exception) {
             }
         }
-        return defaults
+        return normalizeLocationsList(defaults, hideCurrent, defaults)
+    }
+
+    private fun normalizeLocationsList(
+        raw: List<LocationSlot>,
+        hideCurrent: Boolean,
+        defaults: List<LocationSlot>
+    ): List<LocationSlot> {
+        val customs = raw.filterNot { it.isCurrentLocation }
+        return if (hideCurrent) {
+            if (customs.isNotEmpty()) {
+                customs.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
+            } else {
+                defaults.filterNot { it.isCurrentLocation }.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
+            }
+        } else {
+            val current = raw.firstOrNull { it.isCurrentLocation } ?: defaults.first()
+            listOf(current) + customs.take(HallstatDefaults.MAX_VISIBLE_SLOTS - 1)
+        }
     }
 
     fun saveLocationsOrder(locations: List<LocationSlot>) {
@@ -212,6 +248,9 @@ class HallstatPreferences(context: Context) {
         private const val KEY_TEMP_UNIT = "temp_unit"
         private const val KEY_PORTRAIT_MODE = "portrait_mode"
         private const val KEY_FULL_SCREEN_MODE = "full_screen_mode"
+        private const val KEY_USE_24_HOUR_TIME = "use_24_hour_time"
+        private const val KEY_HIDE_CURRENT_LOCATION = "hide_current_location"
+        private const val KEY_FONT_SCALE_PERCENT = "font_scale_percent"
         private const val KEY_REFRESH_INTERVAL = "refresh_interval"
         private const val KEY_WEATHER_PROVIDER = "weather_provider"
         private const val KEY_IDLE_RETURN_SECONDS = "idle_return_seconds"
@@ -232,5 +271,10 @@ class HallstatPreferences(context: Context) {
         private const val KEY_SHOW_WALL_CHARGER = "show_wall_charger"
         private const val KEY_WALL_CONNECTOR_HOST = "wall_connector_host"
         const val DEFAULT_IDLE_RETURN_SECONDS = 60
+
+        fun snapFontScale(percent: Int): Int {
+            val snapped = ((percent + 12) / 25) * 25
+            return snapped.coerceIn(100, 200)
+        }
     }
 }
