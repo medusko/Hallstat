@@ -6,6 +6,7 @@
   const MIN_WEATHER_REFRESH_MS = 10 * 60 * 1000;
   const LOGIN_BACKOFF_MS = 5 * 60 * 1000;
   const IP_GEO_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+  const MAX_LOCATIONS = 20;
 
   const DEFAULT_LOCATIONS = [
     { id: "current", isCurrent: true, name: "Current Location", region: "Detecting...", latitude: 37.7749, longitude: -122.4194 },
@@ -42,10 +43,10 @@
   function normalizeLocations(raw, hideCurrent) {
     const customs = (Array.isArray(raw) ? raw : []).filter((l) => !l.isCurrent);
     if (hideCurrent) {
-      return customs.length > 0 ? customs.slice(0, 5) : structuredClone(DEFAULT_LOCATIONS.filter((l) => !l.isCurrent)).slice(0, 5);
+      return customs.length > 0 ? customs.slice(0, MAX_LOCATIONS) : structuredClone(DEFAULT_LOCATIONS.filter((l) => !l.isCurrent)).slice(0, MAX_LOCATIONS);
     }
     const cur = (Array.isArray(raw) ? raw : []).find((l) => l.isCurrent) || structuredClone(DEFAULT_LOCATIONS[0]);
-    return [cur, ...customs.slice(0, 4)];
+    return [cur, ...customs.slice(0, MAX_LOCATIONS - 1)];
   }
 
   function aqiMeta(v) {
@@ -468,8 +469,8 @@
           severity: sevRaw.includes("extreme") || sevRaw.includes("severe") ? "severe" : "advisory",
           severityLabel: p.severity || "Advisory",
           headline: p.headline || p.event || "Active alert",
-          description: (p.description || "").slice(0, 420),
-          instruction: (p.instruction || "").slice(0, 320),
+          description: (p.description || "").slice(0, 2400),
+          instruction: (p.instruction || "").slice(0, 1200),
           source: "NOAA / NWS"
         });
       });
@@ -820,6 +821,7 @@
     }
     document.getElementById("btnUnit").textContent = `°${state.settings.unit}`;
     document.getElementById("drawerTrigger").classList.toggle("hidden", !state.settings.fullScreen);
+    document.getElementById("fsRefreshBtn").classList.toggle("hidden", !state.settings.fullScreen);
     document.getElementById("embeddedClockRow").classList.toggle("hidden", !state.settings.fullScreen);
     document.getElementById("btnEditLocations").classList.toggle("hidden", Boolean(state.settings.fullScreen));
     document.getElementById("btnPowerwallSetup").classList.toggle("hidden", Boolean(state.settings.fullScreen));
@@ -830,6 +832,10 @@
   function setDrawerOpen(open) {
     document.getElementById("drawerBackdrop").classList.toggle("hidden", !open);
     document.getElementById("controlDrawer").classList.toggle("hidden", !open);
+    if (state.settings.fullScreen) {
+      document.getElementById("drawerTrigger").classList.toggle("hidden", open);
+      document.getElementById("fsRefreshBtn").classList.toggle("hidden", open);
+    }
   }
 
   function renderLocations() {
@@ -1064,6 +1070,14 @@
   function renderSettingsLocations() {
     const wrap = document.getElementById("settingsLocationsList");
     wrap.innerHTML = "";
+    const labelEl = document.getElementById("citySearchLabel");
+    if (labelEl) {
+      labelEl.textContent = `Add a City (${state.settings.locations.length}/${MAX_LOCATIONS} slots used)`;
+    }
+    const inputEl = document.getElementById("citySearchInput");
+    if (inputEl) {
+      inputEl.disabled = state.settings.locations.length >= MAX_LOCATIONS;
+    }
     state.settings.locations.forEach((slot, idx) => {
       const row = document.createElement("div");
       row.className = "settings-loc-row";
@@ -1144,7 +1158,7 @@
           row.className = "search-result-item";
           row.innerHTML = `<div><strong>${escapeHtml(city.name)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(region)}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">+ Add</span>`;
           row.addEventListener("click", async () => {
-            if (state.settings.locations.length >= 5) return;
+            if (state.settings.locations.length >= MAX_LOCATIONS) return;
             const newId = `custom_${Date.now()}`;
             const newSlot = { id: newId, isCurrent: false, name: city.name, region, latitude: city.latitude, longitude: city.longitude };
             state.settings.locations.push(newSlot);
@@ -1236,6 +1250,7 @@
   document.getElementById("btnFlip").addEventListener("click", toggleLayout);
   document.getElementById("btnTheme").addEventListener("click", toggleTheme);
   document.getElementById("btnRefresh").addEventListener("click", () => refreshAll(true));
+  document.getElementById("fsRefreshBtn").addEventListener("click", () => refreshAll(true));
   document.getElementById("btnFullScreen").addEventListener("click", toggleFull);
 
   document.getElementById("drawerTrigger").addEventListener("click", () => setDrawerOpen(true));

@@ -304,21 +304,51 @@ fun HallstatScreen(
                             .padding(top = 8.dp, end = 10.dp)
                     ) {
                         if (!state.showFullScreenDrawer) {
-                            Surface(
-                                shape = RoundedCornerShape(9.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clickable { onSetDrawerOpen(true) }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Menu,
-                                        contentDescription = "Open controls drawer",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clickable { onRefreshAll() }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (state.isRefreshing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(15.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = "Refresh dashboard",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clickable { onSetDrawerOpen(true) }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Menu,
+                                            contentDescription = "Open controls drawer",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -596,10 +626,10 @@ private fun CompactLocationsStrip(
         ) {
             Text(
                 text = "LOCATIONS",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.8.sp,
-                color = MaterialTheme.colorScheme.primary
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (!hideEditButton) {
                 LighterHeaderPillButton(
@@ -1079,10 +1109,10 @@ private fun LocationsPillar(
         ) {
             Text(
                 text = "LOCATIONS",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.8.sp,
-                color = MaterialTheme.colorScheme.primary
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (!hideEditButton) {
                 LighterHeaderPillButton(
@@ -1097,7 +1127,7 @@ private fun LocationsPillar(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val spacing = 6.dp
             val spacingPx = with(density) { spacing.toPx() }
-            val slotCount = 5
+            val slotCount = locations.size.coerceIn(1, 5)
             val naturalHeight = (maxHeight - spacing * (slotCount - 1)) / slotCount.toFloat()
             val minHeight = (54f * textScale.coerceAtMost(1.5f)).dp
             val targetCardHeight = if (naturalHeight > minHeight) naturalHeight else minHeight
@@ -2017,16 +2047,16 @@ private fun PowerwallPillar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+                .padding(start = 2.dp, end = if (hideSetupButton && !isPortraitMode) 74.dp else 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = "POWERWALL",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.8.sp,
-                color = MaterialTheme.colorScheme.primary
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (!hideSetupButton) {
                 LighterHeaderPillButton(

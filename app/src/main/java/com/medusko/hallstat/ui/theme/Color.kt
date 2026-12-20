@@ -14,7 +14,7 @@ val DarkTextSecondary = Color(0xFF9EA3B2)
 val BlackBackground = Color(0xFF000000)
 val BlackSurface = Color(0xFF000000)
 val BlackSurfaceVariant = Color(0xFF0D1016)
-val BlackBorder = Color(0xFF222631)
+val BlackBorder = Color(0xFF384152)
 
 // Medusko Warm Cream / Linen Light Palette
 val LightBackground = Color(0xFFF6F1E8)

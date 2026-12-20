@@ -146,8 +146,8 @@ public enum HallstatWeatherParser {
                 event: event,
                 severity: sev,
                 headline: (props["headline"] as? String) ?? event,
-                description: String(((props["description"] as? String) ?? "").prefix(480)),
-                instruction: String(((props["instruction"] as? String) ?? "").prefix(360)),
+                description: String(((props["description"] as? String) ?? "").prefix(2400)),
+                instruction: String(((props["instruction"] as? String) ?? "").prefix(1200)),
                 expires: String(((props["expires"] as? String) ?? "Active").prefix(16)).replacingOccurrences(of: "T", with: " "),
                 source: "NOAA / NWS"
             )

@@ -181,6 +181,7 @@ class HallstatParsingTest {
         assertEquals("20°", TempUnit.CELSIUS.formatTemp(68.0))
         assertEquals("Clear Sky", WmoWeatherCodes.labelFor(0))
         assertEquals("Black", ThemeMode.BLACK.label)
+        assertEquals(20, com.medusko.hallstat.model.HallstatDefaults.MAX_VISIBLE_SLOTS)
     }
 
     @Test

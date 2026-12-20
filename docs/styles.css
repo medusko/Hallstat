@@ -24,7 +24,7 @@
   --bg: #000000;
   --surface: #000000;
   --surface-var: #0D1016;
-  --border: #222631;
+  --border: #384152;
   --text: #F1F3F8;
   --text-muted: #9EA3B2;
   --accent: #60A5FA;
@@ -170,8 +170,9 @@ html, body {
 .unit-btn { width: auto; padding: 0 9px; color: var(--accent); }
 .top-divider { width: 1px; height: 18px; background: var(--border); }
 
-/* Floating Drawer in Full Screen Mode */
-.drawer-trigger {
+/* Floating Refresh & Drawer in Full Screen Mode */
+.drawer-trigger,
+.fs-refresh-trigger {
   position: fixed;
   top: 10px;
   right: 12px;
@@ -188,6 +189,10 @@ html, body {
   z-index: 60;
   opacity: 0.9;
 }
+
+.fs-refresh-trigger { right: 52px; }
+.drawer-trigger:hover,
+.fs-refresh-trigger:hover { border-color: var(--accent); color: var(--accent); }
 
 .drawer-backdrop {
   position: fixed;
@@ -273,7 +278,12 @@ html, body {
   padding: 0 2px;
 }
 
+[data-fullscreen="true"][data-layout="landscape"] .pillar-right .pillar-header {
+  padding-right: 84px;
+}
+
 .section-label { font-size: 10.5px; font-weight: 900; letter-spacing: 0.08em; color: var(--accent); }
+.pillar-header .section-label { font-size: 9px; font-weight: 600; letter-spacing: 0.06em; color: var(--text-muted); }
 
 .header-pill-btn {
   border: 1px solid var(--pill-light-border);
@@ -626,11 +636,13 @@ html, body {
 .search-result-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; text-align: left; }
 .search-result-item:hover { border-color: var(--accent); }
 
-.hazard-card { padding: 11px 12px; border-radius: 10px; border: 1px solid rgba(251, 191, 36, 0.5); background: rgba(251, 191, 36, 0.10); display: flex; flex-direction: column; gap: 4px; }
+.hazard-card { padding: 13px 14px; border-radius: 11px; border: 1px solid rgba(251, 191, 36, 0.5); background: rgba(251, 191, 36, 0.10); display: flex; flex-direction: column; gap: 6px; }
 .hazard-card.severe { border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.10); }
 .hazard-card.clear { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.10); }
-.hazard-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 900; }
-.hazard-sev { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.05em; }
+.hazard-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 16px; font-weight: 900; }
+.hazard-sev { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+.hazard-card > strong { font-size: 14px; line-height: 1.4; }
+.hazard-card .helper-text { font-size: 13.5px; line-height: 1.55; }
 
 .btn-row { display: flex; gap: 8px; }
 .pw-tab-intro-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

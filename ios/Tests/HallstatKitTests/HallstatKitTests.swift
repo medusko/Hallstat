@@ -179,5 +179,6 @@ final class HallstatKitTests: XCTestCase {
         XCTAssertTrue(oledPalette.isBlack)
         XCTAssertEqual(oledPalette.background, .black)
         XCTAssertEqual(oledPalette.surface, .black)
+        XCTAssertEqual(HallstatDefaults.maxVisibleSlots, 20)
     }
 }

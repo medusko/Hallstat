@@ -277,7 +277,7 @@ data class PowerwallConfig(
 
 object HallstatDefaults {
     const val CURRENT_LOCATION_ID = "current"
-    const val MAX_VISIBLE_SLOTS = 5
+    const val MAX_VISIBLE_SLOTS = 20
     const val DEFAULT_POWERWALL_HOST = "192.168.0.55"
     const val DEFAULT_WALL_CONNECTOR_HOST = "192.168.0.42"
     const val DEFAULT_SUBNET_PREFIX = "192.168.0"

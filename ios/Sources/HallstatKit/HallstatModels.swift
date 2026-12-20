@@ -441,7 +441,7 @@ public struct DiscoveredTeslaDevice: Identifiable, Equatable {
 
 public enum HallstatDefaults {
     public static let currentLocationId = "current"
-    public static let maxVisibleSlots = 5
+    public static let maxVisibleSlots = 20
     public static let defaultPowerwallHost = "192.168.0.55"
     public static let defaultWallConnectorHost = "192.168.0.42"
     public static let defaultSubnetPrefix = "192.168.0"
