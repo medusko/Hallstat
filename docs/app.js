@@ -1,27 +1,43 @@
 (() => {
-  const STORAGE_KEY = "hallstat_web_settings_v1";
+  const STORAGE_KEY = "hallstat_web_settings_v2";
 
-  const DEFAULT_CUSTOM = [
-    { index: 1, name: "San Francisco", region: "California, US", latitude: 37.7749, longitude: -122.4194 },
-    { index: 2, name: "New York", region: "New York, US", latitude: 40.7128, longitude: -74.0060 },
-    { index: 3, name: "Tokyo", region: "Japan", latitude: 35.6762, longitude: 139.6503 },
-    { index: 4, name: "Hallstatt", region: "Upper Austria, AT", latitude: 47.5622, longitude: 13.6493 }
+  const DEFAULT_LOCATIONS = [
+    { id: "current", isCurrent: true, name: "Current Location", region: "Detecting...", latitude: 37.7749, longitude: -122.4194 },
+    { id: "custom_1", isCurrent: false, name: "San Francisco", region: "California, US", latitude: 37.7749, longitude: -122.4194 },
+    { id: "custom_2", isCurrent: false, name: "New York", region: "New York, US", latitude: 40.7128, longitude: -74.0060 },
+    { id: "custom_3", isCurrent: false, name: "Tokyo", region: "Japan", latitude: 35.6762, longitude: 139.6503 },
+    { id: "custom_4", isCurrent: false, name: "Hallstatt", region: "Upper Austria, AT", latitude: 47.5622, longitude: 13.6493 }
   ];
 
   const defaultSettings = {
     theme: "dark",
+    layout: "landscape",
     unit: "F",
     feed: "open-meteo",
+    refreshMs: 60000,
     idleReturnSeconds: 60,
-    customLocations: DEFAULT_CUSTOM,
+    allowIpFallback: true,
+    metrics: {
+      sunrise: true,
+      feels: true,
+      wind: true,
+      humidity: true,
+      uv: true,
+      sunset: true
+    },
+    locations: DEFAULT_LOCATIONS,
     powerwall: {
       mode: "demo",
       proxyUrl: "",
-      gatewayHost: "",
+      gatewayHost: "192.168.0.55",
       gatewayEmail: "",
-      gatewayPassword: ""
+      showWallCharger: true,
+      wallConnectorHost: "192.168.0.42"
     }
   };
+
+  // Passwords remain strictly in volatile session memory (never persisted to localStorage)
+  let sessionGatewayPassword = "";
 
   function loadSettings() {
     try {
@@ -31,9 +47,10 @@
       return {
         ...structuredClone(defaultSettings),
         ...parsed,
-        customLocations: Array.isArray(parsed.customLocations) && parsed.customLocations.length === 4
-          ? parsed.customLocations
-          : structuredClone(DEFAULT_CUSTOM),
+        metrics: { ...defaultSettings.metrics, ...(parsed.metrics || {}) },
+        locations: Array.isArray(parsed.locations) && parsed.locations.length === 5
+          ? parsed.locations
+          : structuredClone(DEFAULT_LOCATIONS),
         powerwall: { ...defaultSettings.powerwall, ...(parsed.powerwall || {}) }
       };
     } catch {
@@ -43,28 +60,52 @@
 
   function saveSettings() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.settings));
+      const toStore = structuredClone(state.settings);
+      delete toStore.powerwall.gatewayPassword;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));
     } catch {}
   }
 
   const state = {
     settings: loadSettings(),
-    locations: [],
-    weatherBySlot: {},
-    selectedSlot: 0,
-    editingSlot: 1,
+    weatherById: {},
+    selectedId: "current",
+    editingId: "custom_1",
+    dragSourceIdx: null,
     idleRemaining: 0,
     idleTimer: null,
+    pollTimer: null,
     cachedGatewayToken: "",
-    pwStats: null
+    pwStats: null,
+    wcStats: { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Checking...", gridVoltageV: null, gridHz: null }
   };
 
-  state.locations = [
-    { index: 0, isCurrent: true, name: "Current Location", region: "Detecting...", latitude: 37.7749, longitude: -122.4194 },
-    ...state.settings.customLocations.map((c, idx) => ({ ...c, index: idx + 1, isCurrent: false }))
-  ];
+  // Inline SVG icons (zero emojis)
+  const SVG = {
+    sun: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5" fill="var(--solar)"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
+    partly: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="var(--solar)" stroke-width="1.8"><circle cx="9.5" cy="9" r="3.5" fill="var(--solar)"/><path d="M8 19h9a3.5 3.5 0 0 0 .5-6.95A4.8 4.8 0 0 0 8.5 13 3 3 0 0 0 8 19z" fill="var(--text-muted)" stroke="var(--text-muted)"/></svg>`,
+    cloud: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="var(--text-muted)"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 10.6 3.7 3.7 0 0 0 7 18z"/></svg>`,
+    rain: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--text-muted)"/><path d="M8.5 17l-1 3M12.5 17l-1 3M16.5 17l-1 3" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg>`,
+    snow: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--text-muted)"/><circle cx="9" cy="18" r="1.4" fill="var(--house)"/><circle cx="13" cy="19.5" r="1.4" fill="var(--house)"/><circle cx="16.5" cy="18" r="1.4" fill="var(--house)"/></svg>`,
+    storm: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 13h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 6.8 3.2 3.2 0 0 0 7 13z" fill="var(--text-muted)"/><path d="M13 13l-2.5 4h2l-1 4 3.5-5h-2l1.5-3z" fill="var(--solar)"/></svg>`,
+    moon: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>`,
+    themeSun: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
+    grip: `<svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><circle cx="5" cy="4" r="1.3"/><circle cx="11" cy="4" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="12" r="1.3"/><circle cx="11" cy="12" r="1.3"/></svg>`,
+    bolt: `<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>`,
+    home: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>`,
+    grid: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 2v20M7 7h10M5 13h14M8 22l4-20 4 20"/></svg>`,
+    ev: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="10" height="18" rx="2"/><path d="M14 8h2a2 2 0 0 1 2 2v6a2 2 0 0 0 2 2"/><path d="M8.5 9L7 12h3l-1.5 3"/></svg>`,
+    shield: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z"/></svg>`
+  };
 
-  // Weather Helpers
+  function hydrateStaticIcons() {
+    const map = { sun: SVG.sun(13), bolt: SVG.bolt, home: SVG.home, grid: SVG.grid, ev: SVG.ev, shield: SVG.shield };
+    document.querySelectorAll(".tile-ico").forEach((el) => {
+      const key = el.dataset.ico;
+      if (map[key]) el.innerHTML = map[key];
+    });
+  }
+
   function wmoLabel(code) {
     const map = {
       0: "Clear Sky", 1: "Mostly Clear", 2: "Partly Cloudy", 3: "Overcast",
@@ -76,17 +117,29 @@
     return map[code] || "Partly Cloudy";
   }
 
-  function wmoIcon(code) {
-    if (code === 0 || code === 1) return "☀️";
-    if (code === 2) return "⛅";
-    if (code === 3) return "☁️";
-    if (code === 45 || code === 48) return "🌫️";
-    if (code >= 51 && code <= 67) return "🌧️";
-    if (code >= 71 && code <= 77) return "❄️";
-    if (code >= 80 && code <= 82) return "🌦️";
-    if (code >= 85 && code <= 86) return "🌨️";
-    if (code >= 95) return "⛈️";
-    return "⛅";
+  function wmoShortLabel(code) {
+    if (code === 0) return "Clear";
+    if (code === 1) return "Fair";
+    if (code === 2) return "Cloudy";
+    if (code === 3) return "Overcast";
+    if (code === 45 || code === 48) return "Fog";
+    if (code >= 51 && code <= 57) return "Drizzle";
+    if (code >= 61 && code <= 67) return "Rain";
+    if (code >= 71 && code <= 77) return "Snow";
+    if (code >= 80 && code <= 82) return "Showers";
+    if (code >= 85 && code <= 86) return "Flurries";
+    if (code >= 95) return "Storm";
+    return "Cloudy";
+  }
+
+  function wmoIcon(code, size = 18) {
+    if (code === 0 || code === 1) return SVG.sun(size);
+    if (code === 2) return SVG.partly(size);
+    if (code === 3 || code === 45 || code === 48) return SVG.cloud(size);
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return SVG.rain(size);
+    if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return SVG.snow(size);
+    if (code >= 95) return SVG.storm(size);
+    return SVG.partly(size);
   }
 
   function cardinal(deg) {
@@ -109,9 +162,7 @@
     const part = iso.split("T")[1] || "";
     const h = parseInt(part.slice(0, 2), 10);
     if (Number.isNaN(h)) return part.slice(0, 5);
-    const suffix = h >= 12 ? "PM" : "AM";
-    const hr12 = h % 12 === 0 ? 12 : h % 12;
-    return `${hr12} ${suffix}`;
+    return `${h % 12 === 0 ? 12 : h % 12} ${h >= 12 ? "PM" : "AM"}`;
   }
 
   function fmtClockTime(iso) {
@@ -119,18 +170,25 @@
     const h = parseInt(part.slice(0, 2), 10);
     const m = part.slice(3, 5) || "00";
     if (Number.isNaN(h)) return part.slice(0, 5);
-    const suffix = h >= 12 ? "PM" : "AM";
-    const hr12 = h % 12 === 0 ? 12 : h % 12;
-    return `${hr12}:${m} ${suffix}`;
+    return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h >= 12 ? "PM" : "AM"}`;
   }
 
   function fmtDayName(dateStr, idx) {
     if (idx === 0) return "Today";
-    const d = new Date(`${dateStr}T12:00:00`);
-    return d.toLocaleDateString("en-US", { weekday: "short" });
+    return new Date(`${dateStr}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
   }
 
-  async function resolveCurrentLocation() {
+  function moveLocation(fromIdx, toIdx) {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= state.settings.locations.length || toIdx >= state.settings.locations.length) return;
+    const arr = state.settings.locations;
+    const [moved] = arr.splice(fromIdx, 1);
+    arr.splice(toIdx, 0, moved);
+    saveSettings();
+    renderLocations();
+    renderSettingsLocations();
+  }
+
+  async function resolveCurrentLocation(previous) {
     if (navigator.geolocation) {
       try {
         const pos = await new Promise((resolve, reject) => {
@@ -140,36 +198,42 @@
         const lon = pos.coords.longitude;
         const revRes = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`);
         const rev = await revRes.json();
-        const name = rev.city || rev.locality || "Current Location";
-        const region = [rev.principalSubdivision, rev.countryCode].filter(Boolean).join(", ");
-        return { index: 0, isCurrent: true, name, region, latitude: lat, longitude: lon };
-      } catch {}
-    }
-
-    try {
-      const geoRes = await fetch("https://get.geojs.io/v1/ip/geo.json");
-      const geo = await geoRes.json();
-      const lat = parseFloat(geo.latitude);
-      const lon = parseFloat(geo.longitude);
-      if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
         return {
-          index: 0,
+          id: "current",
           isCurrent: true,
-          name: geo.city || "Current Location",
-          region: [geo.region, geo.country_code].filter(Boolean).join(", ") || "IP Location",
+          name: rev.city || rev.locality || "Current Location",
+          region: [rev.principalSubdivision, rev.countryCode].filter(Boolean).join(", "),
           latitude: lat,
           longitude: lon
         };
-      }
-    } catch {}
+      } catch {}
+    }
 
-    return { index: 0, isCurrent: true, name: "San Francisco", region: "California, US", latitude: 37.7749, longitude: -122.4194 };
+    if (state.settings.allowIpFallback) {
+      try {
+        const geoRes = await fetch("https://get.geojs.io/v1/ip/geo.json");
+        const geo = await geoRes.json();
+        const lat = parseFloat(geo.latitude);
+        const lon = parseFloat(geo.longitude);
+        if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
+          return {
+            id: "current",
+            isCurrent: true,
+            name: geo.city || "Current Location",
+            region: [geo.region, geo.country_code].filter(Boolean).join(", ") || "IP Location",
+            latitude: lat,
+            longitude: lon
+          };
+        }
+      } catch {}
+    }
+
+    return previous || DEFAULT_LOCATIONS[0];
   }
 
   async function fetchWeatherForSlot(slot) {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${slot.latitude.toFixed(4)}&longitude=${slot.longitude.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7`;
-    const res = await fetch(url);
-    const data = await res.json();
+    const data = await (await fetch(url)).json();
     let providerLabel = "Open-Meteo";
 
     if (state.settings.feed === "noaa" && slot.latitude >= 18 && slot.latitude <= 72 && slot.longitude >= -172 && slot.longitude <= -64) {
@@ -177,9 +241,7 @@
         const ptRes = await fetch(`https://api.weather.gov/points/${slot.latitude.toFixed(4)},${slot.longitude.toFixed(4)}`);
         if (ptRes.ok) {
           const pt = await ptRes.json();
-          if (pt.properties && pt.properties.gridId) {
-            providerLabel = `NOAA ${pt.properties.gridId}`;
-          }
+          if (pt.properties && pt.properties.gridId) providerLabel = `NOAA ${pt.properties.gridId}`;
         }
       } catch {}
     }
@@ -197,13 +259,14 @@
         timeLabel: i === startIdx ? "Now" : fmtHour(hr.time[i]),
         tempF: hr.temperature_2m[i],
         weatherCode: hr.weather_code[i],
+        condition: wmoShortLabel(hr.weather_code[i]),
         precipProb: hr.precipitation_probability[i] || 0,
         isNow: i === startIdx
       });
     }
 
     const daily = [];
-    for (let i = 0; i < Math.min(6, dy.time.length); i++) {
+    for (let i = 0; i < Math.min(7, dy.time.length); i++) {
       daily.push({
         dayLabel: fmtDayName(dy.time[i], i),
         weatherCode: dy.weather_code[i],
@@ -222,6 +285,7 @@
       uvIndex: dy.uv_index_max ? dy.uv_index_max[0] : 0,
       highF: dy.temperature_2m_max[0],
       lowF: dy.temperature_2m_min[0],
+      sunrise: dy.sunrise ? fmtClockTime(dy.sunrise[0]) : "--",
       sunset: dy.sunset ? fmtClockTime(dy.sunset[0]) : "--",
       weatherCode: cur.weather_code,
       conditionLabel: wmoLabel(cur.weather_code),
@@ -232,30 +296,26 @@
   }
 
   async function refreshAllWeather() {
-    const current = await resolveCurrentLocation();
-    state.locations[0] = current;
-    renderLocations();
-
+    const curIdx = state.settings.locations.findIndex((l) => l.isCurrent);
+    if (curIdx >= 0) {
+      state.settings.locations[curIdx] = await resolveCurrentLocation(state.settings.locations[curIdx]);
+    }
     const results = await Promise.all(
-      state.locations.map(async (slot) => {
+      state.settings.locations.map(async (slot) => {
         try {
-          const w = await fetchWeatherForSlot(slot);
-          return [slot.index, w];
+          return [slot.id, await fetchWeatherForSlot(slot)];
         } catch {
-          return [slot.index, null];
+          return [slot.id, null];
         }
       })
     );
-    for (const [idx, w] of results) {
-      if (w) state.weatherBySlot[idx] = w;
+    for (const [id, w] of results) {
+      if (w) state.weatherById[id] = w;
     }
     renderLocations();
     renderCenterWeather();
   }
 
-  // Powerwall Telemetry (Sign convention matches Tesla Gateway /api/meters/aggregates)
-  // battery.instant_power > 0 => discharging, < 0 => charging
-  // site.instant_power > 0 => importing from grid, < 0 => exporting to grid
   function derivePowerwallStats(soeObj, aggObj, gridObj, opObj, mode, sourceLabel) {
     const pct = Math.max(0, Math.min(100, Number(soeObj.percentage ?? 0)));
     const reserve = opObj && opObj.backup_reserve_percent != null
@@ -315,16 +375,13 @@
     const now = new Date();
     const hour = now.getHours() + now.getMinutes() / 60;
     const ripple = Math.sin(Date.now() / 6000) * 0.14;
-    const solarRaw = (hour >= 6.5 && hour <= 18.5)
-      ? Math.sin(((hour - 6.5) / 12) * Math.PI) * 5.6
-      : 0;
+    const solarRaw = (hour >= 6.5 && hour <= 18.5) ? Math.sin(((hour - 6.5) / 12) * Math.PI) * 5.6 : 0;
     const solarKw = Math.max(0, solarRaw + ripple * 0.5);
     const houseKw = Math.max(0.65, 1.85 + Math.sin(hour * 0.55) * 0.65 + ripple);
     const balance = solarKw - houseKw;
     let batteryKw = 0;
     let gridKw = 0;
     let pct = 64;
-
     if (balance >= 0) {
       const cap = Math.min(3.6, balance * 0.72);
       batteryKw = -cap;
@@ -338,7 +395,6 @@
         ? Math.max(28, Math.min(88, 86 - (hour - 18) * 4.5))
         : Math.max(26, Math.min(58, 52 - Math.max(0, 6.5 - hour) * 2.5));
     }
-
     return derivePowerwallStats(
       { percentage: pct },
       {
@@ -354,16 +410,49 @@
     );
   }
 
-  async function fetchPowerwallStats(pwCfg = state.settings.powerwall) {
-    if (pwCfg.mode === "demo") {
-      return buildDemoPowerwall();
+  async function fetchWallConnector(pwCfg = state.settings.powerwall) {
+    if (!pwCfg.showWallCharger) {
+      return { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Disabled", gridVoltageV: null, gridHz: null };
     }
+    const host = (pwCfg.wallConnectorHost || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+    if (!host) return { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Not configured", gridVoltageV: null, gridHz: null };
+
+    const urls = [
+      `/api/wallconnector/vitals`,
+      `http://${host}/api/1/vitals`
+    ];
+    for (const u of urls) {
+      try {
+        const res = await fetch(u, u.startsWith("/") ? { headers: { "X-WallConnector-Host": host } } : undefined);
+        if (!res.ok) continue;
+        const j = await res.json();
+        const connected = Boolean(j.vehicle_connected);
+        const closed = Boolean(j.contactor_closed);
+        const amps = Math.max(0, Number(j.vehicle_current_a ?? 0));
+        const gridV = Number(j.grid_v ?? 0) || null;
+        const gridHz = Number(j.grid_hz ?? 0) || null;
+        const powerKw = (connected && (closed || amps > 0.1) && gridV) ? (amps * gridV) / 1000 : 0;
+        const charging = connected && (closed || powerKw > 0.05);
+        return {
+          isReachable: true,
+          vehicleConnected: connected,
+          isCharging: charging,
+          powerKw,
+          statusLabel: charging ? `Charging (${Math.round(amps)}A)` : (connected ? "Plugged In (Idle)" : "Unplugged"),
+          gridVoltageV: gridV,
+          gridHz
+        };
+      } catch {}
+    }
+    return { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Offline", gridVoltageV: null, gridHz: null };
+  }
+
+  async function fetchPowerwallStats(pwCfg = state.settings.powerwall) {
+    if (pwCfg.mode === "demo") return buildDemoPowerwall();
 
     if (pwCfg.mode === "proxy") {
       const base = (pwCfg.proxyUrl || "").trim().replace(/\/+$/, "");
-      if (!base) {
-        return { error: "Set Proxy Base URL in Settings.", sourceLabel: "Proxy not configured", mode: "proxy" };
-      }
+      if (!base) return { error: "Set Proxy Base URL in Settings.", sourceLabel: "Proxy not configured", mode: "proxy" };
       try {
         const unified = await fetch(`${base}/api/powerwall/status`);
         if (unified.ok) {
@@ -373,53 +462,38 @@
           }
         }
       } catch {}
-
       try {
-        const [soeRes, aggRes] = await Promise.all([
-          fetch(`${base}/soe`),
-          fetch(`${base}/aggregates`)
-        ]);
+        const [soeRes, aggRes] = await Promise.all([fetch(`${base}/soe`), fetch(`${base}/aggregates`)]);
         if (soeRes.ok && aggRes.ok) {
           return derivePowerwallStats(await soeRes.json(), await aggRes.json(), null, null, "proxy", `pypowerwall ${base.replace(/^https?:\/\//, "")}`);
         }
       } catch {}
-
       return { error: `Unable to reach proxy at ${base}.`, sourceLabel: base, mode: "proxy" };
     }
 
-    // Direct gateway HTTPS (note: browsers often require accepting the self-signed cert or using hallstat_server.py)
     const host = (pwCfg.gatewayHost || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    if (!host) {
-      return { error: "Enter Gateway IP in Settings.", sourceLabel: "Gateway not configured", mode: "gateway" };
-    }
+    if (!host) return { error: "Enter Gateway IP in Settings.", sourceLabel: "Gateway not configured", mode: "gateway" };
     try {
       const headers = { Accept: "application/json" };
-      if (!state.cachedGatewayToken && pwCfg.gatewayPassword) {
+      if (!state.cachedGatewayToken && sessionGatewayPassword) {
         const loginRes = await fetch(`https://${host}/api/login/Basic`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             username: "customer",
-            password: pwCfg.gatewayPassword,
+            password: sessionGatewayPassword,
             email: pwCfg.gatewayEmail || "owner@local.lan",
             force_sm_off: false
           })
         });
-        if (loginRes.ok) {
-          const loginData = await loginRes.json();
-          state.cachedGatewayToken = loginData.token || "";
-        }
+        if (loginRes.ok) state.cachedGatewayToken = (await loginRes.json()).token || "";
       }
-      if (state.cachedGatewayToken) {
-        headers.Authorization = `Bearer ${state.cachedGatewayToken}`;
-      }
+      if (state.cachedGatewayToken) headers.Authorization = `Bearer ${state.cachedGatewayToken}`;
       const [soeRes, aggRes] = await Promise.all([
         fetch(`https://${host}/api/system_status/soe`, { headers }),
         fetch(`https://${host}/api/meters/aggregates`, { headers })
       ]);
-      if (!soeRes.ok || !aggRes.ok) {
-        throw new Error(`HTTP ${soeRes.status}/${aggRes.status}`);
-      }
+      if (!soeRes.ok || !aggRes.ok) throw new Error(`HTTP ${soeRes.status}/${aggRes.status}`);
       return derivePowerwallStats(await soeRes.json(), await aggRes.json(), null, null, "gateway", `Gateway ${host}`);
     } catch {
       return {
@@ -430,17 +504,28 @@
     }
   }
 
-  async function refreshPowerwall() {
-    state.pwStats = await fetchPowerwallStats();
+  async function refreshEnergy() {
+    const [pw, wc] = await Promise.all([fetchPowerwallStats(), fetchWallConnector()]);
+    state.pwStats = pw;
+    state.wcStats = wc;
     renderPowerwall();
   }
 
+  async function refreshAll() {
+    await Promise.all([refreshAllWeather(), refreshEnergy()]);
+  }
+
+  function restartPolling() {
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(refreshAll, Number(state.settings.refreshMs || 60000));
+  }
+
   // Idle return timer
-  function selectLocation(index) {
-    state.selectedSlot = index;
+  function selectLocation(locId) {
+    state.selectedId = locId;
     renderLocations();
     renderCenterWeather();
-    if (index === 0) {
+    if (locId === "current") {
       clearIdleTimer();
     } else {
       resetIdleTimer();
@@ -457,7 +542,7 @@
   function resetIdleTimer() {
     if (state.idleTimer) clearInterval(state.idleTimer);
     const configured = Number(state.settings.idleReturnSeconds || 0);
-    if (configured <= 0 || state.selectedSlot === 0) {
+    if (configured <= 0 || state.selectedId === "current") {
       clearIdleTimer();
       return;
     }
@@ -466,105 +551,113 @@
     const countEl = document.getElementById("idleCountdown");
     countEl.textContent = String(state.idleRemaining);
     pill.classList.remove("hidden");
-
     state.idleTimer = setInterval(() => {
       state.idleRemaining -= 1;
-      if (state.idleRemaining <= 0) {
-        selectLocation(0);
-      } else {
-        countEl.textContent = String(state.idleRemaining);
-      }
+      if (state.idleRemaining <= 0) selectLocation("current");
+      else countEl.textContent = String(state.idleRemaining);
     }, 1000);
   }
 
   // Renderers
   function renderClock() {
     const now = new Date();
-    document.getElementById("clockTime").textContent = now.toLocaleTimeString("en-US", {
-      hour: "numeric",
-      minute: "2-digit"
-    });
-    document.getElementById("clockDate").textContent = now.toLocaleDateString("en-US", {
-      weekday: "short",
-      month: "short",
-      day: "numeric"
-    });
+    document.getElementById("clockTime").textContent = now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    document.getElementById("clockDate").textContent = now.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
   }
 
-  function applyThemeAndUnit() {
+  function applyThemeLayoutUnit() {
     document.documentElement.setAttribute("data-theme", state.settings.theme);
-    document.getElementById("btnTheme").textContent = state.settings.theme === "dark" ? "☀" : "☾";
+    document.documentElement.setAttribute("data-layout", state.settings.layout);
+    document.getElementById("btnTheme").innerHTML = state.settings.theme === "dark" ? SVG.themeSun : SVG.moon;
     document.getElementById("btnUnit").textContent = `°${state.settings.unit}`;
   }
 
   function renderLocations() {
     const list = document.getElementById("locationsList");
     list.innerHTML = "";
-    state.locations.forEach((slot) => {
-      const w = state.weatherBySlot[slot.index];
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `location-card${slot.index === state.selectedSlot ? " selected" : ""}${slot.isCurrent ? " is-current" : ""}`;
+    state.settings.locations.forEach((slot, idx) => {
+      const w = state.weatherById[slot.id];
+      const card = document.createElement("div");
+      card.className = `location-card${slot.id === state.selectedId ? " selected" : ""}${slot.isCurrent ? " is-current" : ""}`;
+      card.draggable = true;
+      card.dataset.idx = String(idx);
       const tag = slot.isCurrent ? "CURRENT" : (slot.region || "").split(",")[0].trim().toUpperCase();
-      btn.innerHTML = `
+      card.innerHTML = `
+        <span class="drag-grip" title="Drag to reorder">${SVG.grip}</span>
         <div class="loc-left">
           <span class="loc-tag">${tag || "SAVED"}</span>
           <span class="loc-name">${slot.name}</span>
-          <span class="loc-cond">${w ? w.conditionLabel : "Loading..."}</span>
         </div>
         <div class="loc-right">
           <div class="loc-temp-row">
-            <span class="loc-icon">${w ? wmoIcon(w.weatherCode) : "⏳"}</span>
+            <span class="loc-icon">${w ? wmoIcon(w.weatherCode, 15) : ""}</span>
             <span class="loc-temp">${w ? fmtTemp(w.tempF) : "--"}</span>
           </div>
           <span class="loc-hl">${w ? `H:${fmtTemp(w.highF)} L:${fmtTemp(w.lowF)}` : "--"}</span>
         </div>
       `;
-      btn.addEventListener("click", () => selectLocation(slot.index));
-      list.appendChild(btn);
+      card.addEventListener("click", () => selectLocation(slot.id));
+      card.addEventListener("dragstart", () => { state.dragSourceIdx = idx; card.classList.add("dragging"); });
+      card.addEventListener("dragend", () => { state.dragSourceIdx = null; card.classList.remove("dragging"); });
+      card.addEventListener("dragover", (e) => e.preventDefault());
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        if (state.dragSourceIdx !== null && state.dragSourceIdx !== idx) {
+          moveLocation(state.dragSourceIdx, idx);
+        }
+      });
+      list.appendChild(card);
     });
   }
 
   function renderCenterWeather() {
-    const slot = state.locations[state.selectedSlot] || state.locations[0];
-    const w = state.weatherBySlot[slot.index] || state.weatherBySlot[0];
+    const slot = state.settings.locations.find((l) => l.id === state.selectedId) || state.settings.locations[0];
+    const w = state.weatherById[slot.id] || state.weatherById.current;
     document.getElementById("heroCity").textContent = slot.name;
     if (!w) return;
 
     document.getElementById("heroProvider").textContent = w.providerLabel;
-    document.getElementById("heroSubtitle").textContent = `${slot.isCurrent ? "Current Location" : slot.region}  •  H:${fmtTemp(w.highF)}  L:${fmtTemp(w.lowF)}`;
-    document.getElementById("heroIcon").textContent = wmoIcon(w.weatherCode);
+    document.getElementById("heroSubtitle").textContent = `${slot.isCurrent ? "Current Location" : slot.region}  |  H:${fmtTemp(w.highF)}  L:${fmtTemp(w.lowF)}`;
+    document.getElementById("heroIcon").innerHTML = wmoIcon(w.weatherCode, 38);
     document.getElementById("heroTemp").textContent = fmtTemp(w.tempF);
     document.getElementById("heroCondition").textContent = w.conditionLabel;
 
-    document.getElementById("mFeels").textContent = fmtTemp(w.feelsLikeF);
-    document.getElementById("mWind").textContent = `${fmtWind(w.windMph)} ${w.windCard}`;
-    document.getElementById("mHumidity").textContent = `${Math.round(w.humidity)}%`;
-    document.getElementById("mUv").textContent = String(Math.round(w.uvIndex));
-    document.getElementById("mSunset").textContent = w.sunset;
+    const m = state.settings.metrics;
+    const metricItems = [];
+    if (m.sunrise) metricItems.push(["Sunrise", w.sunrise]);
+    if (m.feels) metricItems.push(["Feels", fmtTemp(w.feelsLikeF)]);
+    if (m.wind) metricItems.push(["Wind", `${fmtWind(w.windMph)} ${w.windCard}`]);
+    if (m.humidity) metricItems.push(["Humid", `${Math.round(w.humidity)}%`]);
+    if (m.uv) metricItems.push(["UV", String(Math.round(w.uvIndex))]);
+    if (m.sunset) metricItems.push(["Sunset", w.sunset]);
 
-    const hourlyEl = document.getElementById("hourlyRow");
-    hourlyEl.innerHTML = w.hourly.map((h) => `
+    const strip = document.getElementById("metricsStrip");
+    if (metricItems.length === 0) {
+      strip.classList.add("hidden");
+    } else {
+      strip.classList.remove("hidden");
+      strip.innerHTML = metricItems.map(([label, val]) => `<div class="metric-item"><span class="m-label">${label}</span><span class="m-val">${val}</span></div>`).join("");
+    }
+
+    document.getElementById("hourlyRow").innerHTML = w.hourly.map((h) => `
       <div class="hourly-tile${h.isNow ? " now" : ""}">
         <span class="hr-time">${h.timeLabel}</span>
-        <span class="hr-icon">${wmoIcon(h.weatherCode)}</span>
+        <span>${wmoIcon(h.weatherCode, 17)}</span>
         <span class="hr-temp">${fmtTemp(h.tempF)}</span>
-        <span class="hr-precip">${h.precipProb > 0 ? `${h.precipProb}%` : "--"}</span>
+        <span class="hr-sub${h.precipProb >= 25 ? " rain" : ""}">${h.precipProb > 0 ? `${h.precipProb}% rain` : h.condition}</span>
       </div>
     `).join("");
 
     const minAll = Math.min(...w.daily.map((d) => d.lowF));
     const maxAll = Math.max(...w.daily.map((d) => d.highF));
     const span = Math.max(1, maxAll - minAll);
-
-    const dailyEl = document.getElementById("dailyList");
-    dailyEl.innerHTML = w.daily.map((d) => {
+    document.getElementById("dailyList").innerHTML = w.daily.map((d) => {
       const leftPct = Math.max(0, Math.min(90, ((d.lowF - minAll) / span) * 100));
       const widthPct = Math.max(8, Math.min(100 - leftPct, ((d.highF - d.lowF) / span) * 100));
       return `
         <div class="daily-row">
           <span class="day-name">${d.dayLabel}</span>
-          <span class="day-icon-wrap">${wmoIcon(d.weatherCode)} ${d.precipProb > 0 ? `${d.precipProb}%` : ""}</span>
+          <span class="day-icon-wrap">${wmoIcon(d.weatherCode, 15)} ${d.precipProb > 0 ? `${d.precipProb}%` : ""}</span>
           <span class="day-low">${fmtTemp(d.lowF)}</span>
           <div class="temp-bar-track"><div class="temp-bar-fill" style="left:${leftPct}%;width:${widthPct}%"></div></div>
           <span class="day-high">${fmtTemp(d.highF)}</span>
@@ -590,6 +683,22 @@
       badgeText.textContent = s.mode === "proxy" ? "PROXY" : "LAN LIVE";
     }
 
+    const carTile = document.getElementById("pwCarTile");
+    const selfTile = document.getElementById("pwSelfTile");
+    if (state.settings.powerwall.showWallCharger) {
+      carTile.classList.remove("hidden");
+      selfTile.classList.remove("span-2");
+      const wc = state.wcStats;
+      document.getElementById("pwCarVal").textContent = wc.powerKw.toFixed(2);
+      document.getElementById("pwCarSub").textContent = wc.statusLabel;
+      const cls = wc.isCharging ? "label-ev" : (wc.vehicleConnected ? "label-solar" : "label-muted");
+      document.getElementById("pwCarLabel").className = cls;
+      document.getElementById("pwCarIcon").className = `tile-ico ${cls}`;
+    } else {
+      carTile.classList.add("hidden");
+      selfTile.classList.add("span-2");
+    }
+
     const gridBadge = document.getElementById("pwGridBadge");
     if (s.error) {
       document.getElementById("pwPercent").textContent = "--%";
@@ -598,7 +707,7 @@
       document.getElementById("pwActivityDot").style.background = "var(--danger)";
       gridBadge.textContent = "Offline";
       gridBadge.classList.add("offline");
-      document.getElementById("pwSourceLabel").textContent = s.sourceLabel;
+      document.getElementById("pwElecMeta").textContent = s.sourceLabel;
       return;
     }
 
@@ -611,43 +720,24 @@
     gridBadge.textContent = s.gridConnected ? "Grid Connected" : "Off-Grid Islanded";
     gridBadge.classList.toggle("offline", !s.gridConnected);
 
-    document.getElementById("pwHouseVal").textContent = s.houseKw.toFixed(2);
     document.getElementById("pwSolarVal").textContent = s.solarKw.toFixed(2);
     document.getElementById("pwSolarSub").textContent = s.solarKw > 0.05 ? "Generating" : "Idle";
     document.getElementById("pwBatteryVal").textContent = Math.abs(s.batteryKw).toFixed(2);
     document.getElementById("pwBatterySub").textContent = s.batteryKw < -0.05 ? "Charging" : (s.batteryKw > 0.05 ? "Discharging" : "Standby");
+    document.getElementById("pwHouseVal").textContent = s.houseKw.toFixed(2);
     document.getElementById("pwGridVal").textContent = Math.abs(s.gridKw).toFixed(2);
     document.getElementById("pwGridSub").textContent = s.gridKw > 0.05 ? "Pulling" : (s.gridKw < -0.05 ? "Exporting" : "Balanced");
 
     document.getElementById("pwSelfPowered").textContent = `${s.selfPowered}%`;
     document.getElementById("pwSelfBar").style.width = `${s.selfPowered}%`;
-    document.getElementById("pwSourceLabel").textContent = s.sourceLabel;
-    document.getElementById("pwElecMeta").textContent = (s.voltageV && s.frequencyHz)
-      ? `${Math.round(s.voltageV)}V • ${s.frequencyHz.toFixed(1)}Hz`
-      : "--";
+    const effV = s.voltageV || state.wcStats.gridVoltageV;
+    const effHz = s.frequencyHz || state.wcStats.gridHz;
+    document.getElementById("pwElecMeta").textContent = (effV && effHz) ? `${Math.round(effV)}V | ${effHz.toFixed(1)}Hz` : s.sourceLabel;
   }
 
   // Settings Modal Wiring
   const settingsModal = document.getElementById("settingsModal");
   const aboutModal = document.getElementById("aboutModal");
-
-  function openSettings(tab = "locations") {
-    switchTab(tab);
-    renderSlotPicker();
-    document.getElementById("pwModeSelect").value = state.settings.powerwall.mode;
-    document.getElementById("pwProxyUrl").value = state.settings.powerwall.proxyUrl || "";
-    document.getElementById("pwGatewayHost").value = state.settings.powerwall.gatewayHost || "";
-    document.getElementById("pwGatewayEmail").value = state.settings.powerwall.gatewayEmail || "";
-    document.getElementById("pwGatewayPassword").value = state.settings.powerwall.gatewayPassword || "";
-    document.getElementById("pwTestMsg").textContent = "";
-    updatePowerwallFieldVisibility();
-
-    document.getElementById("feedSelect").value = state.settings.feed;
-    document.getElementById("unitSelect").value = state.settings.unit;
-    document.getElementById("themeSelect").value = state.settings.theme;
-    document.getElementById("idleSelect").value = String(state.settings.idleReturnSeconds);
-    settingsModal.classList.remove("hidden");
-  }
 
   function switchTab(tabName) {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
@@ -658,24 +748,76 @@
     const mode = document.getElementById("pwModeSelect").value;
     document.getElementById("pwProxyFields").classList.toggle("hidden", mode !== "proxy");
     document.getElementById("pwGatewayFields").classList.toggle("hidden", mode !== "gateway");
+    document.getElementById("wallConnectorHostWrap").classList.toggle("hidden", !document.getElementById("showWallChargerToggle").checked);
   }
 
-  function renderSlotPicker() {
-    const row = document.getElementById("slotPickerRow");
-    row.innerHTML = "";
-    state.locations.slice(1).forEach((slot) => {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = `slot-chip${slot.index === state.editingSlot ? " active" : ""}`;
-      chip.innerHTML = `<small>SLOT ${slot.index + 1}</small><span>${slot.name}</span>`;
-      chip.addEventListener("click", () => {
-        state.editingSlot = slot.index;
-        renderSlotPicker();
-        document.getElementById("citySearchInput").value = "";
-        document.getElementById("citySearchResults").innerHTML = "";
+  function renderSettingsLocations() {
+    const wrap = document.getElementById("settingsLocationsList");
+    wrap.innerHTML = "";
+    state.settings.locations.forEach((slot, idx) => {
+      const row = document.createElement("div");
+      row.className = `settings-loc-row${(!slot.isCurrent && slot.id === state.editingId) ? " active" : ""}`;
+      row.draggable = true;
+      row.innerHTML = `
+        <span class="drag-grip">${SVG.grip}</span>
+        <div class="settings-loc-info">
+          <strong>${slot.isCurrent ? `${slot.name} (Auto)` : slot.name}</strong>
+          <small>Position ${idx + 1} | ${slot.isCurrent ? "Current Location" : slot.region}</small>
+        </div>
+        <div class="order-btns">
+          <button type="button" class="order-btn" data-dir="-1" ${idx === 0 ? "disabled" : ""}>Up</button>
+          <button type="button" class="order-btn" data-dir="1" ${idx === state.settings.locations.length - 1 ? "disabled" : ""}>Dn</button>
+        </div>
+      `;
+      row.addEventListener("click", (e) => {
+        if (e.target.closest(".order-btn")) return;
+        if (!slot.isCurrent) {
+          state.editingId = slot.id;
+          renderSettingsLocations();
+        }
       });
-      row.appendChild(chip);
+      row.querySelectorAll(".order-btn").forEach((b) => {
+        b.addEventListener("click", () => moveLocation(idx, idx + Number(b.dataset.dir)));
+      });
+      row.addEventListener("dragstart", () => { state.dragSourceIdx = idx; });
+      row.addEventListener("dragover", (e) => e.preventDefault());
+      row.addEventListener("drop", (e) => {
+        e.preventDefault();
+        if (state.dragSourceIdx !== null && state.dragSourceIdx !== idx) moveLocation(state.dragSourceIdx, idx);
+      });
+      wrap.appendChild(row);
     });
+  }
+
+  function openSettings(tab = "locations") {
+    switchTab(tab);
+    renderSettingsLocations();
+    document.getElementById("pwModeSelect").value = state.settings.powerwall.mode;
+    document.getElementById("pwProxyUrl").value = state.settings.powerwall.proxyUrl || "";
+    document.getElementById("pwGatewayHost").value = state.settings.powerwall.gatewayHost || "192.168.0.55";
+    document.getElementById("pwGatewayEmail").value = state.settings.powerwall.gatewayEmail || "";
+    document.getElementById("pwGatewayPassword").value = sessionGatewayPassword;
+    document.getElementById("showWallChargerToggle").checked = Boolean(state.settings.powerwall.showWallCharger);
+    document.getElementById("wallConnectorHostInput").value = state.settings.powerwall.wallConnectorHost || "192.168.0.42";
+    document.getElementById("pwTestMsg").textContent = "";
+    updatePowerwallFieldVisibility();
+
+    document.getElementById("refreshSelect").value = String(state.settings.refreshMs);
+    document.getElementById("feedSelect").value = state.settings.feed;
+    document.getElementById("layoutSelect").value = state.settings.layout;
+    document.getElementById("unitSelect").value = state.settings.unit;
+    document.getElementById("themeSelect").value = state.settings.theme;
+    document.getElementById("idleSelect").value = String(state.settings.idleReturnSeconds);
+    document.getElementById("allowIpFallbackToggle").checked = Boolean(state.settings.allowIpFallback);
+
+    document.getElementById("chkSunrise").checked = Boolean(state.settings.metrics.sunrise);
+    document.getElementById("chkFeels").checked = Boolean(state.settings.metrics.feels);
+    document.getElementById("chkWind").checked = Boolean(state.settings.metrics.wind);
+    document.getElementById("chkHumidity").checked = Boolean(state.settings.metrics.humidity);
+    document.getElementById("chkUv").checked = Boolean(state.settings.metrics.uv);
+    document.getElementById("chkSunset").checked = Boolean(state.settings.metrics.sunset);
+
+    settingsModal.classList.remove("hidden");
   }
 
   let searchTimeout = null;
@@ -683,42 +825,34 @@
     const q = e.target.value.trim();
     clearTimeout(searchTimeout);
     const resultsEl = document.getElementById("citySearchResults");
-    if (q.length < 2) {
-      resultsEl.innerHTML = "";
-      return;
-    }
+    if (q.length < 2) { resultsEl.innerHTML = ""; return; }
     searchTimeout = setTimeout(async () => {
       try {
-        const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`);
-        const json = await res.json();
-        const items = json.results || [];
+        const json = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`)).json();
         resultsEl.innerHTML = "";
-        items.forEach((city) => {
+        (json.results || []).forEach((city) => {
           const region = [city.admin1, city.country_code || city.country].filter(Boolean).join(", ");
           const row = document.createElement("button");
           row.type = "button";
           row.className = "search-result-item";
-          row.innerHTML = `<div><strong>${city.name}</strong><br><small style="color:var(--text-muted)">${region}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">Set Slot ${state.editingSlot + 1}</span>`;
+          row.innerHTML = `<div><strong>${city.name}</strong><br><small style="color:var(--text-muted)">${region}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">Apply</span>`;
           row.addEventListener("click", async () => {
-            const updated = {
-              index: state.editingSlot,
-              isCurrent: false,
+            const idx = state.settings.locations.findIndex((l) => l.id === state.editingId);
+            if (idx < 0 || state.settings.locations[idx].isCurrent) return;
+            state.settings.locations[idx] = {
+              ...state.settings.locations[idx],
               name: city.name,
               region,
               latitude: city.latitude,
               longitude: city.longitude
             };
-            state.locations[state.editingSlot] = updated;
-            state.settings.customLocations = state.locations.slice(1).map(({ index, name, region: r, latitude, longitude }) => ({
-              index, name, region: r, latitude, longitude
-            }));
             saveSettings();
-            renderSlotPicker();
+            renderSettingsLocations();
             renderLocations();
             resultsEl.innerHTML = "";
             document.getElementById("citySearchInput").value = "";
-            const w = await fetchWeatherForSlot(updated);
-            state.weatherBySlot[updated.index] = w;
+            const w = await fetchWeatherForSlot(state.settings.locations[idx]);
+            state.weatherById[state.editingId] = w;
             renderLocations();
             renderCenterWeather();
           });
@@ -730,11 +864,50 @@
     }, 280);
   });
 
+  // LAN Discovery (via server/hallstat_server.py companion endpoint)
+  document.getElementById("btnScanLan").addEventListener("click", async () => {
+    const subnet = document.getElementById("lanSubnetInput").value.trim() || "192.168.0";
+    const msgEl = document.getElementById("lanScanMsg");
+    const listEl = document.getElementById("lanDevicesList");
+    msgEl.textContent = `Scanning ${subnet}.0/24 via companion proxy...`;
+    listEl.innerHTML = "";
+    try {
+      const res = await fetch(`/api/powerwall/discover?subnet=${encodeURIComponent(subnet)}`);
+      if (!res.ok) throw new Error("Proxy endpoint unavailable");
+      const data = await res.json();
+      const devices = data.devices || [];
+      if (devices.length === 0) {
+        msgEl.textContent = `No Tesla devices responded on ${subnet}.0/24.`;
+        return;
+      }
+      msgEl.textContent = `Found ${devices.length} Tesla device(s). Tap to apply IP.`;
+      devices.forEach((dev) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "search-result-item";
+        btn.innerHTML = `<div><strong>${dev.title}</strong><br><small style="color:var(--text-muted)">${dev.detail}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">Use IP</span>`;
+        btn.addEventListener("click", () => {
+          if (dev.kind === "powerwall") {
+            document.getElementById("pwGatewayHost").value = dev.ip;
+            document.getElementById("pwModeSelect").value = "gateway";
+            updatePowerwallFieldVisibility();
+          } else {
+            document.getElementById("wallConnectorHostInput").value = dev.ip;
+            document.getElementById("showWallChargerToggle").checked = true;
+            updatePowerwallFieldVisibility();
+          }
+        });
+        listEl.appendChild(btn);
+      });
+    } catch {
+      msgEl.textContent = "Run python3 server/hallstat_server.py to enable browser LAN auto-discovery.";
+    }
+  });
+
   // Event Listeners
   document.getElementById("pwModeSelect").addEventListener("change", updatePowerwallFieldVisibility);
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-  });
+  document.getElementById("showWallChargerToggle").addEventListener("change", updatePowerwallFieldVisibility);
+  document.querySelectorAll(".tab-btn").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
 
   document.getElementById("btnSettings").addEventListener("click", () => openSettings("display"));
   document.getElementById("btnEditLocations").addEventListener("click", () => openSettings("locations"));
@@ -743,44 +916,49 @@
   document.getElementById("btnCloseSettings").addEventListener("click", () => settingsModal.classList.add("hidden"));
   document.getElementById("btnAbout").addEventListener("click", () => aboutModal.classList.remove("hidden"));
   document.getElementById("btnCloseAbout").addEventListener("click", () => aboutModal.classList.add("hidden"));
-  document.getElementById("idlePill").addEventListener("click", () => selectLocation(0));
+  document.getElementById("idlePill").addEventListener("click", () => selectLocation("current"));
 
-  document.getElementById("hourlyRow").addEventListener("scroll", () => {
-    if (state.selectedSlot !== 0) resetIdleTimer();
-  });
+  document.getElementById("hourlyRow").addEventListener("scroll", () => { if (state.selectedId !== "current") resetIdleTimer(); });
+  document.querySelector(".center-scroll").addEventListener("scroll", () => { if (state.selectedId !== "current") resetIdleTimer(); });
 
   document.getElementById("btnUnit").addEventListener("click", () => {
     state.settings.unit = state.settings.unit === "F" ? "C" : "F";
     saveSettings();
-    applyThemeAndUnit();
+    applyThemeLayoutUnit();
     renderLocations();
     renderCenterWeather();
+  });
+
+  document.getElementById("btnFlip").addEventListener("click", () => {
+    state.settings.layout = state.settings.layout === "landscape" ? "portrait" : "landscape";
+    saveSettings();
+    applyThemeLayoutUnit();
   });
 
   document.getElementById("btnTheme").addEventListener("click", () => {
     state.settings.theme = state.settings.theme === "dark" ? "light" : "dark";
     saveSettings();
-    applyThemeAndUnit();
+    applyThemeLayoutUnit();
   });
 
-  document.getElementById("btnRefresh").addEventListener("click", () => {
-    refreshAllWeather();
-    refreshPowerwall();
-  });
+  document.getElementById("btnRefresh").addEventListener("click", refreshAll);
 
   document.getElementById("btnSavePowerwall").addEventListener("click", () => {
     state.cachedGatewayToken = "";
+    sessionGatewayPassword = document.getElementById("pwGatewayPassword").value;
     state.settings.powerwall = {
       mode: document.getElementById("pwModeSelect").value,
       proxyUrl: document.getElementById("pwProxyUrl").value.trim(),
       gatewayHost: document.getElementById("pwGatewayHost").value.trim(),
       gatewayEmail: document.getElementById("pwGatewayEmail").value.trim(),
-      gatewayPassword: document.getElementById("pwGatewayPassword").value
+      showWallCharger: document.getElementById("showWallChargerToggle").checked,
+      wallConnectorHost: document.getElementById("wallConnectorHostInput").value.trim()
     };
     saveSettings();
-    refreshPowerwall();
-    document.getElementById("pwTestMsg").style.color = "var(--battery)";
-    document.getElementById("pwTestMsg").textContent = "Saved. Polling updated source.";
+    refreshEnergy();
+    const msg = document.getElementById("pwTestMsg");
+    msg.style.color = "var(--battery)";
+    msg.textContent = "Saved (password kept in session memory only).";
   });
 
   document.getElementById("btnTestPowerwall").addEventListener("click", async () => {
@@ -788,53 +966,49 @@
     msgEl.style.color = "var(--text-muted)";
     msgEl.textContent = "Testing connection...";
     state.cachedGatewayToken = "";
+    sessionGatewayPassword = document.getElementById("pwGatewayPassword").value;
     const testCfg = {
       mode: document.getElementById("pwModeSelect").value,
       proxyUrl: document.getElementById("pwProxyUrl").value.trim(),
       gatewayHost: document.getElementById("pwGatewayHost").value.trim(),
       gatewayEmail: document.getElementById("pwGatewayEmail").value.trim(),
-      gatewayPassword: document.getElementById("pwGatewayPassword").value
+      showWallCharger: document.getElementById("showWallChargerToggle").checked,
+      wallConnectorHost: document.getElementById("wallConnectorHostInput").value.trim()
     };
-    const res = await fetchPowerwallStats(testCfg);
-    if (res.error) {
-      msgEl.style.color = "var(--danger)";
-      msgEl.textContent = res.error;
-    } else {
-      msgEl.style.color = "var(--battery)";
-      msgEl.textContent = `Connected (${res.sourceLabel}): ${Math.round(res.batteryPercent)}% SoC, Load ${res.houseKw.toFixed(2)} kW`;
-    }
+    const [pw, wc] = await Promise.all([fetchPowerwallStats(testCfg), fetchWallConnector(testCfg)]);
+    const pwTxt = pw.error ? `Powerwall failed: ${pw.error}` : `Powerwall OK (${Math.round(pw.batteryPercent)}% SoC)`;
+    const wcTxt = !testCfg.showWallCharger ? "Wall Connector hidden" : (wc.isReachable ? `Wall Connector OK (${wc.statusLabel})` : "Wall Connector unreachable");
+    msgEl.style.color = pw.error ? "var(--danger)" : "var(--battery)";
+    msgEl.textContent = `${pwTxt} | ${wcTxt}`;
   });
 
-  document.getElementById("feedSelect").addEventListener("change", (e) => {
-    state.settings.feed = e.target.value;
+  document.getElementById("refreshSelect").addEventListener("change", (e) => {
+    state.settings.refreshMs = Number(e.target.value);
     saveSettings();
-    refreshAllWeather();
+    restartPolling();
   });
-  document.getElementById("unitSelect").addEventListener("change", (e) => {
-    state.settings.unit = e.target.value;
-    saveSettings();
-    applyThemeAndUnit();
-    renderLocations();
-    renderCenterWeather();
-  });
-  document.getElementById("themeSelect").addEventListener("change", (e) => {
-    state.settings.theme = e.target.value;
-    saveSettings();
-    applyThemeAndUnit();
-  });
-  document.getElementById("idleSelect").addEventListener("change", (e) => {
-    state.settings.idleReturnSeconds = Number(e.target.value);
-    saveSettings();
-    if (state.selectedSlot !== 0) resetIdleTimer();
+  document.getElementById("feedSelect").addEventListener("change", (e) => { state.settings.feed = e.target.value; saveSettings(); refreshAllWeather(); });
+  document.getElementById("layoutSelect").addEventListener("change", (e) => { state.settings.layout = e.target.value; saveSettings(); applyThemeLayoutUnit(); });
+  document.getElementById("unitSelect").addEventListener("change", (e) => { state.settings.unit = e.target.value; saveSettings(); applyThemeLayoutUnit(); renderLocations(); renderCenterWeather(); });
+  document.getElementById("themeSelect").addEventListener("change", (e) => { state.settings.theme = e.target.value; saveSettings(); applyThemeLayoutUnit(); });
+  document.getElementById("idleSelect").addEventListener("change", (e) => { state.settings.idleReturnSeconds = Number(e.target.value); saveSettings(); if (state.selectedId !== "current") resetIdleTimer(); });
+  document.getElementById("allowIpFallbackToggle").addEventListener("change", (e) => { state.settings.allowIpFallback = e.target.checked; saveSettings(); refreshAllWeather(); });
+
+  const metricMap = { chkSunrise: "sunrise", chkFeels: "feels", chkWind: "wind", chkHumidity: "humidity", chkUv: "uv", chkSunset: "sunset" };
+  Object.entries(metricMap).forEach(([id, key]) => {
+    document.getElementById(id).addEventListener("change", (e) => {
+      state.settings.metrics[key] = e.target.checked;
+      saveSettings();
+      renderCenterWeather();
+    });
   });
 
   // Boot
-  applyThemeAndUnit();
+  hydrateStaticIcons();
+  applyThemeLayoutUnit();
   renderClock();
   renderLocations();
-  refreshAllWeather();
-  refreshPowerwall();
+  refreshAll();
   setInterval(renderClock, 1000);
-  setInterval(refreshPowerwall, 4000);
-  setInterval(refreshAllWeather, 10 * 60 * 1000);
+  restartPolling();
 })();

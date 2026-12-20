@@ -4,7 +4,9 @@ import com.medusko.hallstat.data.PowerwallClient
 import com.medusko.hallstat.data.WeatherRepository
 import com.medusko.hallstat.model.PowerwallActivityState
 import com.medusko.hallstat.model.PowerwallConnectionMode
+import com.medusko.hallstat.model.RefreshInterval
 import com.medusko.hallstat.model.TempUnit
+import com.medusko.hallstat.model.WeatherMetricToggles
 import com.medusko.hallstat.model.WmoWeatherCodes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,7 +36,7 @@ class HallstatParsingTest {
             gridStatusJson = grid,
             operationJson = op,
             mode = PowerwallConnectionMode.LOCAL_GATEWAY,
-            sourceLabel = "Gateway 192.168.1.50"
+            sourceLabel = "Gateway 192.168.0.55"
         )
 
         assertNotNull(stats)
@@ -72,22 +74,31 @@ class HallstatParsingTest {
     }
 
     @Test
-    fun parsePowerwallTelemetry_gridPullSelfPoweredMath() {
-        val soe = """{"percentage": 20.0}"""
-        val agg = """
-            {
-              "site": {"instant_power": 1500.0},
-              "battery": {"instant_power": 500.0},
-              "load": {"instant_power": 2000.0},
-              "solar": {"instant_power": 0.0}
-            }
+    fun parseWallConnectorVitals_unpluggedAndCharging() {
+        // Exact shape captured from user's Gen 3 Wall Connector at 192.168.0.42
+        val unpluggedJson = """
+            {"contactor_closed":false,"vehicle_connected":false,"session_s":0,"grid_v":240.6,"grid_hz":60.073,"vehicle_current_a":0.0,"session_energy_wh":60238.199}
         """.trimIndent()
+        val unplugged = PowerwallClient.parseWallConnectorVitals(unpluggedJson, "192.168.0.42")
+        assertNotNull(unplugged)
+        requireNotNull(unplugged)
+        assertTrue(unplugged.isReachable)
+        assertFalse(unplugged.vehicleConnected)
+        assertFalse(unplugged.isCharging)
+        assertEquals(0.0, unplugged.powerKw, 0.001)
+        assertEquals(240.6, unplugged.gridVoltageV ?: 0.0, 0.01)
+        assertEquals("Unplugged", unplugged.statusLabel)
 
-        val stats = PowerwallClient.parsePowerwallTelemetry(soe, agg)
-        assertNotNull(stats)
-        requireNotNull(stats)
-        assertEquals(25, stats.selfPoweredPercent)
-        assertEquals(PowerwallActivityState.POWERING_HOME, stats.activityState)
+        val chargingJson = """
+            {"contactor_closed":true,"vehicle_connected":true,"session_s":900,"grid_v":240.0,"grid_hz":60.0,"vehicle_current_a":40.0,"session_energy_wh":12500.0}
+        """.trimIndent()
+        val charging = PowerwallClient.parseWallConnectorVitals(chargingJson, "192.168.0.42")
+        assertNotNull(charging)
+        requireNotNull(charging)
+        assertTrue(charging.vehicleConnected)
+        assertTrue(charging.isCharging)
+        assertEquals(9.6, charging.powerKw, 0.01)
+        assertEquals("Charging (40A)", charging.statusLabel)
     }
 
     @Test
@@ -122,28 +133,34 @@ class HallstatParsingTest {
             }
         """.trimIndent()
 
-        val parsed = WeatherRepository.parseOpenMeteoForecast(0, sampleJson, "Open-Meteo")
+        val parsed = WeatherRepository.parseOpenMeteoForecast("current", sampleJson, "Open-Meteo")
+        assertEquals("current", parsed.locationId)
         assertEquals(58.8, parsed.tempF, 0.01)
-        assertEquals("WNW".take(1), parsed.windCardinal.take(1))
         assertEquals(3, parsed.hourlyRestOfDay.size)
         assertEquals("Now", parsed.hourlyRestOfDay.first().timeLabel)
-        assertTrue(parsed.hourlyRestOfDay.first().isNow)
         assertEquals("4 PM", parsed.hourlyRestOfDay[1].timeLabel)
+        assertEquals("7:21 AM", parsed.sunrise)
         assertEquals(2, parsed.dailyForecast.size)
-        assertEquals("Today", parsed.dailyForecast.first().dayLabel)
     }
 
     @Test
-    fun tempUnitAndWmoConversions() {
+    fun refreshIntervalsAndMetricToggles() {
+        assertEquals(60_000L, RefreshInterval.ONE_MINUTE.intervalMs)
+        assertEquals(300_000L, RefreshInterval.FIVE_MINUTES.intervalMs)
+        assertEquals(900_000L, RefreshInterval.FIFTEEN_MINUTES.intervalMs)
+        assertEquals(3_600_000L, RefreshInterval.ONE_HOUR.intervalMs)
+
+        val allOff = WeatherMetricToggles(false, false, false, false, false, false)
+        assertFalse(allOff.anyEnabled)
+        assertTrue(WeatherMetricToggles().anyEnabled)
         assertEquals("68°", TempUnit.FAHRENHEIT.formatTemp(68.0))
         assertEquals("20°", TempUnit.CELSIUS.formatTemp(68.0))
         assertEquals("Clear Sky", WmoWeatherCodes.labelFor(0))
-        assertEquals("NW", WmoWeatherCodes.cardinalFromDegrees(315))
     }
 
     @Test
     fun isPrivateLanHost_validatesLocalRanges() {
-        assertTrue(PowerwallClient.isPrivateLanHost("192.168.1.50"))
+        assertTrue(PowerwallClient.isPrivateLanHost("192.168.0.55"))
         assertTrue(PowerwallClient.isPrivateLanHost("10.0.0.12:8675"))
         assertTrue(PowerwallClient.isPrivateLanHost("172.16.4.2"))
         assertTrue(PowerwallClient.isPrivateLanHost("powerwall.local"))

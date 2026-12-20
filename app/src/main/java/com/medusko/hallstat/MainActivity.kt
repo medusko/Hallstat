@@ -1,7 +1,9 @@
 package com.medusko.hallstat
 
 import android.Manifest
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -9,8 +11,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -37,7 +41,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Hallway kiosk display: keep screen awake and enable immersive bars
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         enableImmersiveKioskBars()
@@ -55,6 +58,17 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.uiState.collectAsState()
+            val config = LocalConfiguration.current
+            val isPortraitScreen = config.orientation == Configuration.ORIENTATION_PORTRAIT
+
+            LaunchedEffect(state.isPortraitMode) {
+                requestedOrientation = if (state.isPortraitMode) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+            }
+
             val systemDark = isSystemInDarkTheme()
             val isDark = when (state.themeMode) {
                 ThemeMode.DARK -> true
@@ -66,14 +80,14 @@ class MainActivity : ComponentActivity() {
                 HallstatScreen(
                     state = state,
                     isDarkTheme = isDark,
+                    isPortraitScreen = isPortraitScreen,
                     onSelectLocation = viewModel::selectLocation,
+                    onMoveLocation = viewModel::moveLocation,
                     onUserScrollInteraction = viewModel::recordUserInteractionOnCustomLocation,
                     onToggleUnit = viewModel::toggleTempUnit,
+                    onToggleOrientation = viewModel::toggleOrientation,
                     onToggleTheme = viewModel::toggleTheme,
-                    onRefreshAll = {
-                        viewModel.refreshAllWeather()
-                        viewModel.refreshPowerwallNow()
-                    },
+                    onRefreshAll = viewModel::refreshAll,
                     onOpenSettings = viewModel::openSettings,
                     onOpenAbout = viewModel::openAbout
                 )
@@ -81,21 +95,32 @@ class MainActivity : ComponentActivity() {
                 if (state.showSettingsDialog) {
                     HallstatSettingsDialog(
                         state = state,
+                        isPortrait = isPortraitScreen,
+                        defaultSubnetPrefix = viewModel.defaultSubnetPrefix(),
                         onDismiss = viewModel::dismissSettings,
                         onSearchCities = viewModel::searchCities,
                         onClearSearch = viewModel::clearCitySearch,
                         onSelectCityForSlot = viewModel::updateCustomLocation,
+                        onMoveLocation = viewModel::moveLocation,
                         onSavePowerwall = viewModel::savePowerwallConfig,
                         onTestPowerwall = viewModel::testPowerwallConfig,
+                        onScanLan = viewModel::scanLanForTeslaDevices,
                         onSetWeatherProvider = viewModel::setWeatherProvider,
+                        onSetRefreshInterval = viewModel::setRefreshInterval,
+                        onSetMetricToggles = viewModel::setMetricToggles,
                         onSetTempUnit = viewModel::setTempUnit,
                         onSetThemeMode = viewModel::setThemeMode,
-                        onSetIdleReturnSeconds = viewModel::setIdleReturnSeconds
+                        onSetPortraitMode = viewModel::setPortraitMode,
+                        onSetIdleReturnSeconds = viewModel::setIdleReturnSeconds,
+                        onSetAllowIpFallback = viewModel::setAllowIpLocationFallback
                     )
                 }
 
                 if (state.showAboutDialog) {
-                    AboutHallstatDialog(onDismiss = viewModel::dismissAbout)
+                    AboutHallstatDialog(
+                        isPortrait = isPortraitScreen,
+                        onDismiss = viewModel::dismissAbout
+                    )
                 }
             }
         }

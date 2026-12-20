@@ -17,10 +17,6 @@ enum class TempUnit(val symbol: String, val label: String) {
         return "${value.roundToInt()}°"
     }
 
-    fun convertValue(tempF: Double): Double {
-        return if (this == FAHRENHEIT) tempF else (tempF - 32.0) * 5.0 / 9.0
-    }
-
     fun formatWind(windMph: Double): String {
         return if (this == FAHRENHEIT) {
             "${windMph.roundToInt()} mph"
@@ -28,6 +24,13 @@ enum class TempUnit(val symbol: String, val label: String) {
             "${(windMph * 1.60934).roundToInt()} km/h"
         }
     }
+}
+
+enum class RefreshInterval(val label: String, val intervalMs: Long) {
+    ONE_MINUTE("1 min", 60_000L),
+    FIVE_MINUTES("5 min", 300_000L),
+    FIFTEEN_MINUTES("15 min", 900_000L),
+    ONE_HOUR("1 hour", 3_600_000L)
 }
 
 enum class WeatherFeedProvider(val label: String, val shortLabel: String) {
@@ -50,8 +53,32 @@ enum class PowerwallActivityState(val label: String) {
     OFF_GRID_BACKUP("Off-Grid Backup")
 }
 
+enum class TeslaDeviceKind(val label: String) {
+    POWERWALL("Powerwall / Gateway"),
+    WALL_CONNECTOR("Wall Connector")
+}
+
+data class DiscoveredTeslaDevice(
+    val ip: String,
+    val kind: TeslaDeviceKind,
+    val title: String,
+    val detail: String
+)
+
+data class WeatherMetricToggles(
+    val showSunrise: Boolean = true,
+    val showFeelsLike: Boolean = true,
+    val showWind: Boolean = true,
+    val showHumidity: Boolean = true,
+    val showUv: Boolean = true,
+    val showSunset: Boolean = true
+) {
+    val anyEnabled: Boolean
+        get() = showSunrise || showFeelsLike || showWind || showHumidity || showUv || showSunset
+}
+
 data class LocationSlot(
-    val index: Int,
+    val id: String,
     val isCurrentLocation: Boolean,
     val name: String,
     val region: String,
@@ -90,7 +117,7 @@ data class DailyForecastItem(
 )
 
 data class LocationWeather(
-    val slotIndex: Int,
+    val locationId: String,
     val tempF: Double,
     val feelsLikeF: Double,
     val highF: Double,
@@ -109,6 +136,20 @@ data class LocationWeather(
     val hourlyRestOfDay: List<HourlyForecastItem>,
     val dailyForecast: List<DailyForecastItem>,
     val isError: Boolean = false
+)
+
+data class WallConnectorStats(
+    val isEnabled: Boolean = true,
+    val host: String = HallstatDefaults.DEFAULT_WALL_CONNECTOR_HOST,
+    val isReachable: Boolean = false,
+    val vehicleConnected: Boolean = false,
+    val isCharging: Boolean = false,
+    val powerKw: Double = 0.0,
+    val currentAmps: Double = 0.0,
+    val gridVoltageV: Double? = null,
+    val gridHz: Double? = null,
+    val sessionEnergyKwh: Double? = null,
+    val statusLabel: String = "Checking..."
 )
 
 data class PowerwallStats(
@@ -133,16 +174,23 @@ data class PowerwallStats(
 
 data class PowerwallConfig(
     val mode: PowerwallConnectionMode = PowerwallConnectionMode.DEMO,
-    val gatewayHost: String = "",
+    val gatewayHost: String = HallstatDefaults.DEFAULT_POWERWALL_HOST,
     val gatewayEmail: String = "",
     val gatewayPassword: String = "",
-    val proxyBaseUrl: String = ""
+    val proxyBaseUrl: String = "",
+    val showWallCharger: Boolean = true,
+    val wallConnectorHost: String = HallstatDefaults.DEFAULT_WALL_CONNECTOR_HOST
 )
 
 object HallstatDefaults {
+    const val CURRENT_LOCATION_ID = "current"
+    const val DEFAULT_POWERWALL_HOST = "192.168.0.55"
+    const val DEFAULT_WALL_CONNECTOR_HOST = "192.168.0.42"
+    const val DEFAULT_SUBNET_PREFIX = "192.168.0"
+
     val defaultLocations = listOf(
         LocationSlot(
-            index = 0,
+            id = CURRENT_LOCATION_ID,
             isCurrentLocation = true,
             name = "Current Location",
             region = "Detecting...",
@@ -150,7 +198,7 @@ object HallstatDefaults {
             longitude = -122.4194
         ),
         LocationSlot(
-            index = 1,
+            id = "custom_1",
             isCurrentLocation = false,
             name = "San Francisco",
             region = "California, US",
@@ -158,7 +206,7 @@ object HallstatDefaults {
             longitude = -122.4194
         ),
         LocationSlot(
-            index = 2,
+            id = "custom_2",
             isCurrentLocation = false,
             name = "New York",
             region = "New York, US",
@@ -166,7 +214,7 @@ object HallstatDefaults {
             longitude = -74.0060
         ),
         LocationSlot(
-            index = 3,
+            id = "custom_3",
             isCurrentLocation = false,
             name = "Tokyo",
             region = "Japan",
@@ -174,7 +222,7 @@ object HallstatDefaults {
             longitude = 139.6503
         ),
         LocationSlot(
-            index = 4,
+            id = "custom_4",
             isCurrentLocation = false,
             name = "Hallstatt",
             region = "Upper Austria, AT",
@@ -212,14 +260,14 @@ object WmoWeatherCodes {
     fun shortLabelFor(code: Int): String = when (code) {
         0 -> "Clear"
         1 -> "Fair"
-        2 -> "Ptly Cloudy"
-        3 -> "Cloudy"
+        2 -> "Cloudy"
+        3 -> "Overcast"
         45, 48 -> "Fog"
         51, 53, 55, 56, 57 -> "Drizzle"
         61, 63, 65, 66, 67 -> "Rain"
         71, 73, 75, 77 -> "Snow"
         80, 81, 82 -> "Showers"
-        85, 86 -> "Snow Shwr"
+        85, 86 -> "Flurries"
         95, 96, 99 -> "Storm"
         else -> "Cloudy"
     }

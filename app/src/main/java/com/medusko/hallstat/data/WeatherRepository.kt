@@ -6,6 +6,7 @@ import android.location.Location
 import android.location.LocationManager
 import com.medusko.hallstat.model.DailyForecastItem
 import com.medusko.hallstat.model.GeocodedCity
+import com.medusko.hallstat.model.HallstatDefaults
 import com.medusko.hallstat.model.HourlyForecastItem
 import com.medusko.hallstat.model.LocationSlot
 import com.medusko.hallstat.model.LocationWeather
@@ -28,13 +29,17 @@ import java.util.Locale
 class WeatherRepository(private val context: Context?) {
 
     @SuppressLint("MissingPermission")
-    suspend fun resolveCurrentLocation(hasLocationPermission: Boolean): LocationSlot = withContext(Dispatchers.IO) {
+    suspend fun resolveCurrentLocation(
+        hasLocationPermission: Boolean,
+        allowIpFallback: Boolean,
+        previousFallback: LocationSlot? = null
+    ): LocationSlot = withContext(Dispatchers.IO) {
         if (hasLocationPermission && context != null) {
             val loc = getBestLastKnownLocation(context)
             if (loc != null) {
                 val resolved = reverseGeocode(loc.latitude, loc.longitude)
                 return@withContext LocationSlot(
-                    index = 0,
+                    id = HallstatDefaults.CURRENT_LOCATION_ID,
                     isCurrentLocation = true,
                     name = resolved.first,
                     region = resolved.second,
@@ -44,37 +49,40 @@ class WeatherRepository(private val context: Context?) {
             }
         }
 
-        // IP geolocation fallback when GPS permission is declined or unavailable on emulator
-        try {
-            val json = httpGet("https://get.geojs.io/v1/ip/geo.json")
-            val obj = JSONObject(json)
-            val lat = obj.optString("latitude").toDoubleOrNull()
-            val lon = obj.optString("longitude").toDoubleOrNull()
-            val city = obj.optString("city", "").ifBlank { "Current Location" }
-            val region = obj.optString("region", "")
-            val countryCode = obj.optString("country_code", "")
-            val regionLabel = listOf(region, countryCode).filter { it.isNotBlank() }.joinToString(", ")
-            if (lat != null && lon != null) {
-                return@withContext LocationSlot(
-                    index = 0,
-                    isCurrentLocation = true,
-                    name = city,
-                    region = regionLabel.ifBlank { "IP Location" },
-                    latitude = lat,
-                    longitude = lon
-                )
+        if (allowIpFallback) {
+            // IP geolocation fallback when GPS permission is declined or unavailable
+            try {
+                val json = httpGet("https://get.geojs.io/v1/ip/geo.json")
+                val obj = JSONObject(json)
+                val lat = obj.optString("latitude").toDoubleOrNull()
+                val lon = obj.optString("longitude").toDoubleOrNull()
+                val city = obj.optString("city", "").ifBlank { "Current Location" }
+                val region = obj.optString("region", "")
+                val countryCode = obj.optString("country_code", "")
+                val regionLabel = listOf(region, countryCode).filter { it.isNotBlank() }.joinToString(", ")
+                if (lat != null && lon != null) {
+                    return@withContext LocationSlot(
+                        id = HallstatDefaults.CURRENT_LOCATION_ID,
+                        isCurrentLocation = true,
+                        name = city,
+                        region = regionLabel.ifBlank { "IP Location" },
+                        latitude = lat,
+                        longitude = lon
+                    )
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
 
-        LocationSlot(
-            index = 0,
-            isCurrentLocation = true,
-            name = "San Francisco",
-            region = "California, US",
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
+        previousFallback?.copy(id = HallstatDefaults.CURRENT_LOCATION_ID, isCurrentLocation = true)
+            ?: LocationSlot(
+                id = HallstatDefaults.CURRENT_LOCATION_ID,
+                isCurrentLocation = true,
+                name = "San Francisco",
+                region = "California, US",
+                latitude = 37.7749,
+                longitude = -122.4194
+            )
     }
 
     suspend fun searchCities(query: String): List<GeocodedCity> = withContext(Dispatchers.IO) {
@@ -101,7 +109,7 @@ class WeatherRepository(private val context: Context?) {
             }
         } catch (_: Exception) {
             LocationWeather(
-                slotIndex = slot.index,
+                locationId = slot.id,
                 tempF = 64.0,
                 feelsLikeF = 63.0,
                 highF = 69.0,
@@ -137,7 +145,7 @@ class WeatherRepository(private val context: Context?) {
             slot.longitude
         )
         val raw = httpGet(url)
-        return parseOpenMeteoForecast(slot.index, raw, providerLabel)
+        return parseOpenMeteoForecast(slot.id, raw, providerLabel)
     }
 
     private fun fetchNoaaEnriched(slot: LocationSlot): LocationWeather {
@@ -248,7 +256,7 @@ class WeatherRepository(private val context: Context?) {
         }
 
         fun parseOpenMeteoForecast(
-            slotIndex: Int,
+            locationId: String,
             rawJson: String,
             providerLabel: String,
             nowEpochMs: Long = System.currentTimeMillis()
@@ -341,7 +349,7 @@ class WeatherRepository(private val context: Context?) {
             }
 
             return LocationWeather(
-                slotIndex = slotIndex,
+                locationId = locationId,
                 tempF = tempF,
                 feelsLikeF = feelsLikeF,
                 highF = todayHigh,

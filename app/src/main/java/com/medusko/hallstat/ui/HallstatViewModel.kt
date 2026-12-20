@@ -5,15 +5,21 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.medusko.hallstat.data.HallstatPreferences
 import com.medusko.hallstat.data.PowerwallClient
+import com.medusko.hallstat.data.TeslaLanScanner
 import com.medusko.hallstat.data.WeatherRepository
+import com.medusko.hallstat.model.DiscoveredTeslaDevice
 import com.medusko.hallstat.model.GeocodedCity
+import com.medusko.hallstat.model.HallstatDefaults
 import com.medusko.hallstat.model.LocationSlot
 import com.medusko.hallstat.model.LocationWeather
 import com.medusko.hallstat.model.PowerwallConfig
 import com.medusko.hallstat.model.PowerwallStats
+import com.medusko.hallstat.model.RefreshInterval
 import com.medusko.hallstat.model.TempUnit
 import com.medusko.hallstat.model.ThemeMode
+import com.medusko.hallstat.model.WallConnectorStats
 import com.medusko.hallstat.model.WeatherFeedProvider
+import com.medusko.hallstat.model.WeatherMetricToggles
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,17 +34,25 @@ import kotlinx.coroutines.launch
 
 data class HallstatUiState(
     val locations: List<LocationSlot> = emptyList(),
-    val weatherBySlot: Map<Int, LocationWeather> = emptyMap(),
-    val selectedSlotIndex: Int = 0,
+    val weatherById: Map<String, LocationWeather> = emptyMap(),
+    val selectedLocationId: String = HallstatDefaults.CURRENT_LOCATION_ID,
     val idleSecondsRemaining: Int = 0,
     val idleReturnConfiguredSeconds: Int = HallstatPreferences.DEFAULT_IDLE_RETURN_SECONDS,
-    val isRefreshingWeather: Boolean = false,
+    val isRefreshing: Boolean = false,
     val powerwallStats: PowerwallStats = PowerwallClient.buildDemoStats(),
+    val wallConnectorStats: WallConnectorStats = WallConnectorStats(),
     val powerwallConfig: PowerwallConfig = PowerwallConfig(),
     val isTestingPowerwall: Boolean = false,
     val powerwallTestMessage: String? = null,
+    val isScanningLan: Boolean = false,
+    val lanScanMessage: String? = null,
+    val discoveredDevices: List<DiscoveredTeslaDevice> = emptyList(),
     val themeMode: ThemeMode = ThemeMode.DARK,
     val tempUnit: TempUnit = TempUnit.FAHRENHEIT,
+    val isPortraitMode: Boolean = false,
+    val refreshInterval: RefreshInterval = RefreshInterval.ONE_MINUTE,
+    val metricToggles: WeatherMetricToggles = WeatherMetricToggles(),
+    val allowIpLocationFallback: Boolean = true,
     val weatherProvider: WeatherFeedProvider = WeatherFeedProvider.OPEN_METEO,
     val citySearchResults: List<GeocodedCity> = emptyList(),
     val isSearchingCities: Boolean = false,
@@ -47,10 +61,10 @@ data class HallstatUiState(
     val showAboutDialog: Boolean = false
 ) {
     val activeLocation: LocationSlot?
-        get() = locations.firstOrNull { it.index == selectedSlotIndex } ?: locations.firstOrNull()
+        get() = locations.firstOrNull { it.id == selectedLocationId } ?: locations.firstOrNull()
 
     val activeWeather: LocationWeather?
-        get() = weatherBySlot[selectedSlotIndex] ?: weatherBySlot[0]
+        get() = weatherById[selectedLocationId] ?: weatherById[HallstatDefaults.CURRENT_LOCATION_ID]
 }
 
 class HallstatViewModel(application: Application) : AndroidViewModel(application) {
@@ -66,24 +80,28 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             powerwallConfig = prefs.loadPowerwallConfig(),
             themeMode = prefs.themeMode,
             tempUnit = prefs.tempUnit,
+            isPortraitMode = prefs.isPortraitMode,
+            refreshInterval = prefs.refreshInterval,
+            metricToggles = prefs.metricToggles,
+            allowIpLocationFallback = prefs.allowIpLocationFallback,
             weatherProvider = prefs.weatherFeedProvider
         )
     )
     val uiState: StateFlow<HallstatUiState> = _uiState.asStateFlow()
 
     private var hasLocationPermission = false
+    private var pollingJob: Job? = null
     private var idleTimerJob: Job? = null
     private var citySearchJob: Job? = null
-    private var startedLoops = false
+    private var initialized = false
 
     fun initialize(locationPermissionGranted: Boolean) {
         hasLocationPermission = locationPermissionGranted
-        if (!startedLoops) {
-            startedLoops = true
-            startWeatherLoop()
-            startPowerwallLoop()
+        if (!initialized) {
+            initialized = true
+            restartUnifiedPollingLoop()
         } else {
-            refreshAllWeather()
+            refreshAll()
         }
     }
 
@@ -94,71 +112,107 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun startWeatherLoop() {
-        viewModelScope.launch {
+    private fun restartUnifiedPollingLoop() {
+        pollingJob?.cancel()
+        pollingJob = viewModelScope.launch {
             while (isActive) {
-                refreshAllWeather()
-                delay(WEATHER_REFRESH_MS)
+                refreshAllInternal()
+                delay(_uiState.value.refreshInterval.intervalMs)
             }
         }
     }
 
-    private fun startPowerwallLoop() {
+    fun refreshAll() {
         viewModelScope.launch {
-            while (isActive) {
-                val stats = powerwallClient.fetchStats(_uiState.value.powerwallConfig)
-                _uiState.update { it.copy(powerwallStats = stats) }
-                delay(POWERWALL_REFRESH_MS)
-            }
+            refreshAllInternal()
         }
+    }
+
+    private suspend fun refreshAllInternal() {
+        _uiState.update { it.copy(isRefreshing = true) }
+        coroutineScope {
+            val weatherTask = async { refreshWeatherInternal() }
+            val energyTask = async { refreshEnergyInternal() }
+            weatherTask.await()
+            energyTask.await()
+        }
+        _uiState.update { it.copy(isRefreshing = false) }
     }
 
     fun refreshAllWeather() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshingWeather = true) }
-            val resolvedCurrent = weatherRepo.resolveCurrentLocation(hasLocationPermission)
-            prefs.saveCurrentLocationSlot(resolvedCurrent)
-
-            val updatedLocations = listOf(resolvedCurrent) + _uiState.value.locations.drop(1)
-            _uiState.update { it.copy(locations = updatedLocations) }
-
-            val provider = _uiState.value.weatherProvider
-            val fetched = coroutineScope {
-                updatedLocations.map { slot ->
-                    async {
-                        slot.index to weatherRepo.fetchWeather(slot, provider)
-                    }
-                }.awaitAll().toMap()
-            }
-
-            _uiState.update { state ->
-                state.copy(
-                    weatherBySlot = fetched,
-                    isRefreshingWeather = false
-                )
-            }
+            _uiState.update { it.copy(isRefreshing = true) }
+            refreshWeatherInternal()
+            _uiState.update { it.copy(isRefreshing = false) }
         }
     }
 
-    fun refreshPowerwallNow() {
+    private suspend fun refreshWeatherInternal() {
+        val currentBefore = _uiState.value.locations.firstOrNull { it.isCurrentLocation }
+        val resolvedCurrent = weatherRepo.resolveCurrentLocation(
+            hasLocationPermission = hasLocationPermission,
+            allowIpFallback = _uiState.value.allowIpLocationFallback,
+            previousFallback = currentBefore
+        )
+
+        val updatedLocations = _uiState.value.locations.map { slot ->
+            if (slot.isCurrentLocation) resolvedCurrent else slot
+        }
+        prefs.saveLocationsOrder(updatedLocations)
+        _uiState.update { it.copy(locations = updatedLocations) }
+
+        val provider = _uiState.value.weatherProvider
+        val fetched = coroutineScope {
+            updatedLocations.map { slot ->
+                async {
+                    slot.id to weatherRepo.fetchWeather(slot, provider)
+                }
+            }.awaitAll().toMap()
+        }
+        _uiState.update { state ->
+            state.copy(weatherById = state.weatherById + fetched)
+        }
+    }
+
+    fun refreshEnergyNow() {
         viewModelScope.launch {
-            val stats = powerwallClient.fetchStats(_uiState.value.powerwallConfig)
-            _uiState.update { it.copy(powerwallStats = stats) }
+            refreshEnergyInternal()
         }
     }
 
-    fun selectLocation(slotIndex: Int) {
-        val clamped = slotIndex.coerceIn(0, 4)
-        _uiState.update { it.copy(selectedSlotIndex = clamped) }
-        if (clamped == 0) {
+    private suspend fun refreshEnergyInternal() {
+        val config = _uiState.value.powerwallConfig
+        coroutineScope {
+            val pwTask = async { powerwallClient.fetchStats(config) }
+            val wcTask = async { powerwallClient.fetchWallConnectorStats(config) }
+            val pwStats = pwTask.await()
+            val wcStats = wcTask.await()
+            _uiState.update {
+                it.copy(powerwallStats = pwStats, wallConnectorStats = wcStats)
+            }
+        }
+    }
+
+    fun selectLocation(locationId: String) {
+        _uiState.update { it.copy(selectedLocationId = locationId) }
+        if (locationId == HallstatDefaults.CURRENT_LOCATION_ID) {
             cancelIdleTimer()
         } else {
             resetIdleTimer()
         }
     }
 
+    fun moveLocation(fromIndex: Int, toIndex: Int) {
+        val current = _uiState.value.locations.toMutableList()
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val item = current.removeAt(fromIndex)
+        current.add(toIndex, item)
+        prefs.saveLocationsOrder(current)
+        _uiState.update { it.copy(locations = current) }
+    }
+
     fun recordUserInteractionOnCustomLocation() {
-        if (_uiState.value.selectedSlotIndex != 0) {
+        if (_uiState.value.selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID) {
             resetIdleTimer()
         }
     }
@@ -166,7 +220,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     private fun resetIdleTimer() {
         idleTimerJob?.cancel()
         val configured = _uiState.value.idleReturnConfiguredSeconds
-        if (configured <= 0 || _uiState.value.selectedSlotIndex == 0) {
+        if (configured <= 0 || _uiState.value.selectedLocationId == HallstatDefaults.CURRENT_LOCATION_ID) {
             _uiState.update { it.copy(idleSecondsRemaining = 0) }
             return
         }
@@ -178,8 +232,13 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 remaining -= 1
                 _uiState.update { it.copy(idleSecondsRemaining = remaining) }
             }
-            if (isActive && _uiState.value.selectedSlotIndex != 0) {
-                _uiState.update { it.copy(selectedSlotIndex = 0, idleSecondsRemaining = 0) }
+            if (isActive && _uiState.value.selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID) {
+                _uiState.update {
+                    it.copy(
+                        selectedLocationId = HallstatDefaults.CURRENT_LOCATION_ID,
+                        idleSecondsRemaining = 0
+                    )
+                }
             }
         }
     }
@@ -212,6 +271,32 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(themeMode = mode) }
     }
 
+    fun toggleOrientation() {
+        setPortraitMode(!_uiState.value.isPortraitMode)
+    }
+
+    fun setPortraitMode(portrait: Boolean) {
+        prefs.isPortraitMode = portrait
+        _uiState.update { it.copy(isPortraitMode = portrait) }
+    }
+
+    fun setRefreshInterval(interval: RefreshInterval) {
+        prefs.refreshInterval = interval
+        _uiState.update { it.copy(refreshInterval = interval) }
+        restartUnifiedPollingLoop()
+    }
+
+    fun setMetricToggles(toggles: WeatherMetricToggles) {
+        prefs.metricToggles = toggles
+        _uiState.update { it.copy(metricToggles = toggles) }
+    }
+
+    fun setAllowIpLocationFallback(allow: Boolean) {
+        prefs.allowIpLocationFallback = allow
+        _uiState.update { it.copy(allowIpLocationFallback = allow) }
+        refreshAllWeather()
+    }
+
     fun setWeatherProvider(provider: WeatherFeedProvider) {
         prefs.weatherFeedProvider = provider
         _uiState.update { it.copy(weatherProvider = provider) }
@@ -222,7 +307,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         val safe = seconds.coerceAtLeast(0)
         prefs.idleReturnSeconds = safe
         _uiState.update { it.copy(idleReturnConfiguredSeconds = safe) }
-        if (_uiState.value.selectedSlotIndex != 0) {
+        if (_uiState.value.selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID) {
             resetIdleTimer()
         }
     }
@@ -232,7 +317,8 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 showSettingsDialog = true,
                 settingsInitialTab = initialTab,
-                powerwallTestMessage = null
+                powerwallTestMessage = null,
+                lanScanMessage = null
             )
         }
     }
@@ -244,7 +330,8 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 showSettingsDialog = false,
                 citySearchResults = emptyList(),
                 isSearchingCities = false,
-                powerwallTestMessage = null
+                powerwallTestMessage = null,
+                lanScanMessage = null
             )
         }
     }
@@ -276,18 +363,21 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(citySearchResults = emptyList(), isSearchingCities = false) }
     }
 
-    fun updateCustomLocation(slotIndex: Int, city: GeocodedCity) {
-        if (slotIndex !in 1..4) return
-        val newSlot = LocationSlot(
-            index = slotIndex,
-            isCurrentLocation = false,
-            name = city.name,
-            region = city.displaySubtitle,
-            latitude = city.latitude,
-            longitude = city.longitude
-        )
-        val updated = _uiState.value.locations.map { if (it.index == slotIndex) newSlot else it }
-        prefs.saveCustomLocations(updated.drop(1))
+    fun updateCustomLocation(locationId: String, city: GeocodedCity) {
+        if (locationId == HallstatDefaults.CURRENT_LOCATION_ID) return
+        val updated = _uiState.value.locations.map { slot ->
+            if (slot.id == locationId) {
+                slot.copy(
+                    name = city.name,
+                    region = city.displaySubtitle,
+                    latitude = city.latitude,
+                    longitude = city.longitude
+                )
+            } else {
+                slot
+            }
+        }
+        prefs.saveLocationsOrder(updated)
         _uiState.update {
             it.copy(
                 locations = updated,
@@ -295,10 +385,11 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 isSearchingCities = false
             )
         }
+        val target = updated.firstOrNull { it.id == locationId } ?: return
         viewModelScope.launch {
-            val w = weatherRepo.fetchWeather(newSlot, _uiState.value.weatherProvider)
+            val w = weatherRepo.fetchWeather(target, _uiState.value.weatherProvider)
             _uiState.update { state ->
-                state.copy(weatherBySlot = state.weatherBySlot + (slotIndex to w))
+                state.copy(weatherById = state.weatherById + (locationId to w))
             }
         }
     }
@@ -310,31 +401,64 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         }
         prefs.savePowerwallConfig(config)
         _uiState.update { it.copy(powerwallConfig = config, powerwallTestMessage = null) }
-        refreshPowerwallNow()
+        refreshEnergyNow()
     }
 
     fun testPowerwallConfig(config: PowerwallConfig) {
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingPowerwall = true, powerwallTestMessage = null) }
             prefs.cachedGatewayToken = ""
-            val result = powerwallClient.fetchStats(config)
-            val msg = if (result.errorMessage != null) {
-                "Connection failed: ${result.errorMessage}"
+            val pw = powerwallClient.fetchStats(config)
+            val wc = powerwallClient.fetchWallConnectorStats(config)
+            val pwMsg = if (pw.errorMessage != null) {
+                "Powerwall failed: ${pw.errorMessage}"
             } else {
-                "Connected (${result.sourceLabel}): ${result.batteryPercent.toInt()}% SoC, Load ${PowerwallClient.formatKw(result.houseLoadKw)}"
+                "Powerwall OK (${pw.sourceLabel}): ${pw.batteryPercent.toInt()}% SoC"
+            }
+            val wcMsg = if (!config.showWallCharger) {
+                "Wall Connector hidden"
+            } else if (wc.isReachable) {
+                "Wall Connector OK (${wc.host}): ${wc.statusLabel}"
+            } else {
+                "Wall Connector unreachable (${wc.host})"
             }
             _uiState.update {
                 it.copy(
                     isTestingPowerwall = false,
-                    powerwallTestMessage = msg,
-                    powerwallStats = if (result.errorMessage == null) result else it.powerwallStats
+                    powerwallTestMessage = "$pwMsg | $wcMsg",
+                    powerwallStats = if (pw.errorMessage == null) pw else it.powerwallStats,
+                    wallConnectorStats = wc
                 )
             }
         }
     }
 
-    companion object {
-        private const val WEATHER_REFRESH_MS = 10 * 60 * 1000L
-        private const val POWERWALL_REFRESH_MS = 4000L
+    fun defaultSubnetPrefix(): String {
+        return TeslaLanScanner.detectDefaultSubnetPrefix(_uiState.value.powerwallConfig.gatewayHost)
+    }
+
+    fun scanLanForTeslaDevices(subnetPrefix: String) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isScanningLan = true,
+                    lanScanMessage = "Scanning $subnetPrefix.1 to $subnetPrefix.254...",
+                    discoveredDevices = emptyList()
+                )
+            }
+            val devices = TeslaLanScanner.scanSubnet(subnetPrefix)
+            val msg = if (devices.isEmpty()) {
+                "No Tesla devices responded on $subnetPrefix.0/24."
+            } else {
+                "Found ${devices.size} Tesla device${if (devices.size == 1) "" else "s"} on $subnetPrefix.0/24. Tap to apply."
+            }
+            _uiState.update {
+                it.copy(
+                    isScanningLan = false,
+                    lanScanMessage = msg,
+                    discoveredDevices = devices
+                )
+            }
+        }
     }
 }

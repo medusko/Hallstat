@@ -4,6 +4,7 @@ import com.medusko.hallstat.model.PowerwallActivityState
 import com.medusko.hallstat.model.PowerwallConfig
 import com.medusko.hallstat.model.PowerwallConnectionMode
 import com.medusko.hallstat.model.PowerwallStats
+import com.medusko.hallstat.model.WallConnectorStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -34,6 +35,39 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
             PowerwallConnectionMode.LOCAL_GATEWAY -> fetchLocalGatewayStats(config)
             PowerwallConnectionMode.PYPOWERWALL_PROXY -> fetchProxyStats(config)
         }
+    }
+
+    suspend fun fetchWallConnectorStats(config: PowerwallConfig): WallConnectorStats = withContext(Dispatchers.IO) {
+        val host = normalizeHost(config.wallConnectorHost)
+        if (!config.showWallCharger) {
+            return@withContext WallConnectorStats(
+                isEnabled = false,
+                host = host,
+                statusLabel = "Disabled"
+            )
+        }
+        if (host.isBlank()) {
+            return@withContext WallConnectorStats(
+                isEnabled = true,
+                host = "",
+                isReachable = false,
+                statusLabel = "Not Configured"
+            )
+        }
+        val raw = httpRequest(
+            urlStr = "http://$host/api/1/vitals",
+            method = "GET",
+            headers = mapOf("Accept" to "application/json")
+        )
+        if (!raw.isNullOrBlank()) {
+            parseWallConnectorVitals(raw, host)?.let { return@withContext it }
+        }
+        WallConnectorStats(
+            isEnabled = true,
+            host = host,
+            isReachable = false,
+            statusLabel = "Offline"
+        )
     }
 
     private fun fetchLocalGatewayStats(config: PowerwallConfig): PowerwallStats {
@@ -444,6 +478,48 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         }
 
         fun formatKw(value: Double): String = String.format(java.util.Locale.US, "%.2f kW", value)
+
+        /**
+         * Parses Tesla Gen 3 Wall Connector local `/api/1/vitals` JSON payload.
+         */
+        fun parseWallConnectorVitals(rawJson: String, host: String): WallConnectorStats? {
+            return try {
+                val obj = JSONObject(rawJson)
+                if (!obj.has("vehicle_connected") && !obj.has("grid_v")) return null
+                val vehicleConnected = obj.optBoolean("vehicle_connected", false)
+                val contactorClosed = obj.optBoolean("contactor_closed", false)
+                val currentA = max(0.0, obj.optDouble("vehicle_current_a", 0.0))
+                val gridV = obj.optDouble("grid_v", Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
+                val gridHz = obj.optDouble("grid_hz", Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
+                val sessionWh = obj.optDouble("session_energy_wh", Double.NaN).takeIf { !it.isNaN() && it >= 0.0 }
+                val powerKw = if (vehicleConnected && (contactorClosed || currentA > 0.1) && gridV != null) {
+                    (currentA * gridV) / 1000.0
+                } else {
+                    0.0
+                }
+                val isCharging = vehicleConnected && (contactorClosed || powerKw > 0.05)
+                val statusLabel = when {
+                    isCharging -> "Charging (${currentA.roundToInt()}A)"
+                    vehicleConnected -> "Plugged In (Idle)"
+                    else -> "Unplugged"
+                }
+                WallConnectorStats(
+                    isEnabled = true,
+                    host = host,
+                    isReachable = true,
+                    vehicleConnected = vehicleConnected,
+                    isCharging = isCharging,
+                    powerKw = powerKw,
+                    currentAmps = currentA,
+                    gridVoltageV = gridV,
+                    gridHz = gridHz,
+                    sessionEnergyKwh = sessionWh?.div(1000.0),
+                    statusLabel = statusLabel
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
 
         private fun errorStats(
             mode: PowerwallConnectionMode,
