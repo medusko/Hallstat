@@ -546,6 +546,8 @@
     document.getElementById("btnUnit").textContent = `°${state.settings.unit}`;
     document.getElementById("drawerTrigger").classList.toggle("hidden", !state.settings.fullScreen);
     document.getElementById("embeddedClockRow").classList.toggle("hidden", !state.settings.fullScreen);
+    document.getElementById("btnEditLocations").classList.toggle("hidden", Boolean(state.settings.fullScreen));
+    document.getElementById("btnPowerwallSetup").classList.toggle("hidden", Boolean(state.settings.fullScreen));
     if (!state.settings.fullScreen) setDrawerOpen(false);
     renderClock();
   }
@@ -949,6 +951,7 @@
   document.getElementById("drwFlip").addEventListener("click", () => { toggleLayout(); setDrawerOpen(false); });
   document.getElementById("drwTheme").addEventListener("click", toggleTheme);
   document.getElementById("drwAbout").addEventListener("click", () => { setDrawerOpen(false); aboutModal.classList.remove("hidden"); });
+  document.getElementById("drwLocations").addEventListener("click", () => { setDrawerOpen(false); openSettings("locations"); });
   document.getElementById("drwSettings").addEventListener("click", () => { setDrawerOpen(false); openSettings("display"); });
   document.getElementById("drwPowerwall").addEventListener("click", () => { setDrawerOpen(false); openSettings("powerwall"); });
 

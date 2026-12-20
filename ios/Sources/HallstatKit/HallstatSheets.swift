@@ -107,6 +107,21 @@ struct HallstatSettingsSheet: View {
 
     private var displayTab: some View {
         Form {
+            Section("Text Scaling (100% to 200%)") {
+                VStack(alignment: .leading) {
+                    Text("Dashboard Font Scale: \(viewModel.fontScalePercent)%")
+                        .font(.subheadline.bold())
+                    Slider(
+                        value: Binding(
+                            get: { Double(viewModel.fontScalePercent) },
+                            set: { viewModel.fontScalePercent = HallstatStore.snapFontScale(Int($0.rounded())) }
+                        ),
+                        in: 100...200,
+                        step: 25
+                    )
+                }
+            }
+
             Section("Auto-Refresh Interval") {
                 Picker("Refresh Every", selection: $viewModel.refreshInterval) {
                     ForEach(RefreshInterval.allCases) { interval in
@@ -137,18 +152,6 @@ struct HallstatSettingsSheet: View {
                 Toggle("Full Screen Mode", isOn: $viewModel.isFullScreenMode)
                 Toggle("24-Hour Clock", isOn: $viewModel.use24HourTime)
                 Toggle("Portrait Layout", isOn: $viewModel.isPortraitOverride)
-                VStack(alignment: .leading) {
-                    Text("Font Size Scale: \(viewModel.fontScalePercent)%")
-                        .font(.subheadline)
-                    Slider(
-                        value: Binding(
-                            get: { Double(viewModel.fontScalePercent) },
-                            set: { viewModel.fontScalePercent = HallstatStore.snapFontScale(Int($0.rounded())) }
-                        ),
-                        in: 100...200,
-                        step: 25
-                    )
-                }
                 Picker("Units", selection: $viewModel.tempUnit) {
                     ForEach(TempUnit.allCases) { unit in
                         Text(unit.symbol).tag(unit)

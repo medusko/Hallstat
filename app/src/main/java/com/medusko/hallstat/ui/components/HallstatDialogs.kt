@@ -229,6 +229,70 @@ fun HallstatSettingsDialog(
                         )
 
                         1 -> {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Text Scaling",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Adjust dashboard font size from 100% to 200% in 25% steps",
+                                                fontSize = 9.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = "${state.fontScalePercent}%",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Slider(
+                                        value = state.fontScalePercent.toFloat(),
+                                        onValueChange = { raw ->
+                                            val snapped = ((raw / 25f).roundToInt() * 25).coerceIn(100, 200)
+                                            onSetFontScalePercent(snapped)
+                                        },
+                                        valueRange = 100f..200f,
+                                        steps = 3,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        listOf(100, 125, 150, 175, 200).forEach { pct ->
+                                            SelectableChip("$pct%", state.fontScalePercent == pct) {
+                                                onSetFontScalePercent(pct)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             Text(
                                 text = "Auto-Refresh Interval (Weather, Hazards & Powerwall)",
                                 fontSize = 11.5.sp,
@@ -320,63 +384,6 @@ fun HallstatSettingsDialog(
                                 }
                                 ThemeMode.entries.forEach { mode ->
                                     SelectableChip(mode.label, state.themeMode == mode) { onSetThemeMode(mode) }
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "Font Size Scale",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                        ) {
-                                            Text(
-                                                text = "${state.fontScalePercent}%",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Black,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    Slider(
-                                        value = state.fontScalePercent.toFloat(),
-                                        onValueChange = { raw ->
-                                            val snapped = ((raw / 25f).roundToInt() * 25).coerceIn(100, 200)
-                                            onSetFontScalePercent(snapped)
-                                        },
-                                        valueRange = 100f..200f,
-                                        steps = 3,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        listOf(100, 125, 150, 175, 200).forEach { pct ->
-                                            SelectableChip("$pct%", state.fontScalePercent == pct) {
-                                                onSetFontScalePercent(pct)
-                                            }
-                                        }
-                                    }
                                 }
                             }
 

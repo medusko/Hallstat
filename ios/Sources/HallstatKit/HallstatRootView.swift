@@ -86,7 +86,7 @@ public struct HallstatRootView: View {
                         Color.black.opacity(0.45)
                             .ignoresSafeArea()
                             .onTapGesture { viewModel.showDrawer = false }
-                        controlDrawer
+                        controlDrawer(maxHeight: max(180, geo.size.height - 24))
                             .padding(.top, 10)
                             .padding(.trailing, 12)
                     } else {
@@ -238,7 +238,7 @@ public struct HallstatRootView: View {
         }
     }
 
-    private var controlDrawer: some View {
+    private func controlDrawer(maxHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("CONTROLS")
@@ -251,40 +251,55 @@ public struct HallstatRootView: View {
                         .foregroundColor(palette.textSecondary)
                 }
             }
-            drawerRow("Exit Full Screen", icon: "arrow.down.right.and.arrow.up.left") {
-                viewModel.isFullScreenMode = false
-                viewModel.showDrawer = false
-                viewModel.persistDisplayPrefs()
-            }
-            drawerRow("Units (\(viewModel.tempUnit.symbol))", icon: "thermometer") {
-                viewModel.tempUnit = viewModel.tempUnit == .fahrenheit ? .celsius : .fahrenheit
-                viewModel.persistDisplayPrefs()
-            }
-            drawerRow("Refresh Now", icon: "arrow.clockwise") {
-                viewModel.showDrawer = false
-                Task { await viewModel.refreshAll() }
-            }
-            drawerRow("Flip Orientation", icon: "rectangle.portrait.rotate") {
-                viewModel.isPortraitOverride.toggle()
-                viewModel.showDrawer = false
-                viewModel.persistDisplayPrefs()
-            }
-            drawerRow(palette.isDark ? "Light Theme" : "Dark Theme", icon: palette.isDark ? "sun.max.fill" : "moon.fill") {
-                viewModel.themeMode = palette.isDark ? .light : .dark
-                viewModel.persistDisplayPrefs()
-            }
-            drawerRow("About", icon: "info.circle") {
-                viewModel.showDrawer = false
-                viewModel.showInfo = true
-            }
-            drawerRow("Settings", icon: "gearshape.fill") {
-                viewModel.showDrawer = false
-                viewModel.settingsTab = 1
-                viewModel.showSettings = true
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 6) {
+                    drawerRow("Exit Full Screen", icon: "arrow.down.right.and.arrow.up.left") {
+                        viewModel.isFullScreenMode = false
+                        viewModel.showDrawer = false
+                        viewModel.persistDisplayPrefs()
+                    }
+                    drawerRow("Units (\(viewModel.tempUnit.symbol))", icon: "thermometer") {
+                        viewModel.tempUnit = viewModel.tempUnit == .fahrenheit ? .celsius : .fahrenheit
+                        viewModel.persistDisplayPrefs()
+                    }
+                    drawerRow("Refresh Now", icon: "arrow.clockwise") {
+                        viewModel.showDrawer = false
+                        Task { await viewModel.refreshAll() }
+                    }
+                    drawerRow("Flip Orientation", icon: "rectangle.portrait.rotate") {
+                        viewModel.isPortraitOverride.toggle()
+                        viewModel.showDrawer = false
+                        viewModel.persistDisplayPrefs()
+                    }
+                    drawerRow(palette.isDark ? "Light Theme" : "Dark Theme", icon: palette.isDark ? "sun.max.fill" : "moon.fill") {
+                        viewModel.themeMode = palette.isDark ? .light : .dark
+                        viewModel.persistDisplayPrefs()
+                    }
+                    drawerRow("Locations", icon: "mappin.and.ellipse") {
+                        viewModel.showDrawer = false
+                        viewModel.settingsTab = 0
+                        viewModel.showSettings = true
+                    }
+                    drawerRow("Powerwall & EV", icon: "bolt.fill") {
+                        viewModel.showDrawer = false
+                        viewModel.settingsTab = 2
+                        viewModel.showSettings = true
+                    }
+                    drawerRow("About", icon: "info.circle") {
+                        viewModel.showDrawer = false
+                        viewModel.showInfo = true
+                    }
+                    drawerRow("Settings", icon: "gearshape.fill") {
+                        viewModel.showDrawer = false
+                        viewModel.settingsTab = 1
+                        viewModel.showSettings = true
+                    }
+                }
             }
         }
         .padding(12)
-        .frame(width: 210)
+        .frame(width: 215)
+        .frame(maxHeight: maxHeight)
         .background(palette.surface)
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border, lineWidth: 1))
         .cornerRadius(14)

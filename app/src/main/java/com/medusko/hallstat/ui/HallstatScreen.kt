@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -277,75 +278,81 @@ fun HallstatScreen(
                 }
             }
 
-            // Full Screen Drawer Trigger & Floating Controls Drawer
+            // Full Screen Drawer Trigger & Scrollable Floating Controls Drawer (normal UI density)
             if (state.isFullScreenMode) {
-                if (state.showFullScreenDrawer) {
+                CompositionLocalProvider(LocalDensity provides baseDensity) {
+                    if (state.showFullScreenDrawer) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .clickable { onSetDrawerOpen(false) }
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .clickable { onSetDrawerOpen(false) }
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 8.dp, end = 10.dp)
-                ) {
-                    if (!state.showFullScreenDrawer) {
-                        Surface(
-                            shape = RoundedCornerShape(9.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clickable { onSetDrawerOpen(true) }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Menu,
-                                    contentDescription = "Open controls drawer",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            .align(Alignment.TopEnd)
+                            .padding(top = 8.dp, end = 10.dp)
+                    ) {
+                        if (!state.showFullScreenDrawer) {
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clickable { onSetDrawerOpen(true) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Menu,
+                                        contentDescription = "Open controls drawer",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
+                        } else {
+                            FullScreenControlDrawer(
+                                powerwallMode = state.powerwallConfig.mode,
+                                powerwallHasError = state.powerwallStats.errorMessage != null,
+                                tempUnit = state.tempUnit,
+                                isDarkTheme = isDarkTheme,
+                                isRefreshing = state.isRefreshing,
+                                onClose = { onSetDrawerOpen(false) },
+                                onExitFullScreen = {
+                                    onSetDrawerOpen(false)
+                                    onToggleFullScreen()
+                                },
+                                onToggleUnit = onToggleUnit,
+                                onRefresh = {
+                                    onRefreshAll()
+                                    onSetDrawerOpen(false)
+                                },
+                                onToggleOrientation = {
+                                    onToggleOrientation()
+                                    onSetDrawerOpen(false)
+                                },
+                                onOpenAbout = {
+                                    onSetDrawerOpen(false)
+                                    onOpenAbout()
+                                },
+                                onToggleTheme = onToggleTheme,
+                                onOpenLocationsSettings = {
+                                    onSetDrawerOpen(false)
+                                    onOpenSettings(0)
+                                },
+                                onOpenSettings = {
+                                    onSetDrawerOpen(false)
+                                    onOpenSettings(1)
+                                },
+                                onOpenPowerwallSettings = {
+                                    onSetDrawerOpen(false)
+                                    onOpenSettings(2)
+                                }
+                            )
                         }
-                    } else {
-                        FullScreenControlDrawer(
-                            powerwallMode = state.powerwallConfig.mode,
-                            powerwallHasError = state.powerwallStats.errorMessage != null,
-                            tempUnit = state.tempUnit,
-                            isDarkTheme = isDarkTheme,
-                            isRefreshing = state.isRefreshing,
-                            onClose = { onSetDrawerOpen(false) },
-                            onExitFullScreen = {
-                                onSetDrawerOpen(false)
-                                onToggleFullScreen()
-                            },
-                            onToggleUnit = onToggleUnit,
-                            onRefresh = {
-                                onRefreshAll()
-                                onSetDrawerOpen(false)
-                            },
-                            onToggleOrientation = {
-                                onToggleOrientation()
-                                onSetDrawerOpen(false)
-                            },
-                            onOpenAbout = {
-                                onSetDrawerOpen(false)
-                                onOpenAbout()
-                            },
-                            onToggleTheme = onToggleTheme,
-                            onOpenSettings = {
-                                onSetDrawerOpen(false)
-                                onOpenSettings(1)
-                            },
-                            onOpenPowerwallSettings = {
-                                onSetDrawerOpen(false)
-                                onOpenSettings(2)
-                            }
-                        )
                     }
                 }
             }
@@ -367,6 +374,7 @@ private fun FullScreenControlDrawer(
     onToggleOrientation: () -> Unit,
     onOpenAbout: () -> Unit,
     onToggleTheme: () -> Unit,
+    onOpenLocationsSettings: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPowerwallSettings: () -> Unit
 ) {
@@ -375,12 +383,15 @@ private fun FullScreenControlDrawer(
         powerwallMode == PowerwallConnectionMode.DEMO -> if (isDarkTheme) SolarAmber else SolarAmberLight
         else -> if (isDarkTheme) BatteryEmerald else BatteryEmeraldDark
     }
+    val maxDrawerHeight = (LocalConfiguration.current.screenHeightDp.dp - 20.dp).coerceAtLeast(180.dp)
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         shadowElevation = 10.dp,
-        modifier = Modifier.width(212.dp)
+        modifier = Modifier
+            .width(220.dp)
+            .heightIn(max = maxDrawerHeight)
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
@@ -406,22 +417,31 @@ private fun FullScreenControlDrawer(
                     )
                 }
             }
-            ModeStatusPill(
-                text = if (powerwallHasError) "OFFLINE" else powerwallMode.badgeLabel,
-                color = badgeColor,
-                onClick = onOpenPowerwallSettings
-            )
-            DrawerActionRow(Icons.Rounded.FullscreenExit, "Exit Full Screen", onExitFullScreen)
-            DrawerActionRow(Icons.Rounded.Thermostat, "Units (${tempUnit.symbol})", onToggleUnit)
-            DrawerActionRow(Icons.Rounded.Refresh, if (isRefreshing) "Refreshing..." else "Refresh Now", onRefresh)
-            DrawerActionRow(Icons.Rounded.ScreenRotation, "Flip Orientation", onToggleOrientation)
-            DrawerActionRow(
-                if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                if (isDarkTheme) "Light Theme" else "Dark Theme",
-                onToggleTheme
-            )
-            DrawerActionRow(Icons.Rounded.Info, "About", onOpenAbout)
-            DrawerActionRow(Icons.Rounded.Settings, "Settings", onOpenSettings)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ModeStatusPill(
+                    text = if (powerwallHasError) "OFFLINE" else powerwallMode.badgeLabel,
+                    color = badgeColor,
+                    onClick = onOpenPowerwallSettings
+                )
+                DrawerActionRow(Icons.Rounded.FullscreenExit, "Exit Full Screen", onExitFullScreen)
+                DrawerActionRow(Icons.Rounded.Thermostat, "Units (${tempUnit.symbol})", onToggleUnit)
+                DrawerActionRow(Icons.Rounded.Refresh, if (isRefreshing) "Refreshing..." else "Refresh Now", onRefresh)
+                DrawerActionRow(Icons.Rounded.ScreenRotation, "Flip Orientation", onToggleOrientation)
+                DrawerActionRow(
+                    if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                    if (isDarkTheme) "Light Theme" else "Dark Theme",
+                    onToggleTheme
+                )
+                DrawerActionRow(Icons.Rounded.LocationOn, "Locations", onOpenLocationsSettings)
+                DrawerActionRow(Icons.Rounded.Bolt, "Powerwall & EV", onOpenPowerwallSettings)
+                DrawerActionRow(Icons.Rounded.Info, "About", onOpenAbout)
+                DrawerActionRow(Icons.Rounded.Settings, "Settings", onOpenSettings)
+            }
         }
     }
 }

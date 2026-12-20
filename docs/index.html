@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Hallstat | Medusko Hallway Weather &amp; Powerwall Dashboard</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -62,6 +64,7 @@
       <button id="drwFlip" class="drawer-item" type="button">Flip Orientation</button>
       <button id="drwTheme" class="drawer-item" type="button">Toggle Theme</button>
       <button id="drwAbout" class="drawer-item" type="button">About</button>
+      <button id="drwLocations" class="drawer-item" type="button">Locations</button>
       <button id="drwSettings" class="drawer-item" type="button">Settings</button>
       <button id="drwPowerwall" class="drawer-item" type="button">Powerwall &amp; EV</button>
     </aside>
@@ -224,6 +227,17 @@
 
         <!-- Display & Feeds Tab (Middle) -->
         <div id="tab-display" class="tab-panel">
+          <div class="surface-subcard">
+            <div class="field-row" style="align-items:center;justify-content:space-between;">
+              <label for="fontScaleRange" style="font-size:12px;font-weight:800;color:var(--text);">Text Scaling (100% to 200%)</label>
+              <strong id="fontScaleVal" style="color:var(--accent);font-size:12px;">100%</strong>
+            </div>
+            <input id="fontScaleRange" type="range" min="100" max="200" step="25" value="100" style="width:100%;">
+            <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text-muted);font-weight:700;">
+              <span>100%</span><span>125%</span><span>150%</span><span>175%</span><span>200%</span>
+            </div>
+          </div>
+
           <div class="field-row">
             <div class="field-group">
               <label for="refreshSelect">Auto-Refresh Interval (Weather, Hazards &amp; Powerwall)</label>
@@ -277,14 +291,6 @@
                 <option value="light">Warm Linen Light</option>
               </select>
             </div>
-          </div>
-
-          <div class="surface-subcard">
-            <div class="field-row" style="align-items:center;justify-content:space-between;">
-              <label for="fontScaleRange" style="font-size:11.5px;font-weight:800;color:var(--text);">Font Size Scale</label>
-              <strong id="fontScaleVal" style="color:var(--accent);font-size:12px;">100%</strong>
-            </div>
-            <input id="fontScaleRange" type="range" min="100" max="200" step="25" value="100" style="width:100%;">
           </div>
 
           <label class="toggle-row">
