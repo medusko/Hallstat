@@ -301,7 +301,7 @@
   }
 
   function wmoIcon(code, size = 18) {
-    const s = Math.round(size * Math.min(currentScale(), 1.6));
+    const s = Math.round(size * Math.min(currentScale(), 1.9));
     if (code === 0 || code === 1) return SVG.sun(s);
     if (code === 2) return SVG.partly(s);
     if (code === 3) return SVG.cloud(s);
@@ -1207,7 +1207,7 @@
       <line x1="83" y1="31" x2="129" y2="31" stroke="${solarActive ? "var(--solar)" : "var(--border)"}" stroke-opacity="0.78" stroke-width="1"/>
       <line x1="106" y1="19" x2="106" y2="44" stroke="${solarActive ? "var(--solar)" : "var(--border)"}" stroke-opacity="0.78" stroke-width="1"/>
       <rect x="131" y="55" width="11" height="28" rx="2.5" fill="${pwBody}" stroke="var(--battery)" stroke-width="1.2"/>
-      <rect x="138" y="${ledY}" width="2.2" height="${ledH}" rx="1.1" fill="var(--battery)"/>
+      <rect x="138" y="${ledY}" width="2.2" height="${ledH}" rx="1.1" fill="var(--battery)">${(pwCharging || pwDischarging) ? `<animate attributeName="opacity" values="0.5;1;0.5" dur="1.4s" repeatCount="indefinite"/>` : ""}</rect>
       <line x1="196" y1="85" x2="196" y2="33" stroke="${gridCol}" stroke-width="1.5"/>
       <line x1="188" y1="39" x2="204" y2="39" stroke="${gridCol}" stroke-width="1.5"/>
       <line x1="190" y1="46" x2="202" y2="46" stroke="${gridCol}" stroke-width="1.5"/>
@@ -1250,6 +1250,10 @@
     const graphicEl = document.getElementById("pwEnergyGraphic");
     if (graphicEl) {
       graphicEl.innerHTML = buildEnergyFlowSvg(s, state.wcStats, state.settings.powerwall.showWallCharger);
+    }
+    const boltPath = document.getElementById("pwHeroBoltPath");
+    if (boltPath) {
+      boltPath.style.display = (!s.error && s.batteryKw < -0.05) ? "" : "none";
     }
     if (s.error) {
       document.getElementById("pwPercent").textContent = "--%";
@@ -1505,15 +1509,31 @@
     applyDisplayState();
     if (state.pwStats) renderPowerwall();
   };
+  let wasNativeFullscreen = false;
+  const currentFullscreenEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
   const syncBrowserFullscreen = (wantFull) => {
     try {
-      if (wantFull && !document.fullscreenElement && document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      } else if (!wantFull && document.fullscreenElement && document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
+      const root = document.documentElement;
+      const req = root.requestFullscreen || root.webkitRequestFullscreen;
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (wantFull && !currentFullscreenEl() && req) {
+        Promise.resolve(req.call(root)).catch(() => {});
+      } else if (!wantFull && currentFullscreenEl() && exit) {
+        Promise.resolve(exit.call(document)).catch(() => {});
       }
     } catch {}
   };
+  const onNativeFullscreenChange = () => {
+    const isNative = Boolean(currentFullscreenEl());
+    if (wasNativeFullscreen && !isNative && state.settings.fullScreen) {
+      state.settings.fullScreen = false;
+      saveSettings();
+      applyDisplayState();
+    }
+    wasNativeFullscreen = isNative;
+  };
+  document.addEventListener("fullscreenchange", onNativeFullscreenChange);
+  document.addEventListener("webkitfullscreenchange", onNativeFullscreenChange);
   const toggleFull = () => {
     state.settings.fullScreen = !state.settings.fullScreen;
     saveSettings();

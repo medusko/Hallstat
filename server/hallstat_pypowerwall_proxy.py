@@ -30,6 +30,19 @@ def is_private_client(ip_str: str) -> bool:
         return False
 
 
+def is_allowed_cors_origin(origin: str) -> bool:
+    if not origin:
+        return False
+    if origin == "https://medusko.github.io":
+        return True
+    if origin.startswith("http://127.0.0.1") or origin.startswith("http://localhost"):
+        return True
+    if origin.startswith("http://"):
+        host = origin[len("http://"):].split("/", 1)[0].split(":", 1)[0]
+        return is_private_client(host)
+    return False
+
+
 def load_email() -> str:
     auth_file = os.path.join(AUTH_DIR, ".pypowerwall.auth")
     try:
@@ -118,9 +131,10 @@ def main():
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             origin = self.headers.get("Origin", "")
-            if origin.startswith("http://127.0.0.1") or origin.startswith("http://localhost") or origin == "https://medusko.github.io":
+            if is_allowed_cors_origin(origin):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "X-Hallstat, X-Hallstat-Token, Accept")
             self.end_headers()
             self.wfile.write(body)
 
@@ -130,9 +144,10 @@ def main():
                 return
             self.send_response(204)
             origin = self.headers.get("Origin", "")
-            if origin.startswith("http://127.0.0.1") or origin.startswith("http://localhost") or origin == "https://medusko.github.io":
+            if is_allowed_cors_origin(origin):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "X-Hallstat, X-Hallstat-Token, Accept")
             self.end_headers()
 
         def do_GET(self):
