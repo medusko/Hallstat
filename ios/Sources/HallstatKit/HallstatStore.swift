@@ -70,6 +70,14 @@ public final class HallstatStore {
         set { defaults.set(newValue, forKey: "allow_ip_fallback") }
     }
 
+    public var approximateLocationPrivacy: Bool {
+        get {
+            if defaults.object(forKey: "approx_location_privacy") == nil { return true }
+            return defaults.bool(forKey: "approx_location_privacy")
+        }
+        set { defaults.set(newValue, forKey: "approx_location_privacy") }
+    }
+
     public var idleReturnSeconds: Int {
         get {
             if defaults.object(forKey: "idle_return_seconds") == nil { return 60 }
@@ -114,7 +122,8 @@ public final class HallstatStore {
     }
 
     public func saveLocations(_ locations: [LocationSlot]) {
-        if let encoded = try? JSONEncoder().encode(locations) {
+        let sanitized = hideCurrentLocation ? locations.filter { !$0.isCurrentLocation } : locations
+        if let encoded = try? JSONEncoder().encode(sanitized) {
             defaults.set(encoded, forKey: "ordered_locations")
         }
     }
@@ -150,6 +159,33 @@ public final class HallstatStore {
         set { saveKeychain(account: "pw_token", value: newValue) }
     }
 
+    public func gatewayTlsPin(for host: String) -> String {
+        let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return "" }
+        let pinnedHost = (readKeychain(account: "pw_tls_pin_host") ?? "").lowercased()
+        return pinnedHost == normalized ? (readKeychain(account: "pw_tls_pin") ?? "") : ""
+    }
+
+    public func setGatewayTlsPin(_ pin: String, for host: String) {
+        let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized.isEmpty || pin.isEmpty {
+            saveKeychain(account: "pw_tls_pin_host", value: "")
+            saveKeychain(account: "pw_tls_pin", value: "")
+        } else {
+            saveKeychain(account: "pw_tls_pin_host", value: normalized)
+            saveKeychain(account: "pw_tls_pin", value: pin.lowercased())
+        }
+    }
+
+    public func clearPowerwallCredentials() {
+        saveKeychain(account: "pw_password", value: "")
+        saveKeychain(account: "pw_token", value: "")
+        saveKeychain(account: "pw_tls_pin", value: "")
+        saveKeychain(account: "pw_tls_pin_host", value: "")
+        defaults.set(PowerwallConnectionMode.demo.rawValue, forKey: "pw_mode")
+        defaults.removeObject(forKey: "pw_email")
+    }
+
     private func saveKeychain(account: String, value: String) {
         let data = Data(value.utf8)
         let query: [String: Any] = [
@@ -161,6 +197,7 @@ public final class HallstatStore {
         guard !value.isEmpty else { return }
         var addQuery = query
         addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         SecItemAdd(addQuery as CFDictionary, nil)
     }
 

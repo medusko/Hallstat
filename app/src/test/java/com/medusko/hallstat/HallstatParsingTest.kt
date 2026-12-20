@@ -2,8 +2,10 @@ package com.medusko.hallstat
 
 import com.medusko.hallstat.data.HallstatPreferences
 import com.medusko.hallstat.data.PowerwallClient
+import com.medusko.hallstat.data.TeslaLanScanner
 import com.medusko.hallstat.data.WeatherRepository
 import com.medusko.hallstat.model.AqiSeverity
+import com.medusko.hallstat.model.HallstatPrivacy
 import com.medusko.hallstat.model.PowerwallActivityState
 import com.medusko.hallstat.model.PowerwallConnectionMode
 import com.medusko.hallstat.model.RefreshInterval
@@ -184,8 +186,32 @@ class HallstatParsingTest {
         assertTrue(PowerwallClient.isPrivateLanHost("192.168.0.55"))
         assertTrue(PowerwallClient.isPrivateLanHost("10.0.0.12:8675"))
         assertTrue(PowerwallClient.isPrivateLanHost("172.16.4.2"))
+        assertTrue(PowerwallClient.isPrivateLanHost("172.31.255.1"))
+        assertTrue(PowerwallClient.isPrivateLanHost("127.0.0.1:8787"))
+        assertTrue(PowerwallClient.isPrivateLanHost("localhost:8787"))
         assertTrue(PowerwallClient.isPrivateLanHost("powerwall.local"))
         assertFalse(PowerwallClient.isPrivateLanHost("example.com"))
+        assertFalse(PowerwallClient.isPrivateLanHost("10.attacker.com"))
+        assertFalse(PowerwallClient.isPrivateLanHost("192.168.evil.org"))
+        assertFalse(PowerwallClient.isPrivateLanHost("172.16.bad.net"))
+        assertFalse(PowerwallClient.isPrivateLanHost("172.32.0.1"))
+        assertFalse(PowerwallClient.isPrivateLanHost("192.168.0.55@evil.com"))
+        assertFalse(PowerwallClient.isPrivateLanHost("8.8.8.8"))
+    }
+
+    @Test
+    fun privateSubnetValidationAndCoordinateRounding() {
+        assertEquals("192.168.0", TeslaLanScanner.normalizeSubnetPrefix("192.168.0"))
+        assertEquals("10.0.1", TeslaLanScanner.normalizeSubnetPrefix("10.0.1.55"))
+        assertEquals("172.20.5", TeslaLanScanner.normalizeSubnetPrefix("172.20.5.0/24"))
+        assertEquals(null, TeslaLanScanner.normalizeSubnetPrefix("8.8.8"))
+        assertEquals(null, TeslaLanScanner.normalizeSubnetPrefix("1.1.1.0/24"))
+        assertEquals(null, TeslaLanScanner.normalizeSubnetPrefix("172.32.0"))
+
+        assertEquals(37.77, HallstatPrivacy.roundCoord(37.7749, true), 0.0001)
+        assertEquals(-122.42, HallstatPrivacy.roundCoord(-122.4194, true), 0.0001)
+        assertEquals("37.77,-122.42", HallstatPrivacy.gridKey(37.7749, -122.4194, true))
+        assertEquals("37.7749,-122.4194", HallstatPrivacy.gridKey(37.7749, -122.4194, false))
     }
 
     @Test

@@ -32,10 +32,8 @@ class MainActivity : ComponentActivity() {
     private val viewModel: HallstatViewModel by viewModels()
 
     private val locationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
         viewModel.onLocationPermissionUpdated(granted)
     }
 
@@ -48,13 +46,8 @@ class MainActivity : ComponentActivity() {
 
         val hasLocPerm = hasLocationPermission()
         viewModel.initialize(hasLocPerm)
-        if (!hasLocPerm) {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                    Manifest.permission.ACCESS_FINE_LOCATION
-                )
-            )
+        if (!viewModel.uiState.value.hideCurrentLocation && !hasLocPerm) {
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
 
         setContent {
@@ -121,7 +114,9 @@ class MainActivity : ComponentActivity() {
                         onSetHideCurrentLocation = viewModel::setHideCurrentLocation,
                         onSetFontScalePercent = viewModel::setFontScalePercent,
                         onSetIdleReturnSeconds = viewModel::setIdleReturnSeconds,
-                        onSetAllowIpFallback = viewModel::setAllowIpLocationFallback
+                        onSetAllowIpFallback = viewModel::setAllowIpLocationFallback,
+                        onSetApproximateLocationPrivacy = viewModel::setApproximateLocationPrivacy,
+                        onClearCredentials = viewModel::clearSavedPowerwallCredentials
                     )
                 }
 
@@ -146,6 +141,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.onAppBackgrounded()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
@@ -161,14 +166,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun hasLocationPermission(): Boolean {
-        val fine = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val coarse = ContextCompat.checkSelfPermission(
+        return ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
-        return fine || coarse
     }
 }

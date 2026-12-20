@@ -162,6 +162,7 @@ struct HallstatSettingsSheet: View {
                         Text(mode.rawValue).tag(mode)
                     }
                 }
+                Toggle("Approximate Location Privacy (~1 km)", isOn: $viewModel.approximateLocationPrivacy)
                 Toggle("Allow IP Geolocation Fallback", isOn: $viewModel.allowIpFallback)
             }
         }
@@ -170,6 +171,7 @@ struct HallstatSettingsSheet: View {
         .onChange(of: viewModel.use24HourTime) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.fontScalePercent) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.isPortraitOverride) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.approximateLocationPrivacy) { _, _ in viewModel.persistDisplayPrefs() }
     }
 
     private var powerwallTab: some View {
@@ -237,6 +239,10 @@ struct HallstatSettingsSheet: View {
                 }
                 Button("Test Connection") {
                     Task { await viewModel.testPowerwallConfig(draftConfig) }
+                }
+                Button("Clear Credentials", role: .destructive) {
+                    viewModel.clearPowerwallCredentials()
+                    draftConfig = viewModel.powerwallConfig
                 }
                 if !viewModel.powerwallTestMessage.isEmpty {
                     Text(viewModel.powerwallTestMessage)

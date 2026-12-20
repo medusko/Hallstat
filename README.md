@@ -25,7 +25,11 @@
 4. **[Tesla Powerwall](https://www.tesla.com/powerwall) & Gen 3 Wall Connector Telemetry:**
    - 3-row balanced grid: `SOLAR` | `BATTERY`, `HOUSE` | `GRID`, and optional `CAR` | `SELF`.
    - Enlarged right-aligned numeric values across both Landscape and Portrait modes.
-   - Built-in LAN auto-discovery for Tesla Energy Products gateways (port 443) and Gen 3 Wall Connectors (port 80).
+   - Built-in LAN auto-discovery strictly scoped to private RFC 1918 `/24` subnets for Tesla Energy Products gateways (port 443) and Gen 3 Wall Connectors (port 80).
+   - Trust-On-First-Use (TOFU) SHA-256 TLS certificate pinning on direct Gateway connections, Keystore/Keychain-only storage with zero plaintext fallback, and one-tap **Clear Credentials**.
+5. **Privacy-Forward & Efficient Kiosk Architecture:**
+   - Default **Approximate Location Privacy (~1 km)** rounds outgoing weather, AQI, and alert coordinates to `2` decimal places so exact home GPS coordinates never leave the device; Android requests `ACCESS_COARSE_LOCATION` only and skips prompts when **Remove Current Location** is enabled.
+   - Minute-aligned clock ticks, lifecycle-aware polling pause in background, concurrent weather/AQI/alert requests, gzip bounded reads, and coordinate grid-cell deduplication minimize battery, CPU, and network usage.
 5. **Universal iOS & iPadOS SwiftUI App (`ios/`):**
    - Native SwiftUI package (`HallstatKit`) and `XcodeGen` Universal target (`com.medusko.hallstat`, iOS/iPadOS 17+) using Keychain credential storage, adaptive Landscape 3-pillar and Portrait layouts, and automated GitHub Actions Xcode CI (`.github/workflows/ios-build.yml`).
 

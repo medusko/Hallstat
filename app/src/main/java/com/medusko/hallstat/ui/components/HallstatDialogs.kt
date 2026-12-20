@@ -113,7 +113,9 @@ fun HallstatSettingsDialog(
     onSetHideCurrentLocation: (Boolean) -> Unit,
     onSetFontScalePercent: (Int) -> Unit,
     onSetIdleReturnSeconds: (Int) -> Unit,
-    onSetAllowIpFallback: (Boolean) -> Unit
+    onSetAllowIpFallback: (Boolean) -> Unit,
+    onSetApproximateLocationPrivacy: (Boolean) -> Unit,
+    onClearCredentials: () -> Unit
 ) {
     // Tab order: 0 = Locations, 1 = Display & Feeds (middle), 2 = Powerwall & EV (last)
     var activeTab by remember(state.settingsInitialTab) { mutableIntStateOf(state.settingsInitialTab) }
@@ -415,6 +417,32 @@ fun HallstatSettingsDialog(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
+                                        text = "Approximate Location Privacy (~1 km)",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Rounds outgoing weather and AQI coordinates to ~1.1 km neighborhood precision so your exact home GPS address is never sent.",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = state.approximateLocationPrivacy,
+                                    onCheckedChange = onSetApproximateLocationPrivacy
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
                                         text = "Allow IP Geolocation Fallback",
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
@@ -610,9 +638,9 @@ fun HallstatSettingsDialog(
                                 showWallCharger = showWallCharger,
                                 wallConnectorHost = wallConnectorHost
                             )
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
                                     onClick = { onSavePowerwall(draftConfig) },
@@ -630,6 +658,16 @@ fun HallstatSettingsDialog(
                                         Spacer(modifier = Modifier.width(6.dp))
                                     }
                                     Text("Test Connection", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        pwPassword = ""
+                                        pwMode = PowerwallConnectionMode.DEMO
+                                        onClearCredentials()
+                                    },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Clear Credentials", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AlertRed)
                                 }
                             }
                             state.powerwallTestMessage?.let { msg ->

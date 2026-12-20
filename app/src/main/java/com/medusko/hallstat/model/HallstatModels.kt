@@ -3,6 +3,7 @@ package com.medusko.hallstat.model
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.round
 import kotlin.math.roundToInt
 
 enum class ThemeMode(val label: String) {
@@ -114,11 +115,15 @@ data class HourlyForecastItem(
         if (isoTimestamp.isBlank()) return timeLabel
         return try {
             val dt = LocalDateTime.parse(isoTimestamp)
-            val pattern = if (use24Hour) "HH:00" else "h a"
-            dt.format(DateTimeFormatter.ofPattern(pattern, Locale.US))
+            dt.format(if (use24Hour) FMT_24H_HOUR else FMT_12H_HOUR)
         } catch (_: Exception) {
             timeLabel
         }
+    }
+
+    companion object {
+        private val FMT_12H_HOUR: DateTimeFormatter = DateTimeFormatter.ofPattern("h a", Locale.US)
+        private val FMT_24H_HOUR: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:00", Locale.US)
     }
 }
 
@@ -212,11 +217,15 @@ data class LocationWeather(
         if (iso.isBlank()) return fallback
         return try {
             val dt = LocalDateTime.parse(iso)
-            val pattern = if (use24Hour) "HH:mm" else "h:mm a"
-            dt.format(DateTimeFormatter.ofPattern(pattern, Locale.US))
+            dt.format(if (use24Hour) FMT_24H_TIME else FMT_12H_TIME)
         } catch (_: Exception) {
             fallback
         }
+    }
+
+    companion object {
+        private val FMT_12H_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+        private val FMT_24H_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
     }
 }
 
@@ -313,6 +322,25 @@ object HallstatDefaults {
             longitude = 13.6493
         )
     )
+}
+
+object HallstatPrivacy {
+    fun roundCoord(value: Double, approximate: Boolean): Double {
+        return if (approximate) {
+            round(value * 100.0) / 100.0
+        } else {
+            round(value * 10000.0) / 10000.0
+        }
+    }
+
+    fun formatCoord(value: Double, approximate: Boolean): String {
+        val rounded = roundCoord(value, approximate)
+        return String.format(Locale.US, if (approximate) "%.2f" else "%.4f", rounded)
+    }
+
+    fun gridKey(lat: Double, lon: Double, approximate: Boolean): String {
+        return "${formatCoord(lat, approximate)},${formatCoord(lon, approximate)}"
+    }
 }
 
 object WmoWeatherCodes {

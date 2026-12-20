@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http:; object-src 'none'; base-uri 'self'; form-action 'none';">
   <title>Hallstat | Medusko Hallway Weather &amp; Powerwall Dashboard</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -314,6 +316,11 @@
           </div>
 
           <label class="toggle-row">
+            <input id="approxPrivacyToggle" type="checkbox" checked>
+            <span>Approximate Location Privacy (~1 km neighborhood rounding for weather &amp; AQI queries)</span>
+          </label>
+
+          <label class="toggle-row">
             <input id="allowIpFallbackToggle" type="checkbox" checked>
             <span>Allow IP geolocation fallback when browser geolocation is unavailable</span>
           </label>
@@ -379,6 +386,7 @@
           <div class="btn-row">
             <button id="btnSavePowerwall" class="primary-btn" type="button">Save &amp; Apply</button>
             <button id="btnTestPowerwall" class="secondary-btn" type="button">Test Connection</button>
+            <button id="btnClearPowerwall" class="secondary-btn" type="button" style="color:var(--danger);">Clear Credentials</button>
           </div>
           <div id="pwTestMsg" class="test-msg"></div>
         </div>
@@ -413,19 +421,19 @@
       <div class="modal-body">
         <p class="helper-text">Three-pillar hallway dashboard for multi-location weather forecasts, hazard alerts, air quality, direct Tesla Powerwall telemetry, and Gen 3 Wall Connector EV status. Zero ads, zero tracking, and local-first privacy.</p>
         <div class="about-pills">
-          <a href="https://medusko.github.io/Hallstat/" target="_blank" rel="noopener">Live Web App</a>
-          <a href="https://github.com/medusko/Hallstat" target="_blank" rel="noopener">Source Code</a>
-          <a href="https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
-          <a href="https://github.com/medusko/Hallstat/releases" target="_blank" rel="noopener">Releases</a>
-          <a href="https://github.com/medusko/Hallstat/issues" target="_blank" rel="noopener">Issues</a>
-          <a href="https://medusko.github.io/privacy/#hallstat" target="_blank" rel="noopener">Privacy Policy</a>
-          <a href="https://github.com/sponsors/Zlatty" target="_blank" rel="noopener">Sponsor</a>
+          <a href="https://medusko.github.io/Hallstat/" target="_blank" rel="noopener noreferrer">Live Web App</a>
+          <a href="https://github.com/medusko/Hallstat" target="_blank" rel="noopener noreferrer">Source Code</a>
+          <a href="https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+          <a href="https://github.com/medusko/Hallstat/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/medusko/Hallstat/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+          <a href="https://medusko.github.io/privacy/#hallstat" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+          <a href="https://github.com/sponsors/Zlatty" target="_blank" rel="noopener noreferrer">Sponsor</a>
         </div>
         <div class="about-links">
-          <div><strong>Website:</strong> <a href="https://medusko.com" target="_blank" rel="noopener">medusko.com</a></div>
+          <div><strong>Website:</strong> <a href="https://medusko.com" target="_blank" rel="noopener noreferrer">medusko.com</a></div>
           <div><strong>Support:</strong> <a href="mailto:support@medusko.com">support@medusko.com</a></div>
           <div><strong>Privacy:</strong> <a href="mailto:privacy@medusko.com">privacy@medusko.com</a></div>
-          <div><strong>Social:</strong> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener">@meduskodev</a></div>
+          <div><strong>Social:</strong> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener noreferrer">@meduskodev</a></div>
         </div>
         <p class="version-line">Hallstat Web v1.0.0-beta.3 | Medusko Software</p>
       </div>

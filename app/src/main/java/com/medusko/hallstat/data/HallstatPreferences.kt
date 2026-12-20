@@ -23,19 +23,52 @@ class HallstatPreferences(context: Context) {
         Context.MODE_PRIVATE
     )
 
-    private val securePrefs: SharedPreferences = try {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            SECURE_PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-    } catch (_: Exception) {
-        context.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+    private val securePrefs: SharedPreferences? = openEncryptedVault(context)
+
+    @Volatile
+    private var volatilePassword: String = ""
+
+    @Volatile
+    private var volatileToken: String = ""
+
+    @Volatile
+    private var volatileTlsPinHost: String = ""
+
+    @Volatile
+    private var volatileTlsPin: String = ""
+
+    init {
+        // Delete any legacy plaintext fallback file if it ever existed from an older build
+        try {
+            context.deleteSharedPreferences(SECURE_FALLBACK_PREFS_NAME)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun openEncryptedVault(context: Context): SharedPreferences? {
+        fun createOnce(): SharedPreferences {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                context,
+                SECURE_PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+        return try {
+            createOnce()
+        } catch (_: Exception) {
+            try {
+                context.deleteSharedPreferences(SECURE_PREFS_NAME)
+                createOnce()
+            } catch (_: Exception) {
+                // Keep secrets strictly in volatile RAM rather than writing plaintext XML to disk
+                null
+            }
+        }
     }
 
     var themeMode: ThemeMode
@@ -116,6 +149,12 @@ class HallstatPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_ALLOW_IP_FALLBACK, value).apply()
         }
 
+    var approximateLocationPrivacy: Boolean
+        get() = prefs.getBoolean(KEY_APPROX_LOCATION_PRIVACY, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_APPROX_LOCATION_PRIVACY, value).apply()
+        }
+
     var metricToggles: WeatherMetricToggles
         get() = WeatherMetricToggles(
             showSunrise = prefs.getBoolean(KEY_METRIC_SUNRISE, true),
@@ -187,8 +226,13 @@ class HallstatPreferences(context: Context) {
     }
 
     fun saveLocationsOrder(locations: List<LocationSlot>) {
+        val sanitized = if (hideCurrentLocation) {
+            locations.filterNot { it.isCurrentLocation }
+        } else {
+            locations
+        }
         val arr = JSONArray()
-        locations.forEach { slot ->
+        sanitized.forEach { slot ->
             arr.put(
                 JSONObject().apply {
                     put("id", slot.id)
@@ -209,11 +253,12 @@ class HallstatPreferences(context: Context) {
             ?: PowerwallConnectionMode.DEMO
         val savedHost = prefs.getString(KEY_PW_HOST, null)
         val savedWallHost = prefs.getString(KEY_WALL_CONNECTOR_HOST, null)
+        val password = securePrefs?.getString(KEY_PW_PASSWORD, "") ?: volatilePassword
         return PowerwallConfig(
             mode = mode,
             gatewayHost = if (savedHost.isNullOrBlank()) HallstatDefaults.DEFAULT_POWERWALL_HOST else savedHost,
             gatewayEmail = prefs.getString(KEY_PW_EMAIL, "").orEmpty(),
-            gatewayPassword = securePrefs.getString(KEY_PW_PASSWORD, "").orEmpty(),
+            gatewayPassword = password,
             proxyBaseUrl = prefs.getString(KEY_PW_PROXY_URL, "").orEmpty(),
             showWallCharger = prefs.getBoolean(KEY_SHOW_WALL_CHARGER, true),
             wallConnectorHost = if (savedWallHost.isNullOrBlank()) HallstatDefaults.DEFAULT_WALL_CONNECTOR_HOST else savedWallHost
@@ -229,16 +274,71 @@ class HallstatPreferences(context: Context) {
             .putBoolean(KEY_SHOW_WALL_CHARGER, config.showWallCharger)
             .putString(KEY_WALL_CONNECTOR_HOST, config.wallConnectorHost.trim())
             .apply()
-        securePrefs.edit()
-            .putString(KEY_PW_PASSWORD, config.gatewayPassword)
-            .apply()
+        val vault = securePrefs
+        if (vault != null) {
+            vault.edit().putString(KEY_PW_PASSWORD, config.gatewayPassword).apply()
+        } else {
+            volatilePassword = config.gatewayPassword
+        }
     }
 
     var cachedGatewayToken: String
-        get() = securePrefs.getString(KEY_PW_TOKEN, "").orEmpty()
+        get() = securePrefs?.getString(KEY_PW_TOKEN, "") ?: volatileToken
         set(value) {
-            securePrefs.edit().putString(KEY_PW_TOKEN, value).apply()
+            val vault = securePrefs
+            if (vault != null) {
+                vault.edit().putString(KEY_PW_TOKEN, value).apply()
+            } else {
+                volatileToken = value
+            }
         }
+
+    fun getGatewayTlsPin(host: String): String {
+        val normalized = host.trim().lowercase()
+        if (normalized.isEmpty()) return ""
+        val vault = securePrefs
+        return if (vault != null) {
+            val pinnedHost = vault.getString(KEY_PW_TLS_PIN_HOST, "").orEmpty().lowercase()
+            if (pinnedHost == normalized) vault.getString(KEY_PW_TLS_PIN, "").orEmpty() else ""
+        } else {
+            if (volatileTlsPinHost == normalized) volatileTlsPin else ""
+        }
+    }
+
+    fun setGatewayTlsPin(host: String, sha256Hex: String) {
+        val normalized = host.trim().lowercase()
+        val vault = securePrefs
+        if (vault != null) {
+            if (normalized.isEmpty() || sha256Hex.isEmpty()) {
+                vault.edit().remove(KEY_PW_TLS_PIN_HOST).remove(KEY_PW_TLS_PIN).apply()
+            } else {
+                vault.edit()
+                    .putString(KEY_PW_TLS_PIN_HOST, normalized)
+                    .putString(KEY_PW_TLS_PIN, sha256Hex.lowercase())
+                    .apply()
+            }
+        } else {
+            volatileTlsPinHost = normalized
+            volatileTlsPin = sha256Hex.lowercase()
+        }
+    }
+
+    fun clearPowerwallCredentials() {
+        volatilePassword = ""
+        volatileToken = ""
+        volatileTlsPinHost = ""
+        volatileTlsPin = ""
+        securePrefs?.edit()
+            ?.remove(KEY_PW_PASSWORD)
+            ?.remove(KEY_PW_TOKEN)
+            ?.remove(KEY_PW_TLS_PIN)
+            ?.remove(KEY_PW_TLS_PIN_HOST)
+            ?.apply()
+        prefs.edit()
+            .putString(KEY_PW_MODE, PowerwallConnectionMode.DEMO.name)
+            .remove(KEY_PW_EMAIL)
+            .apply()
+    }
 
     companion object {
         private const val PREFS_NAME = "hallstat_prefs"
@@ -255,6 +355,7 @@ class HallstatPreferences(context: Context) {
         private const val KEY_WEATHER_PROVIDER = "weather_provider"
         private const val KEY_IDLE_RETURN_SECONDS = "idle_return_seconds"
         private const val KEY_ALLOW_IP_FALLBACK = "allow_ip_fallback"
+        private const val KEY_APPROX_LOCATION_PRIVACY = "approx_location_privacy"
         private const val KEY_METRIC_SUNRISE = "metric_sunrise"
         private const val KEY_METRIC_FEELS = "metric_feels"
         private const val KEY_METRIC_WIND = "metric_wind"
@@ -268,6 +369,8 @@ class HallstatPreferences(context: Context) {
         private const val KEY_PW_PASSWORD = "pw_password"
         private const val KEY_PW_PROXY_URL = "pw_proxy_url"
         private const val KEY_PW_TOKEN = "pw_token"
+        private const val KEY_PW_TLS_PIN = "pw_tls_pin"
+        private const val KEY_PW_TLS_PIN_HOST = "pw_tls_pin_host"
         private const val KEY_SHOW_WALL_CHARGER = "show_wall_charger"
         private const val KEY_WALL_CONNECTOR_HOST = "wall_connector_host"
         const val DEFAULT_IDLE_RETURN_SECONDS = 60

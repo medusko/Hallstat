@@ -66,7 +66,23 @@ final class HallstatKitTests: XCTestCase {
 
     func testPrivateLanHostDetection() {
         XCTAssertTrue(HallstatEnergyParser.isPrivateLanHost("192.168.0.55"))
+        XCTAssertTrue(HallstatEnergyParser.isPrivateLanHost("10.0.0.12:8675"))
+        XCTAssertTrue(HallstatEnergyParser.isPrivateLanHost("172.16.4.2"))
+        XCTAssertTrue(HallstatEnergyParser.isPrivateLanHost("172.31.255.1"))
         XCTAssertTrue(HallstatEnergyParser.isPrivateLanHost("powerwall.local"))
         XCTAssertFalse(HallstatEnergyParser.isPrivateLanHost("example.com"))
+        XCTAssertFalse(HallstatEnergyParser.isPrivateLanHost("10.attacker.com"))
+        XCTAssertFalse(HallstatEnergyParser.isPrivateLanHost("172.16.bad.net"))
+        XCTAssertFalse(HallstatEnergyParser.isPrivateLanHost("172.32.0.1"))
+        XCTAssertFalse(HallstatEnergyParser.isPrivateLanHost("192.168.0.55@evil.com"))
+        XCTAssertFalse(HallstatEnergyParser.isPrivateLanHost("8.8.8.8"))
+
+        XCTAssertEqual(HallstatEnergyParser.normalizePrivateSubnetPrefix("192.168.0.55"), "192.168.0")
+        XCTAssertEqual(HallstatEnergyParser.normalizePrivateSubnetPrefix("172.20.5"), "172.20.5")
+        XCTAssertNil(HallstatEnergyParser.normalizePrivateSubnetPrefix("8.8.8"))
+        XCTAssertNil(HallstatEnergyParser.normalizePrivateSubnetPrefix("172.32.0"))
+
+        XCTAssertEqual(HallstatPrivacy.gridKey(lat: 37.7749, lon: -122.4194, approximate: true), "37.77,-122.42")
+        XCTAssertEqual(HallstatPrivacy.gridKey(lat: 37.7749, lon: -122.4194, approximate: false), "37.7749,-122.4194")
     }
 }

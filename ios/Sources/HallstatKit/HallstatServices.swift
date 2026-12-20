@@ -1,4 +1,9 @@
 import Foundation
+import Security
+
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 #if canImport(CoreLocation)
 import CoreLocation
@@ -191,31 +196,103 @@ public enum HallstatWeatherParser {
         return "\(h12):\(minute) \(suffix)"
     }
 
-    private static func formatDay(_ dateStr: String) -> String {
+    private static let dayInputFormatter: DateFormatter = {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "yyyy-MM-dd"
-        guard let date = fmt.date(from: dateStr) else { return dateStr }
+        return fmt
+    }()
+
+    private static let dayOutputFormatter: DateFormatter = {
         let out = DateFormatter()
         out.locale = Locale(identifier: "en_US")
         out.dateFormat = "EEE"
-        return out.string(from: date)
+        return out
+    }()
+
+    private static func formatDay(_ dateStr: String) -> String {
+        guard let date = dayInputFormatter.date(from: dateStr) else { return dateStr }
+        return dayOutputFormatter.string(from: date)
     }
 }
 
 public enum HallstatEnergyParser {
-    public static func isPrivateLanHost(_ raw: String) -> Bool {
-        let clean = raw.lowercased()
+    public static func normalizeHost(_ raw: String) -> String {
+        let stripped = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "https://", with: "")
             .replacingOccurrences(of: "http://", with: "")
-            .split(separator: "/").first.map(String.init) ?? ""
-        let host = clean.split(separator: ":").first.map(String.init) ?? ""
-        return host == "localhost"
-            || host == "127.0.0.1"
-            || host.hasPrefix("192.168.")
-            || host.hasPrefix("10.")
-            || host.hasSuffix(".local")
-            || host.hasPrefix("172.16.")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if stripped.contains(where: { $0 == "@" || $0 == "\\" || $0 == "?" || $0 == "#" || $0.isWhitespace }) {
+            return ""
+        }
+        return stripped
+    }
+
+    public static func isPrivateLanHost(_ raw: String) -> Bool {
+        let cleanRaw = normalizeHost(raw)
+        guard !cleanRaw.isEmpty else { return false }
+        let hostPort = (cleanRaw.split(separator: "/").first.map(String.init) ?? "").lowercased()
+        let host: String
+        if hostPort.contains(":") {
+            let comps = hostPort.split(separator: ":", maxSplits: 1)
+            guard comps.count == 2,
+                  let port = Int(comps[1]),
+                  (1...65535).contains(port) else {
+                return false
+            }
+            host = String(comps[0])
+        } else {
+            host = hostPort
+        }
+        if host == "localhost" { return true }
+        if host.hasSuffix(".local"), host.count > 6 {
+            let validChars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-.")
+            if host.unicodeScalars.allSatisfy({ validChars.contains($0) }) {
+                return true
+            }
+        }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        var octets: [Int] = []
+        for part in parts {
+            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let n = Int(part), (0...255).contains(n) else {
+                return false
+            }
+            octets.append(n)
+        }
+        let a = octets[0]
+        let b = octets[1]
+        return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && (16...31).contains(b))
+    }
+
+    public static func normalizePrivateSubnetPrefix(_ raw: String) -> String? {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/24", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let parts = cleaned.split(separator: ".", omittingEmptySubsequences: false)
+        let prefixParts: ArraySlice<Substring>
+        if parts.count == 4 {
+            prefixParts = parts.prefix(3)
+        } else if parts.count == 3 {
+            prefixParts = parts[...]
+        } else {
+            return nil
+        }
+        var octets: [Int] = []
+        for part in prefixParts {
+            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let n = Int(part), (0...255).contains(n) else {
+                return nil
+            }
+            octets.append(n)
+        }
+        let a = octets[0]
+        let b = octets[1]
+        guard a == 10 || (a == 192 && b == 168) || (a == 172 && (16...31).contains(b)) else {
+            return nil
+        }
+        return "\(octets[0]).\(octets[1]).\(octets[2])"
     }
 
     public static func parsePowerwall(
@@ -389,42 +466,95 @@ public enum HallstatEnergyParser {
 }
 
 final class LanTrustDelegate: NSObject, URLSessionDelegate {
+    private let pinStore: HallstatStore?
+    private let enforcePinning: Bool
+    private var lastMismatchMessage: String?
+
+    init(pinStore: HallstatStore?, enforcePinning: Bool) {
+        self.pinStore = pinStore
+        self.enforcePinning = enforcePinning
+    }
+
+    func consumeMismatchMessage() -> String? {
+        let msg = lastMismatchMessage
+        lastMismatchMessage = nil
+        return msg
+    }
+
     func urlSession(
         _ session: URLSession,
         didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-           let trust = challenge.protectionSpace.serverTrust,
-           HallstatEnergyParser.isPrivateLanHost(challenge.protectionSpace.host) {
-            completionHandler(.useCredential, URLCredential(trust: trust))
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
             return
         }
-        completionHandler(.performDefaultHandling, nil)
+        let host = challenge.protectionSpace.host.lowercased()
+        guard HallstatEnergyParser.isPrivateLanHost(host) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+
+        if enforcePinning, let store = pinStore {
+            #if canImport(CryptoKit)
+            let chain = (SecTrustCopyCertificateChain(trust) as? [SecCertificate]) ?? []
+            guard let leaf = chain.first else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            let derData = SecCertificateCopyData(leaf) as Data
+            let digest = SHA256.hash(data: derData)
+            let fingerprint = digest.map { String(format: "%02x", $0) }.joined()
+            let existing = store.gatewayTlsPin(for: host)
+            if !existing.isEmpty && existing != fingerprint {
+                lastMismatchMessage = "TLS certificate changed for \(host). Tap Clear Credentials in Settings if you replaced your Gateway."
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            if existing.isEmpty {
+                store.setGatewayTlsPin(fingerprint, for: host)
+            }
+            #endif
+        }
+
+        completionHandler(.useCredential, URLCredential(trust: trust))
     }
 }
 
 public final class HallstatNetworkClient {
     private let lanSession: URLSession
+    private let lanScanSession: URLSession
+    private let lanDelegate: LanTrustDelegate
     private let wanSession: URLSession
 
-    public init() {
+    public init(store: HallstatStore? = nil) {
         let lanCfg = URLSessionConfiguration.ephemeral
         lanCfg.timeoutIntervalForRequest = 4.5
-        lanSession = URLSession(configuration: lanCfg, delegate: LanTrustDelegate(), delegateQueue: nil)
+        lanDelegate = LanTrustDelegate(pinStore: store, enforcePinning: store != nil)
+        lanSession = URLSession(configuration: lanCfg, delegate: lanDelegate, delegateQueue: nil)
+
+        let scanCfg = URLSessionConfiguration.ephemeral
+        scanCfg.timeoutIntervalForRequest = 1.5
+        lanScanSession = URLSession(configuration: scanCfg, delegate: LanTrustDelegate(pinStore: nil, enforcePinning: false), delegateQueue: nil)
 
         let wanCfg = URLSessionConfiguration.default
         wanCfg.timeoutIntervalForRequest = 8.0
         wanSession = URLSession(configuration: wanCfg)
     }
 
-    public func resolveCurrentLocation(allowIpFallback: Bool, fallback: LocationSlot) async -> LocationSlot {
+    public func resolveCurrentLocation(
+        allowIpFallback: Bool,
+        approximatePrivacy: Bool = true,
+        fallback: LocationSlot
+    ) async -> LocationSlot {
         if allowIpFallback, let url = URL(string: "https://get.geojs.io/v1/ip/geo.json") {
             if let (data, resp) = try? await wanSession.data(from: url),
                (resp as? HTTPURLResponse)?.statusCode == 200,
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let lat = Double((obj["latitude"] as? String) ?? ""),
-               let lon = Double((obj["longitude"] as? String) ?? "") {
+               let rawLat = Double((obj["latitude"] as? String) ?? ""),
+               let rawLon = Double((obj["longitude"] as? String) ?? "") {
                 let city = (obj["city"] as? String) ?? "Current Location"
                 let region = [(obj["region"] as? String) ?? "", (obj["country_code"] as? String) ?? ""]
                     .filter { !$0.isEmpty }.joined(separator: ", ")
@@ -433,8 +563,8 @@ public final class HallstatNetworkClient {
                     isCurrentLocation: true,
                     name: city,
                     region: region.isEmpty ? "IP Location" : region,
-                    latitude: lat,
-                    longitude: lon
+                    latitude: HallstatPrivacy.roundCoord(rawLat, approximate: approximatePrivacy),
+                    longitude: HallstatPrivacy.roundCoord(rawLon, approximate: approximatePrivacy)
                 )
             }
         }
@@ -453,34 +583,48 @@ public final class HallstatNetworkClient {
         return HallstatWeatherParser.parseGeocoding(data: data)
     }
 
-    public func fetchWeather(for slot: LocationSlot) async -> LocationWeather? {
-        let urlStr = String(
-            format: "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8",
-            slot.latitude,
-            slot.longitude
-        )
-        guard let url = URL(string: urlStr),
-              let (data, resp) = try? await wanSession.data(from: url),
+    public func fetchWeather(for slot: LocationSlot, approximatePrivacy: Bool = true) async -> LocationWeather? {
+        let latStr = HallstatPrivacy.formatCoord(slot.latitude, approximate: approximatePrivacy)
+        let lonStr = HallstatPrivacy.formatCoord(slot.longitude, approximate: approximatePrivacy)
+        let safeLat = HallstatPrivacy.roundCoord(slot.latitude, approximate: approximatePrivacy)
+        let safeLon = HallstatPrivacy.roundCoord(slot.longitude, approximate: approximatePrivacy)
+        let inUs = safeLat >= 18 && safeLat <= 72 && safeLon >= -172 && safeLon <= -64
+
+        guard let forecastUrl = URL(
+            string: "https://api.open-meteo.com/v1/forecast?latitude=\(latStr)&longitude=\(lonStr)&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8"
+        ) else {
+            return nil
+        }
+
+        async let forecastPair = try? wanSession.data(from: forecastUrl)
+        async let alertsResult: [WeatherHazard] = {
+            guard inUs, let alertUrl = URL(string: "https://api.weather.gov/alerts/active?point=\(latStr),\(lonStr)") else {
+                return []
+            }
+            var req = URLRequest(url: alertUrl)
+            req.setValue("HallstatApple/1.0-beta.3 (https://medusko.com; support@medusko.com)", forHTTPHeaderField: "User-Agent")
+            guard let (aData, aResp) = try? await wanSession.data(for: req),
+                  (aResp as? HTTPURLResponse)?.statusCode == 200 else {
+                return []
+            }
+            return HallstatWeatherParser.parseNwsAlerts(data: aData)
+        }()
+        async let aqiResult: AirQualitySnapshot? = {
+            guard let aqiUrl = URL(string: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=\(latStr)&longitude=\(lonStr)&current=us_aqi,pm2_5,pm10"),
+                  let (qData, qResp) = try? await wanSession.data(from: aqiUrl),
+                  (qResp as? HTTPURLResponse)?.statusCode == 200 else {
+                return nil
+            }
+            return HallstatWeatherParser.parseAirQuality(data: qData)
+        }()
+
+        guard let (data, resp) = await forecastPair,
               (resp as? HTTPURLResponse)?.statusCode == 200,
               var parsed = HallstatWeatherParser.parseOpenMeteo(locationId: slot.id, data: data) else {
             return nil
         }
-
-        if slot.latitude >= 18 && slot.latitude <= 72 && slot.longitude >= -172 && slot.longitude <= -64,
-           let alertUrl = URL(string: String(format: "https://api.weather.gov/alerts/active?point=%.4f,%.4f", slot.latitude, slot.longitude)) {
-            var req = URLRequest(url: alertUrl)
-            req.setValue("HallstatApple/1.0-beta.3 (https://medusko.com; support@medusko.com)", forHTTPHeaderField: "User-Agent")
-            if let (aData, aResp) = try? await wanSession.data(for: req),
-               (aResp as? HTTPURLResponse)?.statusCode == 200 {
-                parsed.hazards.append(contentsOf: HallstatWeatherParser.parseNwsAlerts(data: aData))
-            }
-        }
-
-        if let aqiUrl = URL(string: String(format: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=%.4f&longitude=%.4f&current=us_aqi,pm2_5,pm10", slot.latitude, slot.longitude)),
-           let (qData, qResp) = try? await wanSession.data(from: aqiUrl),
-           (qResp as? HTTPURLResponse)?.statusCode == 200 {
-            parsed.airQuality = HallstatWeatherParser.parseAirQuality(data: qData)
-        }
+        parsed.hazards.append(contentsOf: await alertsResult)
+        parsed.airQuality = await aqiResult
         return parsed
     }
 
@@ -505,13 +649,14 @@ public final class HallstatNetworkClient {
             }
             return stats
         case .localGateway:
-            let host = config.gatewayHost
-                .replacingOccurrences(of: "https://", with: "")
-                .replacingOccurrences(of: "http://", with: "")
-                .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            let host = HallstatEnergyParser.normalizeHost(config.gatewayHost)
             guard !host.isEmpty else {
                 return offlineStats(mode: .localGateway, source: "Not configured", msg: "Enter Powerwall Gateway IP in Settings.")
             }
+            guard HallstatEnergyParser.isPrivateLanHost(host) else {
+                return offlineStats(mode: .localGateway, source: "Blocked", msg: "Direct Gateway mode only connects to private LAN IPv4 or .local hostnames.")
+            }
+            _ = lanDelegate.consumeMismatchMessage()
             var token = store.cachedGatewayToken
             var loginStatus = 0
             if token.isEmpty && !config.gatewayPassword.isEmpty,
@@ -555,7 +700,8 @@ public final class HallstatNetworkClient {
                 aReq.setValue("AuthCookie=\(token)", forHTTPHeaderField: "Cookie")
             }
             guard let (sData, sResp) = try? await lanSession.data(for: sReq) else {
-                return offlineStats(mode: .localGateway, source: host, msg: "No HTTPS response from \(host):443.")
+                let msg = lanDelegate.consumeMismatchMessage() ?? "No HTTPS response from \(host):443."
+                return offlineStats(mode: .localGateway, source: host, msg: msg)
             }
             let sCode = (sResp as? HTTPURLResponse)?.statusCode ?? 0
             if sCode != 200 {
@@ -586,14 +732,11 @@ public final class HallstatNetworkClient {
     }
 
     public func fetchWallConnector(config: PowerwallConfig) async -> WallConnectorStats {
-        let host = config.wallConnectorHost
-            .replacingOccurrences(of: "https://", with: "")
-            .replacingOccurrences(of: "http://", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let host = HallstatEnergyParser.normalizeHost(config.wallConnectorHost)
         guard config.showWallCharger else {
             return WallConnectorStats(isEnabled: false, host: host, statusLabel: "Disabled")
         }
-        guard !host.isEmpty,
+        guard !host.isEmpty, HallstatEnergyParser.isPrivateLanHost(host),
               let url = URL(string: "http://\(host)/api/1/vitals"),
               let (data, resp) = try? await lanSession.data(from: url),
               (resp as? HTTPURLResponse)?.statusCode == 200,
@@ -604,12 +747,7 @@ public final class HallstatNetworkClient {
     }
 
     public func discoverTeslaDevices(subnetPrefix: String) async -> [DiscoveredTeslaDevice] {
-        let cleaned = subnetPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "/24", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        let parts = cleaned.split(separator: ".")
-        let prefix = parts.count == 4 ? parts.prefix(3).joined(separator: ".") : cleaned
-        guard prefix.split(separator: ".").count == 3 else { return [] }
+        guard let prefix = HallstatEnergyParser.normalizePrivateSubnetPrefix(subnetPrefix) else { return [] }
 
         return await withTaskGroup(of: DiscoveredTeslaDevice?.self) { group in
             for i in 1...254 {
@@ -617,7 +755,7 @@ public final class HallstatNetworkClient {
                 group.addTask { [weak self] in
                     guard let self else { return nil }
                     if let wcUrl = URL(string: "http://\(ip)/api/1/version"),
-                       let (data, resp) = try? await self.lanSession.data(from: wcUrl),
+                       let (data, resp) = try? await self.lanScanSession.data(from: wcUrl),
                        (resp as? HTTPURLResponse)?.statusCode == 200,
                        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let serial = obj["serial_number"] as? String, !serial.isEmpty {
@@ -629,7 +767,7 @@ public final class HallstatNetworkClient {
                         )
                     }
                     if let dinUrl = URL(string: "https://\(ip)/tedapi/din"),
-                       let (_, resp) = try? await self.lanSession.data(from: dinUrl),
+                       let (_, resp) = try? await self.lanScanSession.data(from: dinUrl),
                        let code = (resp as? HTTPURLResponse)?.statusCode,
                        (code == 403 || code == 401 || code == 200) {
                         return DiscoveredTeslaDevice(

@@ -13,9 +13,13 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Calendar
+import java.util.Locale
+import java.util.zip.GZIPInputStream
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
@@ -46,12 +50,12 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
                 statusLabel = "Disabled"
             )
         }
-        if (host.isBlank()) {
+        if (host.isBlank() || !isPrivateLanHost(host)) {
             return@withContext WallConnectorStats(
                 isEnabled = true,
-                host = "",
+                host = host,
                 isReachable = false,
-                statusLabel = "Not Configured"
+                statusLabel = if (host.isBlank()) "Not Configured" else "LAN Only"
             )
         }
         val raw = httpRequest(
@@ -85,6 +89,41 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
     )
 
     private var sessionCookies: String = ""
+    @Volatile
+    private var activeTlsPinHost: String = ""
+    @Volatile
+    private var tlsPinMismatchMessage: String? = null
+
+    private val lanSslContext: SSLContext by lazy {
+        val trustManager = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                val leaf = chain?.firstOrNull() ?: throw CertificateException("Missing peer TLS certificate")
+                val targetHost = activeTlsPinHost
+                if (targetHost.isBlank()) return
+                val fingerprint = sha256Hex(leaf.encoded)
+                val existingPin = prefs?.getGatewayTlsPin(targetHost).orEmpty()
+                if (existingPin.isNotEmpty() && existingPin != fingerprint) {
+                    val msg = "TLS certificate changed for $targetHost. Tap Clear Credentials in Settings if you replaced your Gateway."
+                    tlsPinMismatchMessage = msg
+                    throw CertificateException(msg)
+                }
+                if (existingPin.isEmpty()) {
+                    prefs?.setGatewayTlsPin(targetHost, fingerprint)
+                }
+            }
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
+        }
+    }
+
+    fun resetSessionState() {
+        sessionCookies = ""
+        activeTlsPinHost = ""
+        tlsPinMismatchMessage = null
+    }
 
     private fun fetchLocalGatewayStats(config: PowerwallConfig): PowerwallStats {
         val host = normalizeHost(config.gatewayHost)
@@ -95,7 +134,16 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
                 message = "Enter your Powerwall Gateway IP address in Settings."
             )
         }
-        val allowSelfSigned = isPrivateLanHost(host)
+        if (!isPrivateLanHost(host)) {
+            return errorStats(
+                mode = PowerwallConnectionMode.LOCAL_GATEWAY,
+                source = "Blocked Non-LAN Host",
+                message = "Direct Gateway mode only connects to private local network IP addresses or .local hostnames."
+            )
+        }
+        tlsPinMismatchMessage = null
+        activeTlsPinHost = host.substringBefore(":").lowercase(Locale.US)
+        val allowSelfSigned = true
         var token = prefs?.cachedGatewayToken.orEmpty()
         var cookies = sessionCookies
         var lastCode = -1
@@ -112,7 +160,7 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
                 return errorStats(
                     mode = PowerwallConnectionMode.LOCAL_GATEWAY,
                     source = host,
-                    message = diagnoseGatewayError(host, lastCode, loginAttempted = true, hasPassword = true)
+                    message = tlsPinMismatchMessage ?: diagnoseGatewayError(host, lastCode, loginAttempted = true, hasPassword = true)
                 )
             }
         }
@@ -138,7 +186,7 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
                 return errorStats(
                     mode = PowerwallConnectionMode.LOCAL_GATEWAY,
                     source = host,
-                    message = diagnoseGatewayError(host, lastCode, loginAttempted = true, hasPassword = true)
+                    message = tlsPinMismatchMessage ?: diagnoseGatewayError(host, lastCode, loginAttempted = true, hasPassword = true)
                 )
             }
         }
@@ -146,7 +194,7 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         return errorStats(
             mode = PowerwallConnectionMode.LOCAL_GATEWAY,
             source = host,
-            message = diagnoseGatewayError(
+            message = tlsPinMismatchMessage ?: diagnoseGatewayError(
                 host = host,
                 statusCode = lastCode,
                 loginAttempted = loginSucceeded,
@@ -272,6 +320,9 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
         }
 
         val allowSelfSigned = isPrivateLanHost(baseUrl.removePrefix("https://").removePrefix("http://"))
+        if (allowSelfSigned) {
+            activeTlsPinHost = ""
+        }
 
         // Try Hallstat companion unified endpoint first
         val unifiedRaw = httpRequest(
@@ -356,18 +407,12 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
                 connectTimeout = 5000
                 readTimeout = 5000
                 doInput = true
+                setRequestProperty("Accept-Encoding", "gzip")
                 headers.forEach { (k, v) -> setRequestProperty(k, v) }
             }
 
             if (conn is HttpsURLConnection && allowSelfSignedLan) {
-                val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
-                    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-                })
-                val sslContext = SSLContext.getInstance("TLS")
-                sslContext.init(null, trustAll, SecureRandom())
-                conn.sslSocketFactory = sslContext.socketFactory
+                conn.sslSocketFactory = lanSslContext.socketFactory
                 conn.hostnameVerifier = HostnameVerifier { hostname, _ -> isPrivateLanHost(hostname) }
             }
 
@@ -385,9 +430,14 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
                 .flatMap { it.value.orEmpty() }
                 .mapNotNull { it.substringBefore(";").trim().takeIf(String::isNotBlank) }
             val cookies = cookieList.joinToString("; ")
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = if (stream != null) {
-                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = if (rawStream != null) {
+                val decoded = if (conn.contentEncoding?.contains("gzip", ignoreCase = true) == true) {
+                    GZIPInputStream(rawStream)
+                } else {
+                    rawStream
+                }
+                readBoundedUtf8(decoded, MAX_RESPONSE_CHARS)
             } else {
                 ""
             }
@@ -400,22 +450,75 @@ class PowerwallClient(private val prefs: HallstatPreferences? = null) {
     }
 
     companion object {
+        const val MAX_RESPONSE_CHARS = 512 * 1024
+        private val MDNS_LOCAL_REGEX = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.local$")
+
+        fun readBoundedUtf8(stream: java.io.InputStream, maxChars: Int = MAX_RESPONSE_CHARS): String {
+            BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                val sb = StringBuilder()
+                val buf = CharArray(4096)
+                while (sb.length < maxChars) {
+                    val toRead = minOf(buf.size, maxChars - sb.length)
+                    val read = reader.read(buf, 0, toRead)
+                    if (read <= 0) break
+                    sb.append(buf, 0, read)
+                }
+                return sb.toString()
+            }
+        }
+
+        fun sha256Hex(bytes: ByteArray): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            val sb = StringBuilder(digest.size * 2)
+            for (b in digest) {
+                sb.append(String.format(Locale.US, "%02x", b))
+            }
+            return sb.toString()
+        }
+
         fun normalizeHost(raw: String): String {
-            return raw.trim()
+            val stripped = raw.trim()
                 .removePrefix("https://")
                 .removePrefix("http://")
                 .trimEnd('/')
+            if (stripped.any { it == '@' || it == '\\' || it == '?' || it == '#' || it.isWhitespace() }) {
+                return ""
+            }
+            return stripped
         }
 
         fun isPrivateLanHost(hostPort: String): Boolean {
-            val host = hostPort.substringBefore("/").substringBefore(":").lowercase()
-            return host == "localhost" ||
-                host == "127.0.0.1" ||
-                host == "10.0.2.2" ||
-                host.startsWith("192.168.") ||
-                host.startsWith("10.") ||
-                host.endsWith(".local") ||
-                host.matches(Regex("^172\\.(1[6-9]|2[0-9]|3[0-1])\\..*"))
+            if (hostPort.isBlank()) return false
+            if (hostPort.any { it == '@' || it == '\\' || it == '?' || it == '#' || it.isWhitespace() }) {
+                return false
+            }
+            val clean = hostPort.substringBefore("/").lowercase(Locale.US)
+            val portPart = if (clean.contains(":")) clean.substringAfter(":") else null
+            if (portPart != null) {
+                val portNum = portPart.toIntOrNull() ?: return false
+                if (portNum !in 1..65535) return false
+            }
+            val host = clean.substringBefore(":")
+            if (host == "localhost") return true
+            if (MDNS_LOCAL_REGEX.matches(host)) return true
+
+            val parts = host.split(".")
+            if (parts.size != 4) return false
+            val octets = parts.map { part ->
+                if (part.isEmpty() || !part.all(Char::isDigit)) return false
+                val n = part.toIntOrNull() ?: return false
+                if (n !in 0..255) return false
+                n
+            }
+            val a = octets[0]
+            val b = octets[1]
+            return when {
+                a == 127 -> true
+                a == 10 -> true
+                a == 192 && b == 168 -> true
+                a == 172 && b in 16..31 -> true
+                else -> false
+            }
         }
 
         /**

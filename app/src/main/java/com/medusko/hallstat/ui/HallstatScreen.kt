@@ -129,6 +129,9 @@ import kotlin.math.roundToInt
 
 private val EvTealDark = Color(0xFF2DD4BF)
 private val EvTealLight = Color(0xFF0D9488)
+private val CLOCK_12H_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+private val CLOCK_24H_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+private val CLOCK_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
 
 @Composable
 fun HallstatScreen(
@@ -152,15 +155,15 @@ fun HallstatScreen(
     LaunchedEffect(Unit) {
         while (true) {
             now = LocalDateTime.now()
-            delay(1000L)
+            val rem = 60_000L - (System.currentTimeMillis() % 60_000L)
+            delay(rem.coerceIn(500L, 60_050L) + 50L)
         }
     }
-    val timePattern = if (state.use24HourTime) "HH:mm" else "h:mm a"
     val timeText = remember(now.minute, now.hour, state.use24HourTime) {
-        now.format(DateTimeFormatter.ofPattern(timePattern, Locale.US))
+        now.format(if (state.use24HourTime) CLOCK_24H_FMT else CLOCK_12H_FMT)
     }
     val dateText = remember(now.dayOfYear) {
-        now.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US))
+        now.format(CLOCK_DATE_FMT)
     }
     val textScale = (state.fontScalePercent / 100f).coerceIn(1f, 2f)
     val baseDensity = LocalDensity.current

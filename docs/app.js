@@ -21,6 +21,7 @@
     refreshMs: 60000,
     idleReturnSeconds: 60,
     allowIpFallback: true,
+    approximateLocationPrivacy: true,
     metrics: { sunrise: true, feels: true, wind: true, humidity: true, uv: true, sunset: true },
     locations: DEFAULT_LOCATIONS,
     powerwall: {
@@ -51,7 +52,60 @@
     return { label: "Hazardous", color: "#9F1239" };
   }
 
+  function escapeHtml(raw) {
+    return String(raw ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
+  function roundCoord(val, approx) {
+    const num = Number(val);
+    if (Number.isNaN(num)) return 0;
+    return approx ? Math.round(num * 100) / 100 : Math.round(num * 10000) / 10000;
+  }
+
+  function fmtCoord(val, approx) {
+    return roundCoord(val, approx).toFixed(approx ? 2 : 4);
+  }
+
+  function gridKey(lat, lon, approx) {
+    return `${fmtCoord(lat, approx)},${fmtCoord(lon, approx)}`;
+  }
+
+  function normalizeLanHost(raw) {
+    const stripped = String(raw || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    if (!stripped || /[@\\?#\s]/.test(stripped)) return "";
+    return stripped;
+  }
+
+  function isPrivateLanHost(raw) {
+    const clean = normalizeLanHost(raw).split("/")[0].toLowerCase();
+    if (!clean) return false;
+    let host = clean;
+    if (clean.includes(":")) {
+      const idx = clean.lastIndexOf(":");
+      const portStr = clean.slice(idx + 1);
+      if (!/^\d+$/.test(portStr)) return false;
+      const port = Number(portStr);
+      if (port < 1 || port > 65535) return false;
+      host = clean.slice(0, idx);
+    }
+    if (host === "localhost") return true;
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.local$/.test(host)) return true;
+    const parts = host.split(".");
+    if (parts.length !== 4 || !parts.every((p) => /^\d+$/.test(p))) return false;
+    const oct = parts.map(Number);
+    if (!oct.every((n) => n >= 0 && n <= 255)) return false;
+    const [a, b] = oct;
+    return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+  }
+
   let sessionGatewayPassword = "";
+  let cachedGeocode = { key: "", name: "", region: "", ts: 0 };
+  const GEOCODE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
   function loadSettings() {
     try {
@@ -64,6 +118,8 @@
         ...structuredClone(defaultSettings),
         ...parsed,
         hideCurrentLocation: hideCurrent,
+        allowIpFallback: parsed.allowIpFallback !== false,
+        approximateLocationPrivacy: parsed.approximateLocationPrivacy !== false,
         fontScalePercent: Math.max(100, Math.min(200, Math.round((Number(parsed.fontScalePercent) || 100) / 25) * 25)),
         metrics: { ...defaultSettings.metrics, ...(parsed.metrics || {}) },
         locations: locs,
@@ -78,6 +134,9 @@
     try {
       const toStore = structuredClone(state.settings);
       delete toStore.powerwall.gatewayPassword;
+      if (toStore.hideCurrentLocation && Array.isArray(toStore.locations)) {
+        toStore.locations = toStore.locations.filter((l) => !l.isCurrent);
+      }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));
     } catch {}
   }
@@ -89,6 +148,7 @@
     dragSourceIdx: null,
     idleTimer: null,
     pollTimer: null,
+    clockTimer: null,
     cachedGatewayToken: "",
     pwStats: null,
     wcStats: { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Checking...", gridVoltageV: null, gridHz: null }
@@ -216,24 +276,42 @@
   }
 
   async function resolveCurrentLocation(previous) {
+    const approx = Boolean(state.settings.approximateLocationPrivacy);
     if (navigator.geolocation) {
       try {
         const pos = await new Promise((resolve, reject) => {
           navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 3500, maximumAge: 300000 });
         });
-        const lat = pos.coords.latitude;
-        const lon = pos.coords.longitude;
-        const rev = await (await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`)).json();
-        return { id: "current", isCurrent: true, name: rev.city || rev.locality || "Current Location", region: [rev.principalSubdivision, rev.countryCode].filter(Boolean).join(", "), latitude: lat, longitude: lon };
+        const lat = roundCoord(pos.coords.latitude, approx);
+        const lon = roundCoord(pos.coords.longitude, approx);
+        const gKey = gridKey(lat, lon, approx);
+        const now = Date.now();
+        if (cachedGeocode.key === gKey && (now - cachedGeocode.ts) < GEOCODE_CACHE_TTL_MS) {
+          return { id: "current", isCurrent: true, name: cachedGeocode.name, region: cachedGeocode.region, latitude: lat, longitude: lon };
+        }
+        const latStr = fmtCoord(lat, approx);
+        const lonStr = fmtCoord(lon, approx);
+        const rev = await (await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latStr}&longitude=${lonStr}&localityLanguage=en`)).json();
+        const name = rev.city || rev.locality || "Current Location";
+        const region = [rev.principalSubdivision, rev.countryCode].filter(Boolean).join(", ");
+        cachedGeocode = { key: gKey, name, region, ts: now };
+        return { id: "current", isCurrent: true, name, region, latitude: lat, longitude: lon };
       } catch {}
     }
     if (state.settings.allowIpFallback) {
       try {
         const geo = await (await fetch("https://get.geojs.io/v1/ip/geo.json")).json();
-        const lat = parseFloat(geo.latitude);
-        const lon = parseFloat(geo.longitude);
-        if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
-          return { id: "current", isCurrent: true, name: geo.city || "Current Location", region: [geo.region, geo.country_code].filter(Boolean).join(", ") || "IP Location", latitude: lat, longitude: lon };
+        const rawLat = parseFloat(geo.latitude);
+        const rawLon = parseFloat(geo.longitude);
+        if (!Number.isNaN(rawLat) && !Number.isNaN(rawLon)) {
+          return {
+            id: "current",
+            isCurrent: true,
+            name: geo.city || "Current Location",
+            region: [geo.region, geo.country_code].filter(Boolean).join(", ") || "IP Location",
+            latitude: roundCoord(rawLat, approx),
+            longitude: roundCoord(rawLon, approx)
+          };
         }
       } catch {}
     }
@@ -241,8 +319,25 @@
   }
 
   async function fetchWeatherAndHazardsForSlot(slot) {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${slot.latitude.toFixed(4)}&longitude=${slot.longitude.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8`;
-    const data = await (await fetch(url)).json();
+    const approx = Boolean(state.settings.approximateLocationPrivacy);
+    const latStr = fmtCoord(slot.latitude, approx);
+    const lonStr = fmtCoord(slot.longitude, approx);
+    const safeLat = roundCoord(slot.latitude, approx);
+    const safeLon = roundCoord(slot.longitude, approx);
+    const inUs = safeLat >= 18 && safeLat <= 72 && safeLon >= -172 && safeLon <= -64;
+
+    const forecastPromise = fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latStr}&longitude=${lonStr}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8`).then((r) => r.json());
+    const alertsPromise = inUs
+      ? fetch(`https://api.weather.gov/alerts/active?point=${latStr},${lonStr}`).then((r) => (r.ok ? r.json() : null))
+      : Promise.resolve(null);
+    const aqiPromise = fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latStr}&longitude=${lonStr}&current=us_aqi,pm2_5,pm10`).then((r) => (r.ok ? r.json() : null));
+
+    const [forecastRes, alertRes, aqiRes] = await Promise.allSettled([forecastPromise, alertsPromise, aqiPromise]);
+    if (forecastRes.status !== "fulfilled" || !forecastRes.value || !forecastRes.value.current) {
+      throw new Error("Forecast unavailable");
+    }
+
+    const data = forecastRes.value;
     const cur = data.current;
     const hr = data.hourly;
     const dy = data.daily;
@@ -275,53 +370,41 @@
     }
 
     const hazards = [];
-    const inUs = slot.latitude >= 18 && slot.latitude <= 72 && slot.longitude >= -172 && slot.longitude <= -64;
-    if (inUs) {
-      try {
-        const alertRes = await fetch(`https://api.weather.gov/alerts/active?point=${slot.latitude.toFixed(4)},${slot.longitude.toFixed(4)}`);
-        if (alertRes.ok) {
-          const alertData = await alertRes.json();
-          (alertData.features || []).forEach((f) => {
-            const p = f.properties || {};
-            const sevRaw = String(p.severity || "Advisory").toLowerCase();
-            hazards.push({
-              event: p.event || "Weather Alert",
-              severity: sevRaw.includes("extreme") || sevRaw.includes("severe") ? "severe" : "advisory",
-              severityLabel: p.severity || "Advisory",
-              headline: p.headline || p.event || "Active alert",
-              description: (p.description || "").slice(0, 420),
-              instruction: (p.instruction || "").slice(0, 320),
-              source: "NOAA / NWS"
-            });
-          });
-        }
-      } catch {}
+    if (alertRes.status === "fulfilled" && alertRes.value) {
+      (alertRes.value.features || []).forEach((f) => {
+        const p = f.properties || {};
+        const sevRaw = String(p.severity || "Advisory").toLowerCase();
+        hazards.push({
+          event: p.event || "Weather Alert",
+          severity: sevRaw.includes("extreme") || sevRaw.includes("severe") ? "severe" : "advisory",
+          severityLabel: p.severity || "Advisory",
+          headline: p.headline || p.event || "Active alert",
+          description: (p.description || "").slice(0, 420),
+          instruction: (p.instruction || "").slice(0, 320),
+          source: "NOAA / NWS"
+        });
+      });
     }
 
     let airQuality = null;
-    try {
-      const aqiRes = await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${slot.latitude.toFixed(4)}&longitude=${slot.longitude.toFixed(4)}&current=us_aqi,pm2_5,pm10`);
-      if (aqiRes.ok) {
-        const aqiCur = (await aqiRes.json()).current;
-        if (aqiCur && aqiCur.us_aqi != null) {
-          const v = Number(aqiCur.us_aqi);
-          const meta = aqiMeta(v);
-          const category = meta.label;
-          airQuality = { usAqi: Math.round(v), pm25: Number(aqiCur.pm2_5 || 0), pm10: Number(aqiCur.pm10 || 0), category, color: meta.color };
-          if (v > 100) {
-            hazards.push({
-              event: "Air Quality Advisory",
-              severity: v >= 151 ? "severe" : "advisory",
-              severityLabel: v >= 151 ? "Severe" : "Advisory",
-              headline: `US AQI ${Math.round(v)} (${category})`,
-              description: `Fine particulate reading (PM2.5) is ${Number(aqiCur.pm2_5 || 0).toFixed(1)} ug/m3.`,
-              instruction: "Limit prolonged outdoor exertion if sensitive to air quality.",
-              source: "Air Quality Feed"
-            });
-          }
-        }
+    if (aqiRes.status === "fulfilled" && aqiRes.value && aqiRes.value.current && aqiRes.value.current.us_aqi != null) {
+      const aqiCur = aqiRes.value.current;
+      const v = Number(aqiCur.us_aqi);
+      const meta = aqiMeta(v);
+      const category = meta.label;
+      airQuality = { usAqi: Math.round(v), pm25: Number(aqiCur.pm2_5 || 0), pm10: Number(aqiCur.pm10 || 0), category, color: meta.color };
+      if (v > 100) {
+        hazards.push({
+          event: "Air Quality Advisory",
+          severity: v >= 151 ? "severe" : "advisory",
+          severityLabel: v >= 151 ? "Severe" : "Advisory",
+          headline: `US AQI ${Math.round(v)} (${category})`,
+          description: `Fine particulate reading (PM2.5) is ${Number(aqiCur.pm2_5 || 0).toFixed(1)} ug/m3.`,
+          instruction: "Limit prolonged outdoor exertion if sensitive to air quality.",
+          source: "Air Quality Feed"
+        });
       }
-    } catch {}
+    }
 
     const tempF = cur.temperature_2m;
     const windMph = cur.wind_speed_10m;
@@ -362,16 +445,29 @@
   }
 
   async function refreshAllWeather() {
-    const curIdx = state.settings.locations.findIndex((l) => l.isCurrent);
-    if (curIdx >= 0) {
-      state.settings.locations[curIdx] = await resolveCurrentLocation(state.settings.locations[curIdx]);
+    if (!state.settings.hideCurrentLocation) {
+      const curIdx = state.settings.locations.findIndex((l) => l.isCurrent);
+      if (curIdx >= 0) {
+        state.settings.locations[curIdx] = await resolveCurrentLocation(state.settings.locations[curIdx]);
+      }
     }
-    const results = await Promise.all(
-      state.settings.locations.map(async (slot) => {
-        try { return [slot.id, await fetchWeatherAndHazardsForSlot(slot)]; } catch { return [slot.id, null]; }
+    const approx = Boolean(state.settings.approximateLocationPrivacy);
+    const groups = new Map();
+    for (const slot of state.settings.locations) {
+      const key = gridKey(slot.latitude, slot.longitude, approx);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(slot);
+    }
+    await Promise.all(
+      Array.from(groups.values()).map(async (slots) => {
+        try {
+          const weather = await fetchWeatherAndHazardsForSlot(slots[0]);
+          for (const slot of slots) {
+            state.weatherById[slot.id] = weather;
+          }
+        } catch {}
       })
     );
-    for (const [id, w] of results) { if (w) state.weatherById[id] = w; }
     renderLocations();
     renderCenterWeather();
   }
@@ -427,8 +523,8 @@
 
   async function fetchWallConnector(pwCfg = state.settings.powerwall) {
     if (!pwCfg.showWallCharger) return { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Disabled", gridVoltageV: null, gridHz: null };
-    const host = (pwCfg.wallConnectorHost || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    if (!host) return { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Not configured", gridVoltageV: null, gridHz: null };
+    const host = normalizeLanHost(pwCfg.wallConnectorHost || "");
+    if (!host || !isPrivateLanHost(host)) return { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: host ? "LAN Only" : "Not configured", gridVoltageV: null, gridHz: null };
     for (const u of [`/api/wallconnector/vitals`, `http://${host}/api/1/vitals`]) {
       try {
         const res = await fetch(u, u.startsWith("/") ? { headers: { "X-WallConnector-Host": host } } : undefined);
@@ -465,8 +561,9 @@
       } catch {}
       return { error: `Unable to reach proxy at ${base}.`, sourceLabel: base, mode: "proxy" };
     }
-    const host = (pwCfg.gatewayHost || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+    const host = normalizeLanHost(pwCfg.gatewayHost || "");
     if (!host) return { error: "Enter Gateway IP in Settings.", sourceLabel: "Not configured", mode: "gateway" };
+    if (!isPrivateLanHost(host)) return { error: "Direct Gateway mode only allows private LAN IPv4 or .local hostnames.", sourceLabel: "Blocked", mode: "gateway" };
     try {
       const headers = { Accept: "application/json" };
       if (!state.cachedGatewayToken && sessionGatewayPassword) {
@@ -492,8 +589,20 @@
   async function refreshAll() { await Promise.all([refreshAllWeather(), refreshEnergy()]); }
 
   function restartPolling() {
-    if (state.pollTimer) clearInterval(state.pollTimer);
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+    if (document.hidden) return;
     state.pollTimer = setInterval(refreshAll, Number(state.settings.refreshMs || 60000));
+  }
+
+  function scheduleNextClockTick() {
+    if (state.clockTimer) clearTimeout(state.clockTimer);
+    renderClock();
+    if (document.hidden) return;
+    const rem = 60000 - (Date.now() % 60000) + 50;
+    state.clockTimer = setTimeout(scheduleNextClockTick, Math.max(500, rem));
   }
 
   function onLocationTapped(locId) {
@@ -571,8 +680,8 @@
       card.innerHTML = `
         ${slot.isCurrent ? "" : `<span class="drag-grip" title="Drag to reorder">${SVG.grip}</span>`}
         <div class="loc-left">
-          <span class="loc-tag-row"><span class="loc-tag">${tag || "SAVED"}</span>${hasHaz ? `<span class="hazard-dot${isSev ? " severe" : ""}"></span>` : ""}</span>
-          <span class="loc-name">${slot.name}</span>
+          <span class="loc-tag-row"><span class="loc-tag">${escapeHtml(tag || "SAVED")}</span>${hasHaz ? `<span class="hazard-dot${isSev ? " severe" : ""}"></span>` : ""}</span>
+          <span class="loc-name">${escapeHtml(slot.name)}</span>
         </div>
         <div class="loc-right">
           <div class="loc-temp-row">
@@ -644,7 +753,7 @@
       if (m.uv) c3.push(["UV", String(Math.round(w.uvIndex))]);
       if (c3.length) cols.push(c3);
       strip.classList.toggle("hidden", cols.length === 0);
-      strip.innerHTML = cols.map((col) => `<div class="metric-col">${col.map(([label, val]) => `<div class="metric-item"><span class="m-label">${label}</span><span class="m-val">${val}</span></div>`).join("")}</div>`).join("");
+      strip.innerHTML = cols.map((col) => `<div class="metric-col">${col.map(([label, val]) => `<div class="metric-item"><span class="m-label">${escapeHtml(label)}</span><span class="m-val">${escapeHtml(val)}</span></div>`).join("")}</div>`).join("");
     } else {
       const metricItems = [];
       if (m.sunrise) metricItems.push(["Sunrise", srVal]);
@@ -654,15 +763,15 @@
       if (m.uv) metricItems.push(["UV", String(Math.round(w.uvIndex))]);
       if (m.sunset) metricItems.push(["Sunset", ssVal]);
       strip.classList.toggle("hidden", metricItems.length === 0);
-      strip.innerHTML = metricItems.map(([label, val]) => `<div class="metric-item"><span class="m-label">${label}</span><span class="m-val">${val}</span></div>`).join("");
+      strip.innerHTML = metricItems.map(([label, val]) => `<div class="metric-item"><span class="m-label">${escapeHtml(label)}</span><span class="m-val">${escapeHtml(val)}</span></div>`).join("");
     }
 
     document.getElementById("hourlyRow").innerHTML = w.hourly.map((h) => `
       <div class="hourly-tile${h.isNow ? " now" : ""}">
-        <span class="hr-time">${h.isNow ? "Now" : (h.iso ? fmtHour(h.iso) : h.timeLabel)}</span>
+        <span class="hr-time">${escapeHtml(h.isNow ? "Now" : (h.iso ? fmtHour(h.iso) : h.timeLabel))}</span>
         <span>${wmoIcon(h.weatherCode, 17)}</span>
-        <span class="hr-temp">${fmtTemp(h.tempF)}</span>
-        <span class="hr-sub${h.precipProb >= 25 ? " rain" : ""}">${h.precipProb > 0 ? `${h.precipProb}%` : h.condition}</span>
+        <span class="hr-temp">${escapeHtml(fmtTemp(h.tempF))}</span>
+        <span class="hr-sub${h.precipProb >= 25 ? " rain" : ""}">${escapeHtml(h.precipProb > 0 ? `${h.precipProb}%` : h.condition)}</span>
       </div>
     `).join("");
 
@@ -674,11 +783,11 @@
       const widthPct = Math.max(8, Math.min(100 - leftPct, ((d.highF - d.lowF) / span) * 100));
       return `
         <div class="daily-row">
-          <span class="day-name">${d.dayLabel}</span>
-          <span class="day-icon-wrap">${wmoIcon(d.weatherCode, 15)} ${d.precipProb > 0 ? `${d.precipProb}%` : ""}</span>
-          <span class="day-low">${fmtTemp(d.lowF)}</span>
+          <span class="day-name">${escapeHtml(d.dayLabel)}</span>
+          <span class="day-icon-wrap">${wmoIcon(d.weatherCode, 15)} ${escapeHtml(d.precipProb > 0 ? `${d.precipProb}%` : "")}</span>
+          <span class="day-low">${escapeHtml(fmtTemp(d.lowF))}</span>
           <div class="temp-bar-track"><div class="temp-bar-fill" style="left:${leftPct}%;width:${widthPct}%"></div></div>
-          <span class="day-high">${fmtTemp(d.highF)}</span>
+          <span class="day-high">${escapeHtml(fmtTemp(d.highF))}</span>
         </div>
       `;
     }).join("");
@@ -755,14 +864,14 @@
     if (w && w.airQuality) {
       const a = w.airQuality;
       const meta = aqiMeta(a.usAqi);
-      parts.push(`<div class="surface-subcard" style="border-color:${meta.color}88;background:${meta.color}1A;"><strong style="color:${meta.color}">AIR QUALITY: AQI ${a.usAqi} (${meta.label})</strong><small class="helper-text">PM2.5: ${a.pm25.toFixed(1)} ug/m3 | PM10: ${a.pm10.toFixed(1)} ug/m3</small></div>`);
+      parts.push(`<div class="surface-subcard" style="border-color:${meta.color}88;background:${meta.color}1A;"><strong style="color:${meta.color}">AIR QUALITY: AQI ${escapeHtml(a.usAqi)} (${escapeHtml(meta.label)})</strong><small class="helper-text">PM2.5: ${escapeHtml(a.pm25.toFixed(1))} ug/m3 | PM10: ${escapeHtml(a.pm10.toFixed(1))} ug/m3</small></div>`);
     }
     const hazards = (w && w.hazards) ? w.hazards : [];
     if (hazards.length === 0) {
-      parts.push(`<div class="hazard-card clear"><div class="hazard-head"><span>No Active Weather Hazards</span><span class="hazard-sev">Clear</span></div><p class="helper-text">No active advisories, watches, warnings, or severe local weather conditions reported for ${slot.name}.</p></div>`);
+      parts.push(`<div class="hazard-card clear"><div class="hazard-head"><span>No Active Weather Hazards</span><span class="hazard-sev">Clear</span></div><p class="helper-text">No active advisories, watches, warnings, or severe local weather conditions reported for ${escapeHtml(slot.name)}.</p></div>`);
     } else {
       hazards.forEach((h) => {
-        parts.push(`<div class="hazard-card${h.severity === "severe" ? " severe" : ""}"><div class="hazard-head"><span>${h.event}</span><span class="hazard-sev">${h.severityLabel}</span></div><strong>${h.headline}</strong>${h.description ? `<p class="helper-text">${h.description}</p>` : ""}${h.instruction ? `<p class="helper-text"><strong>Guidance:</strong> ${h.instruction}</p>` : ""}<small class="helper-text">${h.source}</small></div>`);
+        parts.push(`<div class="hazard-card${h.severity === "severe" ? " severe" : ""}"><div class="hazard-head"><span>${escapeHtml(h.event)}</span><span class="hazard-sev">${escapeHtml(h.severityLabel)}</span></div><strong>${escapeHtml(h.headline)}</strong>${h.description ? `<p class="helper-text">${escapeHtml(h.description)}</p>` : ""}${h.instruction ? `<p class="helper-text"><strong>Guidance:</strong> ${escapeHtml(h.instruction)}</p>` : ""}<small class="helper-text">${escapeHtml(h.source)}</small></div>`);
       });
     }
     body.innerHTML = parts.join("");
@@ -795,10 +904,10 @@
       row.innerHTML = `
         ${slot.isCurrent ? "" : `<span class="drag-grip">${SVG.grip}</span>`}
         <div class="settings-loc-info">
-          <strong>${slot.isCurrent ? `${slot.name} (Current)` : slot.name}</strong>
-          <small>${slot.isCurrent ? "Pinned on top (automatic GPS / IP location)" : slot.region}</small>
+          <strong>${escapeHtml(slot.isCurrent ? `${slot.name} (Current)` : slot.name)}</strong>
+          <small>${escapeHtml(slot.isCurrent ? "Pinned on top (automatic GPS / IP location)" : slot.region)}</small>
         </div>
-        ${slot.isCurrent ? "" : `<button type="button" class="del-city-btn" title="Delete ${slot.name}">X</button>`}
+        ${slot.isCurrent ? "" : `<button type="button" class="del-city-btn" title="Delete ${escapeHtml(slot.name)}">X</button>`}
       `;
       const delBtn = row.querySelector(".del-city-btn");
       if (delBtn) delBtn.addEventListener("click", (e) => { e.stopPropagation(); removeLocation(slot.id); });
@@ -837,6 +946,7 @@
     document.getElementById("fontScaleVal").textContent = `${state.settings.fontScalePercent || 100}%`;
     document.getElementById("fullScreenToggle").checked = Boolean(state.settings.fullScreen);
     document.getElementById("idleSelect").value = String(state.settings.idleReturnSeconds);
+    document.getElementById("approxPrivacyToggle").checked = state.settings.approximateLocationPrivacy !== false;
     document.getElementById("allowIpFallbackToggle").checked = Boolean(state.settings.allowIpFallback);
 
     document.getElementById("chkSunrise").checked = Boolean(state.settings.metrics.sunrise);
@@ -864,7 +974,7 @@
           const row = document.createElement("button");
           row.type = "button";
           row.className = "search-result-item";
-          row.innerHTML = `<div><strong>${city.name}</strong><br><small style="color:var(--text-muted)">${region}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">+ Add</span>`;
+          row.innerHTML = `<div><strong>${escapeHtml(city.name)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(region)}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">+ Add</span>`;
           row.addEventListener("click", async () => {
             if (state.settings.locations.length >= 5) return;
             const newId = `custom_${Date.now()}`;
@@ -903,7 +1013,7 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "search-result-item";
-        btn.innerHTML = `<div><strong>${dev.title}</strong><br><small style="color:var(--text-muted)">${dev.detail}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">Use IP</span>`;
+        btn.innerHTML = `<div><strong>${escapeHtml(dev.title)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(dev.detail)}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">Use IP</span>`;
         btn.addEventListener("click", () => {
           if (dev.kind === "powerwall") { document.getElementById("pwGatewayHost").value = dev.ip; document.getElementById("pwModeSelect").value = "gateway"; }
           else { document.getElementById("wallConnectorHostInput").value = dev.ip; document.getElementById("showWallChargerToggle").checked = true; }
@@ -992,6 +1102,22 @@
     msgEl.textContent = `${pw.error ? `Powerwall failed: ${pw.error}` : `Powerwall OK (${Math.round(pw.batteryPercent)}% SoC)`} | ${!cfg.showWallCharger ? "Wall Connector hidden" : (wc.isReachable ? `Wall Connector OK (${wc.statusLabel})` : "Wall Connector unreachable")}`;
   });
 
+  document.getElementById("btnClearPowerwall").addEventListener("click", () => {
+    sessionGatewayPassword = "";
+    state.cachedGatewayToken = "";
+    state.settings.powerwall.mode = "demo";
+    state.settings.powerwall.gatewayEmail = "";
+    document.getElementById("pwGatewayPassword").value = "";
+    document.getElementById("pwGatewayEmail").value = "";
+    document.getElementById("pwModeSelect").value = "demo";
+    updatePowerwallFieldVisibility();
+    saveSettings();
+    refreshEnergy();
+    const msgEl = document.getElementById("pwTestMsg");
+    msgEl.style.color = "var(--battery)";
+    msgEl.textContent = "Cleared session password, cached token, and switched to Demo mode.";
+  });
+
   document.getElementById("refreshSelect").addEventListener("change", (e) => { state.settings.refreshMs = Number(e.target.value); saveSettings(); restartPolling(); });
   document.getElementById("feedSelect").addEventListener("change", (e) => { state.settings.feed = e.target.value; saveSettings(); refreshAllWeather(); });
   document.getElementById("layoutSelect").addEventListener("change", (e) => { state.settings.layout = e.target.value; saveSettings(); applyDisplayState(); });
@@ -1018,6 +1144,7 @@
     refreshAllWeather();
   });
   document.getElementById("idleSelect").addEventListener("change", (e) => { state.settings.idleReturnSeconds = Number(e.target.value); saveSettings(); });
+  document.getElementById("approxPrivacyToggle").addEventListener("change", (e) => { state.settings.approximateLocationPrivacy = e.target.checked; cachedGeocode = { key: "", name: "", region: "", ts: 0 }; saveSettings(); refreshAllWeather(); });
   document.getElementById("allowIpFallbackToggle").addEventListener("change", (e) => { state.settings.allowIpFallback = e.target.checked; saveSettings(); refreshAllWeather(); });
 
   const metricMap = { chkSunrise: "sunrise", chkFeels: "feels", chkWind: "wind", chkHumidity: "humidity", chkUv: "uv", chkSunset: "sunset" };
@@ -1029,11 +1156,21 @@
     });
   });
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+      if (state.clockTimer) { clearTimeout(state.clockTimer); state.clockTimer = null; }
+    } else {
+      scheduleNextClockTick();
+      refreshAll();
+      restartPolling();
+    }
+  });
+
   hydrateStaticIcons();
   applyDisplayState();
-  renderClock();
+  scheduleNextClockTick();
   renderLocations();
   refreshAll();
-  setInterval(renderClock, 1000);
   restartPolling();
 })();

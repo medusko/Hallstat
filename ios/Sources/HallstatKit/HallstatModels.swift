@@ -456,6 +456,24 @@ public enum HallstatDefaults {
     ]
 }
 
+public enum HallstatPrivacy {
+    public static func roundCoord(_ value: Double, approximate: Bool) -> Double {
+        if approximate {
+            return (value * 100.0).rounded() / 100.0
+        }
+        return (value * 10000.0).rounded() / 10000.0
+    }
+
+    public static func formatCoord(_ value: Double, approximate: Bool) -> String {
+        let rounded = roundCoord(value, approximate: approximate)
+        return String(format: approximate ? "%.2f" : "%.4f", rounded)
+    }
+
+    public static func gridKey(lat: Double, lon: Double, approximate: Bool) -> String {
+        "\(formatCoord(lat, approximate: approximate)),\(formatCoord(lon, approximate: approximate))"
+    }
+}
+
 public enum WmoWeatherCodes {
     public static func label(for code: Int) -> String {
         switch code {

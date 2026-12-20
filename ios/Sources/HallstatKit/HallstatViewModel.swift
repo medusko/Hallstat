@@ -20,6 +20,7 @@ public final class HallstatViewModel: ObservableObject {
     @Published public var hideCurrentLocation: Bool
     @Published public var fontScalePercent: Int
     @Published public var allowIpFallback: Bool
+    @Published public var approximateLocationPrivacy: Bool
     @Published public var idleReturnSeconds: Int
 
     @Published public var isRefreshing: Bool = false
@@ -40,9 +41,9 @@ public final class HallstatViewModel: ObservableObject {
     private var pollTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
 
-    public init(store: HallstatStore = HallstatStore(), client: HallstatNetworkClient = HallstatNetworkClient()) {
+    public init(store: HallstatStore = HallstatStore(), client: HallstatNetworkClient? = nil) {
         self.store = store
-        self.client = client
+        self.client = client ?? HallstatNetworkClient(store: store)
         self.locations = store.loadLocations()
         self.powerwallConfig = store.loadPowerwallConfig()
         self.powerwallStats = HallstatEnergyParser.buildDemoStats()
@@ -57,6 +58,7 @@ public final class HallstatViewModel: ObservableObject {
         self.hideCurrentLocation = store.hideCurrentLocation
         self.fontScalePercent = store.fontScalePercent
         self.allowIpFallback = store.allowIpFallback
+        self.approximateLocationPrivacy = store.approximateLocationPrivacy
         self.idleReturnSeconds = store.idleReturnSeconds
     }
 
@@ -70,6 +72,13 @@ public final class HallstatViewModel: ObservableObject {
 
     public func start() {
         restartPolling()
+    }
+
+    public func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+        idleTask?.cancel()
+        idleTask = nil
     }
 
     public func restartPolling() {
@@ -86,19 +95,32 @@ public final class HallstatViewModel: ObservableObject {
         isRefreshing = true
         if !hideCurrentLocation {
             let currentFallback = locations.first(where: { $0.isCurrentLocation }) ?? HallstatDefaults.defaultLocations[0]
-            let resolvedCurrent = await client.resolveCurrentLocation(allowIpFallback: allowIpFallback, fallback: currentFallback)
+            let resolvedCurrent = await client.resolveCurrentLocation(
+                allowIpFallback: allowIpFallback,
+                approximatePrivacy: approximateLocationPrivacy,
+                fallback: currentFallback
+            )
             let customs = locations.filter { !$0.isCurrentLocation }.prefix(HallstatDefaults.maxVisibleSlots - 1)
             locations = [resolvedCurrent] + Array(customs)
             store.saveLocations(locations)
         }
 
-        let locs = locations
-        await withTaskGroup(of: (String, LocationWeather?).self) { group in
-            for slot in locs {
-                group.addTask { (slot.id, await self.client.fetchWeather(for: slot)) }
+        let approx = approximateLocationPrivacy
+        let groups = Dictionary(grouping: locations) {
+            HallstatPrivacy.gridKey(lat: $0.latitude, lon: $0.longitude, approximate: approx)
+        }
+        await withTaskGroup(of: ([String], LocationWeather?).self) { group in
+            for (_, slots) in groups {
+                guard let first = slots.first else { continue }
+                let ids = slots.map(\.id)
+                group.addTask { (ids, await self.client.fetchWeather(for: first, approximatePrivacy: approx)) }
             }
-            for await (id, weather) in group {
-                if let weather { weatherById[id] = weather }
+            for await (ids, weather) in group {
+                if let weather {
+                    for id in ids {
+                        weatherById[id] = weather
+                    }
+                }
             }
         }
         powerwallStats = await client.fetchPowerwall(config: powerwallConfig, store: store)
@@ -174,7 +196,7 @@ public final class HallstatViewModel: ObservableObject {
         store.saveLocations(locations)
         citySearchResults = []
         Task {
-            if let weather = await client.fetchWeather(for: newSlot) {
+            if let weather = await client.fetchWeather(for: newSlot, approximatePrivacy: approximateLocationPrivacy) {
                 weatherById[newSlot.id] = weather
             }
         }
@@ -193,12 +215,25 @@ public final class HallstatViewModel: ObservableObject {
     }
 
     public func savePowerwallConfig(_ config: PowerwallConfig) {
+        if powerwallConfig.gatewayHost != config.gatewayHost {
+            store.setGatewayTlsPin("", for: "")
+        }
         powerwallConfig = config
         store.cachedGatewayToken = ""
         store.savePowerwallConfig(config)
         Task {
             powerwallStats = await client.fetchPowerwall(config: config, store: store)
             wallConnectorStats = await client.fetchWallConnector(config: config)
+        }
+    }
+
+    public func clearPowerwallCredentials() {
+        store.clearPowerwallCredentials()
+        powerwallConfig = store.loadPowerwallConfig()
+        powerwallTestMessage = "Cleared saved password, token, and TLS pin."
+        Task {
+            powerwallStats = await client.fetchPowerwall(config: powerwallConfig, store: store)
+            wallConnectorStats = await client.fetchWallConnector(config: powerwallConfig)
         }
     }
 
@@ -233,6 +268,7 @@ public final class HallstatViewModel: ObservableObject {
         store.hideCurrentLocation = hideCurrentLocation
         store.fontScalePercent = HallstatStore.snapFontScale(fontScalePercent)
         store.allowIpFallback = allowIpFallback
+        store.approximateLocationPrivacy = approximateLocationPrivacy
         store.idleReturnSeconds = idleReturnSeconds
     }
 }

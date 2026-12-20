@@ -34,6 +34,7 @@ public extension Color {
 public struct HallstatRootView: View {
     @ObservedObject var viewModel: HallstatViewModel
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.scenePhase) private var scenePhase
     @State private var now = Date()
 
     public init(viewModel: HallstatViewModel) {
@@ -123,7 +124,15 @@ public struct HallstatRootView: View {
         .onAppear {
             viewModel.start()
         }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { tick in
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                now = Date()
+                viewModel.start()
+            } else if phase == .background {
+                viewModel.stopPolling()
+            }
+        }
+        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { tick in
             now = tick
         }
     }

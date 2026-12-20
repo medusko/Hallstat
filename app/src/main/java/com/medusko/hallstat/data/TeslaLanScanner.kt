@@ -29,6 +29,9 @@ import javax.net.ssl.X509TrustManager
 
 object TeslaLanScanner {
 
+    private val CN_REGEX = Regex("CN=([^,]+)", RegexOption.IGNORE_CASE)
+    private val readOnlyLanSslContext: SSLContext by lazy { createTrustAllLanSslContext() }
+
     fun detectDefaultSubnetPrefix(configuredHost: String): String {
         val cleanConfigured = PowerwallClient.normalizeHost(configuredHost).substringBefore(":")
         val configuredParts = cleanConfigured.split(".")
@@ -60,7 +63,7 @@ object TeslaLanScanner {
     suspend fun scanSubnet(rawPrefix: String): List<DiscoveredTeslaDevice> = withContext(Dispatchers.IO) {
         val prefix = normalizeSubnetPrefix(rawPrefix) ?: return@withContext emptyList()
         val semaphore = Semaphore(48)
-        val sslContext = createTrustAllLanSslContext()
+        val sslContext = readOnlyLanSslContext
 
         val found = coroutineScope {
             (1..254).map { hostOctet ->
@@ -79,16 +82,24 @@ object TeslaLanScanner {
         )
     }
 
-    private fun normalizeSubnetPrefix(raw: String): String? {
+    fun normalizeSubnetPrefix(raw: String): String? {
         val cleaned = raw.trim().removeSuffix(".").removeSuffix("/24")
         val parts = cleaned.split(".")
-        if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
-            return parts.take(3).joinToString(".")
+        val octets = when (parts.size) {
+            4 -> parts.take(3)
+            3 -> parts
+            else -> return null
+        }.map { part ->
+            if (part.isEmpty() || !part.all(Char::isDigit)) return null
+            val n = part.toIntOrNull() ?: return null
+            if (n !in 0..255) return null
+            n
         }
-        if (parts.size == 3 && parts.all { it.toIntOrNull() in 0..255 }) {
-            return cleaned
-        }
-        return null
+        val a = octets[0]
+        val b = octets[1]
+        val isPrivate = (a == 10) || (a == 192 && b == 168) || (a == 172 && b in 16..31)
+        if (!isPrivate) return null
+        return "${octets[0]}.${octets[1]}.${octets[2]}"
     }
 
     private fun probeHost(ip: String, sslContext: SSLContext): DiscoveredTeslaDevice? {
@@ -136,8 +147,7 @@ object TeslaLanScanner {
                 }
                 val combined = "$subject $issuer $sans".lowercase()
                 if (combined.contains("tesla") || combined.contains("powerwall") || combined.contains("teg")) {
-                    val cn = Regex("CN=([^,]+)", RegexOption.IGNORE_CASE)
-                        .find(subject)?.groupValues?.getOrNull(1)?.take(12).orEmpty()
+                    val cn = CN_REGEX.find(subject)?.groupValues?.getOrNull(1)?.take(12).orEmpty()
                     val detail = if (cn.isNotBlank()) "Tesla Energy TLS (CN $cn...)" else "Tesla Energy Products TLS"
                     DiscoveredTeslaDevice(
                         ip = ip,
@@ -164,7 +174,7 @@ object TeslaLanScanner {
                 setRequestProperty("Accept", "application/json")
             }
             if (conn.responseCode !in 200..299) return null
-            val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+            val body = PowerwallClient.readBoundedUtf8(conn.inputStream, 64 * 1024)
             val json = JSONObject(body)
             val serial = json.optString("serial_number", "")
             val fw = json.optString("firmware_version", "")
