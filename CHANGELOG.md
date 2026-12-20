@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] - Security, Privacy & Efficiency Hardening
+## [1.0.0-rc.1] - 2026-12-19 - Hallway Polish, Icons, Security & Privacy Hardening
 
 ### Security
 - **Android / iOS:** Per-host TOFU TLS pin store (Gateway and HTTPS LAN proxies), host-bound Gateway tokens and cookies, no redirect following on LAN calls, strict proxy URL validation (cleartext only on the LAN), and a 5 minute login back-off after a rejected password.

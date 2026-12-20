@@ -1038,6 +1038,7 @@
   // Settings Modal
   const settingsModal = document.getElementById("settingsModal");
   const aboutModal = document.getElementById("aboutModal");
+  const powerwallInfoModal = document.getElementById("powerwallInfoModal");
 
   function switchTab(tabName) {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
@@ -1206,6 +1207,8 @@
   document.getElementById("btnCloseSettings").addEventListener("click", () => settingsModal.classList.add("hidden"));
   document.getElementById("btnAbout").addEventListener("click", () => aboutModal.classList.remove("hidden"));
   document.getElementById("btnCloseAbout").addEventListener("click", () => aboutModal.classList.add("hidden"));
+  document.getElementById("btnPowerwallInfo").addEventListener("click", () => powerwallInfoModal.classList.remove("hidden"));
+  document.getElementById("btnClosePowerwallInfo").addEventListener("click", () => powerwallInfoModal.classList.add("hidden"));
   document.getElementById("heroHazardTrigger").addEventListener("click", openHazardsModal);
   document.getElementById("btnCloseHazards").addEventListener("click", () => document.getElementById("hazardsModal").classList.add("hidden"));
 

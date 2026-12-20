@@ -329,7 +329,13 @@
 
         <!-- Powerwall & EV Tab (Last) -->
         <div id="tab-powerwall" class="tab-panel">
-          <p class="helper-text">Settings are saved locally in your browser. Powerwall passwords, Tesla email, and the companion API token are never written to <code>localStorage</code>. Run <code>python3 server/hallstat_server.py</code> for LAN discovery and CORS-free polling.</p>
+          <div class="pw-tab-intro-row">
+            <p class="helper-text">Settings are saved locally in your browser. Powerwall passwords, Tesla email, and the companion API token are never written to <code>localStorage</code>. Run <code>python3 server/hallstat_server.py</code> for LAN discovery and CORS-free polling.</p>
+            <button id="btnPowerwallInfo" class="info-guide-btn" type="button" title="Powerwall 2 and 3 setup instructions" aria-label="Powerwall 2 and 3 setup instructions">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="7.5" r="0.6" fill="currentColor"/></svg>
+              <span>Setup Guide</span>
+            </button>
+          </div>
 
           <div class="surface-subcard">
             <div class="section-label">AUTO-DISCOVER TESLA DEVICES ON LAN</div>
@@ -410,6 +416,47 @@
         <button id="btnCloseHazards" class="pill-btn" type="button" aria-label="Close">X</button>
       </div>
       <div id="hazardsBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Powerwall 2 & 3 Setup Guide Modal -->
+  <div id="powerwallInfoModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div>
+          <h2>Powerwall 2 &amp; 3 Setup Guide</h2>
+          <p class="modal-subtitle">Local Gateway, sticker password, and pypowerwall proxy instructions</p>
+        </div>
+        <button id="btnClosePowerwallInfo" class="pill-btn" type="button" aria-label="Close">X</button>
+      </div>
+      <div class="modal-body">
+        <div class="surface-subcard">
+          <div class="section-label">POWERWALL 2 / BACKUP GATEWAY 2</div>
+          <p class="helper-text"><strong>Mode &amp; IP:</strong> Use <code>python3 server/hallstat_server.py</code> (recommended for browsers) or select Local Gateway HTTPS if using a <code>.local</code> host with CORS.</p>
+          <p class="helper-text"><strong>Where to find the password:</strong> Open the hinged white Backup Gateway 2 door by hand (no tools, no exposed wiring). Read the QR sticker inside the door and enter the last 5 characters of its password (or paste the full sticker password).</p>
+          <p class="helper-text"><strong>Security:</strong> Passwords and emails stay in volatile tab memory only and are never saved to <code>localStorage</code>.</p>
+        </div>
+        <div class="surface-subcard">
+          <div class="section-label">POWERWALL 3 (DIRECT STICKER PASSWORD)</div>
+          <p class="helper-text"><strong>Safety notice:</strong> Do not unscrew the Powerwall 3 front cover yourself. Removing it exposes energized internal hardware.</p>
+          <p class="helper-text"><strong>Where to get the password:</strong> Check your installer handover folder or commissioning PDF for a duplicate peel-off QR sticker (<code>TeslaPW_xxxxxx</code> and its password), or request it from your installer or Tesla Powerwall Support via the Tesla App (<code>Support</code> menu) with your system serial number.</p>
+          <p class="helper-text"><strong>Leader unit &amp; firmware:</strong> If Scan Network finds multiple units, test each IP because only the Leader accepts login. Newer Powerwall 3 firmware can block direct LAN REST reads (<code>HTTP 403</code> or <code>404</code>); if so, use Proxy mode below.</p>
+        </div>
+        <div class="surface-subcard">
+          <div class="section-label">POWERWALL 3 VIA PROXY (RECOMMENDED, NO STICKER)</div>
+          <p class="helper-text"><strong>Install pypowerwall:</strong> Run <code>pypowerwall</code> on an always-on computer or Raspberry Pi (<code>pip install pypowerwall</code>, then <code>pypowerwall setup</code>) using your standard Tesla account login.</p>
+          <p class="helper-text"><strong>Configure Hallstat:</strong> Switch to <strong>Companion Proxy / pypowerwall</strong> mode and enter <code>http://&lt;host-ip&gt;:8675</code> (or <code>http://127.0.0.1:8787</code> for <code>hallstat_server.py</code>; paste the Companion API Token if bound to a LAN address).</p>
+        </div>
+        <div class="surface-subcard">
+          <div class="section-label">WALL CONNECTOR &amp; TROUBLESHOOTING</div>
+          <p class="helper-text"><strong>Gen 3 Wall Connector:</strong> No password is required. Run Scan Network or enter its local IP to display live charging status from <code>/api/1/vitals</code>.</p>
+          <p class="helper-text"><strong>HTTP 401 / 429:</strong> <code>HTTP 401</code> means the password was rejected (use the sticker password, not your Tesla account password) or you targeted a Follower IP. On <code>HTTP 429</code>, wait 60 seconds before retrying.</p>
+        </div>
+        <div class="about-pills">
+          <a href="https://github.com/jasonacox/pypowerwall" target="_blank" rel="noopener noreferrer">pypowerwall Setup</a>
+          <a href="https://www.tesla.com/support/energy/powerwall" target="_blank" rel="noopener noreferrer">Tesla Powerwall Support</a>
+        </div>
+      </div>
     </div>
   </div>
 

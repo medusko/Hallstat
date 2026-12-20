@@ -22,8 +22,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.medusko.hallstat
-        MARKETING_VERSION: "1.0.0-beta.3"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "1.0.0-rc.1"
+        CURRENT_PROJECT_VERSION: "4"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: HallstatApp/Info.plist

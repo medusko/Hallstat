@@ -612,6 +612,10 @@ html, body {
 .hazard-sev { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.05em; }
 
 .btn-row { display: flex; gap: 8px; }
+.pw-tab-intro-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pw-tab-intro-row .helper-text { flex: 1; }
+.info-guide-btn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(96, 165, 250, 0.45); background: rgba(96, 165, 250, 0.14); color: var(--accent); font-size: 11px; font-weight: 800; cursor: pointer; flex-shrink: 0; white-space: nowrap; }
+.info-guide-btn:hover { border-color: var(--accent); }
 .primary-btn, .secondary-btn { height: 36px; padding: 0 16px; border-radius: 9px; font-size: 12px; font-weight: 800; cursor: pointer; }
 .primary-btn { border: none; background: var(--accent-solid); color: #fff; }
 .secondary-btn { border: 1px solid var(--border); background: var(--surface-var); color: var(--text); }

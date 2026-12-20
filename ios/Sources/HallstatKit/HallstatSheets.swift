@@ -8,6 +8,7 @@ struct HallstatSettingsSheet: View {
     @State private var searchQuery = ""
     @State private var subnetPrefix = HallstatDefaults.defaultSubnetPrefix
     @State private var draftConfig = PowerwallConfig()
+    @State private var showPowerwallGuide = false
 
     var body: some View {
         NavigationStack {
@@ -40,6 +41,9 @@ struct HallstatSettingsSheet: View {
             }
             .onAppear {
                 draftConfig = viewModel.powerwallConfig
+            }
+            .sheet(isPresented: $showPowerwallGuide) {
+                PowerwallSetupGuideSheet(palette: palette)
             }
         }
     }
@@ -185,6 +189,15 @@ struct HallstatSettingsSheet: View {
 
     private var powerwallTab: some View {
         Form {
+            Section {
+                Button {
+                    showPowerwallGuide = true
+                } label: {
+                    Label("Powerwall 2 & 3 Setup Guide", systemImage: "info.circle")
+                        .font(.subheadline.bold())
+                }
+            }
+
             Section("LAN Auto-Discovery") {
                 HStack {
                     TextField("Subnet Prefix", text: $subnetPrefix)
@@ -330,6 +343,58 @@ struct HallstatHazardsSheet: View {
                     Button("Close") { dismiss() }
                 }
             }
+        }
+    }
+}
+
+struct PowerwallSetupGuideSheet: View {
+    let palette: HallstatPalette
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Powerwall 2 / Backup Gateway 2") {
+                    guideRow("Mode & IP", "Select Local Gateway HTTPS (PW2/+). Tap Scan or enter your Gateway IP.")
+                    guideRow("Password Location", "Open the hinged white Backup Gateway 2 door by hand (no tools, no exposed wiring). Read the QR sticker inside the door and enter the last 5 characters (or the full sticker password).")
+                    guideRow("Security", "Hallstat pins the Gateway TLS certificate fingerprint on first connect (TOFU) and stores credentials in Apple Keychain.")
+                }
+
+                Section("Powerwall 3 (Direct Sticker Password)") {
+                    guideRow("Safety Notice", "Do not unscrew the Powerwall 3 front cover yourself. Removing it exposes energized internal hardware.")
+                    guideRow("Password Location", "Check your installer handover packet or commissioning PDF for a duplicate peel-off QR sticker (TeslaPW_xxxxxx), or request it from your installer or Tesla Powerwall Support via the Tesla App (Support menu) with your serial number.")
+                    guideRow("Leader Unit & Firmware", "If Scan finds multiple units, test each IP because only the Leader accepts login. Newer Powerwall 3 firmware can block direct LAN REST reads (HTTP 403 or 404); if so, use Proxy mode below.")
+                }
+
+                Section("Powerwall 3 via Proxy (Recommended)") {
+                    guideRow("Install pypowerwall", "Run pypowerwall on an always-on computer or Raspberry Pi (pip install pypowerwall, then pypowerwall setup) with your Tesla account login.")
+                    guideRow("Configure Hallstat", "Select pypowerwall / Proxy (PW3) and enter http://<host-ip>:8675 (LAN-only http://; use https:// for remote proxies).")
+                }
+
+                Section("Wall Connector & Troubleshooting") {
+                    guideRow("Gen 3 Wall Connector", "No password is required. Run Scan or enter its local IP to read live charging status from /api/1/vitals.")
+                    guideRow("HTTP 401 / 429", "HTTP 401 means the password was rejected (use the sticker password, not your Tesla account password) or you targeted a Follower IP. On HTTP 429, wait 60 seconds before retrying.")
+                    guideRow("TLS Pin Mismatch", "If you replace your Gateway or reset its certificate, tap Clear Credentials and reconnect.")
+                }
+
+                Section("Links") {
+                    Link("pypowerwall Setup", destination: URL(string: "https://github.com/jasonacox/pypowerwall")!)
+                    Link("Tesla Powerwall Support", destination: URL(string: "https://www.tesla.com/support/energy/powerwall")!)
+                }
+            }
+            .navigationTitle("Powerwall Setup Guide")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func guideRow(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.subheadline.bold())
+            Text(detail).font(.caption).foregroundColor(.secondary)
         }
     }
 }
