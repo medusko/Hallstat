@@ -10,6 +10,7 @@ import com.medusko.hallstat.data.WeatherRepository
 import com.medusko.hallstat.model.DiscoveredTeslaDevice
 import com.medusko.hallstat.model.GeocodedCity
 import com.medusko.hallstat.model.HallstatDefaults
+import com.medusko.hallstat.model.HallstatPrivacy
 import com.medusko.hallstat.model.LocationSlot
 import com.medusko.hallstat.model.LocationWeather
 import com.medusko.hallstat.model.PowerwallConfig
@@ -51,11 +52,15 @@ data class HallstatUiState(
     val tempUnit: TempUnit = TempUnit.FAHRENHEIT,
     val isPortraitMode: Boolean = false,
     val isFullScreenMode: Boolean = false,
+    val use24HourTime: Boolean = false,
+    val hideCurrentLocation: Boolean = false,
+    val fontScalePercent: Int = 100,
     val showFullScreenDrawer: Boolean = false,
     val showHazardsDialog: Boolean = false,
     val refreshInterval: RefreshInterval = RefreshInterval.ONE_MINUTE,
     val metricToggles: WeatherMetricToggles = WeatherMetricToggles(),
-    val allowIpLocationFallback: Boolean = true,
+    val allowIpLocationFallback: Boolean = false,
+    val approximateLocationPrivacy: Boolean = true,
     val weatherProvider: WeatherFeedProvider = WeatherFeedProvider.OPEN_METEO,
     val citySearchResults: List<GeocodedCity> = emptyList(),
     val isSearchingCities: Boolean = false,
@@ -85,9 +90,13 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             tempUnit = prefs.tempUnit,
             isPortraitMode = prefs.isPortraitMode,
             isFullScreenMode = prefs.isFullScreenMode,
+            use24HourTime = prefs.use24HourTime,
+            hideCurrentLocation = prefs.hideCurrentLocation,
+            fontScalePercent = prefs.fontScalePercent,
             refreshInterval = prefs.refreshInterval,
             metricToggles = prefs.metricToggles,
             allowIpLocationFallback = prefs.allowIpLocationFallback,
+            approximateLocationPrivacy = prefs.approximateLocationPrivacy,
             weatherProvider = prefs.weatherFeedProvider
         )
     )
@@ -98,48 +107,90 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     private var idleTimerJob: Job? = null
     private var citySearchJob: Job? = null
     private var initialized = false
+    private var isForeground = true
+    private var lastRefreshCompletedMs = 0L
+    private var lastWeatherRefreshMs = 0L
+    private var refreshJob: Job? = null
 
+    /**
+     * Records the permission state. Polling is started by [onAppForegrounded] (called from onStart,
+     * which always follows onCreate), so we never launch two overlapping refreshes at startup.
+     */
     fun initialize(locationPermissionGranted: Boolean) {
         hasLocationPermission = locationPermissionGranted
-        if (!initialized) {
-            initialized = true
-            restartUnifiedPollingLoop()
+        initialized = true
+    }
+
+    fun onAppForegrounded() {
+        isForeground = true
+        if (!initialized) return
+        val intervalMs = _uiState.value.refreshInterval.intervalMs
+        val elapsed = System.currentTimeMillis() - lastRefreshCompletedMs
+        val initialDelay = if (lastRefreshCompletedMs > 0L && elapsed in 0 until intervalMs) {
+            intervalMs - elapsed
         } else {
-            refreshAll()
+            0L
         }
+        restartUnifiedPollingLoop(initialDelayMs = initialDelay)
+    }
+
+    fun onAppBackgrounded() {
+        isForeground = false
+        pollingJob?.cancel()
+        pollingJob = null
+        idleTimerJob?.cancel()
+        idleTimerJob = null
     }
 
     fun onLocationPermissionUpdated(granted: Boolean) {
         if (hasLocationPermission != granted) {
             hasLocationPermission = granted
-            refreshAllWeather()
+            if (!_uiState.value.hideCurrentLocation) {
+                refreshAllWeather()
+            }
         }
     }
 
-    private fun restartUnifiedPollingLoop() {
+    private fun restartUnifiedPollingLoop(initialDelayMs: Long = 0L) {
         pollingJob?.cancel()
+        if (!isForeground) return
         pollingJob = viewModelScope.launch {
-            while (isActive) {
-                refreshAllInternal()
+            if (initialDelayMs > 0L) {
+                delay(initialDelayMs)
+            }
+            while (isActive && isForeground) {
+                refreshAllInternal(forceWeather = false)
                 delay(_uiState.value.refreshInterval.intervalMs)
             }
         }
     }
 
     fun refreshAll() {
-        viewModelScope.launch {
-            refreshAllInternal()
+        // Manual refresh: ignore taps while a refresh is already in flight
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
+            refreshAllInternal(forceWeather = true)
         }
     }
 
-    private suspend fun refreshAllInternal() {
+    /**
+     * Energy telemetry follows the user's refresh interval. Weather, AQI, and alerts change far
+     * more slowly upstream, so they refresh at most every [WEATHER_MIN_REFRESH_MS] unless forced.
+     * This cuts third-party requests (and the location data they carry) by up to 10x on the
+     * default 1 minute interval.
+     */
+    private suspend fun refreshAllInternal(forceWeather: Boolean) {
+        val now = System.currentTimeMillis()
+        val weatherDue = forceWeather || lastWeatherRefreshMs == 0L ||
+            now - lastWeatherRefreshMs >= WEATHER_MIN_REFRESH_MS
         _uiState.update { it.copy(isRefreshing = true) }
         coroutineScope {
-            val weatherTask = async { refreshWeatherInternal() }
+            val weatherTask = if (weatherDue) async { refreshWeatherInternal() } else null
             val energyTask = async { refreshEnergyInternal() }
-            weatherTask.await()
+            weatherTask?.await()
             energyTask.await()
         }
+        lastRefreshCompletedMs = System.currentTimeMillis()
         _uiState.update { it.copy(isRefreshing = false) }
     }
 
@@ -152,29 +203,73 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun refreshWeatherInternal() {
-        val currentBefore = _uiState.value.locations.firstOrNull { it.isCurrentLocation }
-        val resolvedCurrent = weatherRepo.resolveCurrentLocation(
-            hasLocationPermission = hasLocationPermission,
-            allowIpFallback = _uiState.value.allowIpLocationFallback,
-            previousFallback = currentBefore
-        )
-
-        val updatedLocations = _uiState.value.locations.map { slot ->
-            if (slot.isCurrentLocation) resolvedCurrent else slot
+        val currentState = _uiState.value
+        val approxPrivacy = currentState.approximateLocationPrivacy
+        val updatedLocations = if (!currentState.hideCurrentLocation) {
+            val currentBefore = currentState.locations.firstOrNull { it.isCurrentLocation }
+            val resolvedCurrent = weatherRepo.resolveCurrentLocation(
+                hasLocationPermission = hasLocationPermission,
+                allowIpFallback = currentState.allowIpLocationFallback,
+                approximatePrivacy = approxPrivacy,
+                previousFallback = currentBefore
+            )
+            val customs = currentState.locations.filterNot { it.isCurrentLocation }.take(HallstatDefaults.MAX_VISIBLE_SLOTS - 1)
+            listOf(resolvedCurrent) + customs
+        } else {
+            currentState.locations.filterNot { it.isCurrentLocation }.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
         }
-        prefs.saveLocationsOrder(updatedLocations)
-        _uiState.update { it.copy(locations = updatedLocations) }
+        if (updatedLocations != currentState.locations) {
+            prefs.saveLocationsOrder(updatedLocations)
+        }
+        _uiState.update { state ->
+            val validSelected = if (updatedLocations.any { it.id == state.selectedLocationId }) {
+                state.selectedLocationId
+            } else {
+                updatedLocations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+            }
+            state.copy(locations = updatedLocations, selectedLocationId = validSelected)
+        }
 
         val provider = _uiState.value.weatherProvider
-        val fetched = coroutineScope {
-            updatedLocations.map { slot ->
+        // Deduplicate fetches when two slots map to the same rounded coordinate grid cell
+        val groupsByGrid = updatedLocations.groupBy {
+            HallstatPrivacy.gridKey(it.latitude, it.longitude, approxPrivacy)
+        }
+        val weatherByGrid = coroutineScope {
+            groupsByGrid.map { (gridKey, slots) ->
                 async {
-                    slot.id to weatherRepo.fetchWeather(slot, provider)
+                    gridKey to weatherRepo.fetchWeather(slots.first(), provider, approxPrivacy)
                 }
             }.awaitAll().toMap()
         }
+        val fetched = mutableMapOf<String, LocationWeather>()
+        groupsByGrid.forEach { (gridKey, slots) ->
+            val baseWeather = weatherByGrid[gridKey] ?: return@forEach
+            slots.forEach { slot ->
+                fetched[slot.id] = if (baseWeather.locationId == slot.id) {
+                    baseWeather
+                } else {
+                    baseWeather.copy(
+                        locationId = slot.id,
+                        hazards = baseWeather.hazards.map { h ->
+                            if (h.id.contains(baseWeather.locationId)) {
+                                h.copy(id = h.id.replace(baseWeather.locationId, slot.id))
+                            } else {
+                                h
+                            }
+                        }
+                    )
+                }
+            }
+        }
+        lastWeatherRefreshMs = System.currentTimeMillis()
         _uiState.update { state ->
-            state.copy(weatherById = state.weatherById + fetched)
+            // Keep the last good reading when a refresh fails instead of showing placeholder values
+            val merged = fetched.mapValues { (id, fresh) ->
+                val previous = state.weatherById[id]
+                if (fresh.isError && previous != null && !previous.isError) previous else fresh
+            }
+            state.copy(weatherById = state.weatherById + merged)
         }
     }
 
@@ -207,7 +302,8 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
 
     fun selectLocation(locationId: String) {
         _uiState.update { it.copy(selectedLocationId = locationId) }
-        if (locationId == HallstatDefaults.CURRENT_LOCATION_ID) {
+        val homeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+        if (locationId == homeId) {
             cancelIdleTimer()
         } else {
             resetIdleTimer()
@@ -243,14 +339,27 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     fun moveLocation(fromIndex: Int, toIndex: Int) {
         val current = _uiState.value.locations.toMutableList()
         if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        if (current[fromIndex].isCurrentLocation) return
+        val hasPinnedCurrent = current.firstOrNull()?.isCurrentLocation == true
+        val minTarget = if (hasPinnedCurrent) 1 else 0
+        val clampedTo = toIndex.coerceIn(minTarget, current.lastIndex)
+        if (clampedTo == fromIndex) return
         val item = current.removeAt(fromIndex)
-        current.add(toIndex, item)
-        prefs.saveLocationsOrder(current)
-        _uiState.update { it.copy(locations = current) }
+        current.add(clampedTo, item)
+        val normalized = if (hasPinnedCurrent) {
+            val currentSlot = current.firstOrNull { it.isCurrentLocation }
+            val customs = current.filterNot { it.isCurrentLocation }
+            if (currentSlot != null) listOf(currentSlot) + customs else customs
+        } else {
+            current
+        }
+        prefs.saveLocationsOrder(normalized)
+        _uiState.update { it.copy(locations = normalized) }
     }
 
     fun recordUserInteractionOnCustomLocation() {
-        if (_uiState.value.selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID) {
+        val homeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+        if (_uiState.value.selectedLocationId != homeId) {
             resetIdleTimer()
         }
     }
@@ -258,22 +367,21 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     private fun resetIdleTimer() {
         idleTimerJob?.cancel()
         val configured = _uiState.value.idleReturnConfiguredSeconds
-        if (configured <= 0 || _uiState.value.selectedLocationId == HallstatDefaults.CURRENT_LOCATION_ID) {
+        val homeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+        if (configured <= 0 || _uiState.value.selectedLocationId == homeId) {
             _uiState.update { it.copy(idleSecondsRemaining = 0) }
             return
         }
+        // A single delay instead of a 1 Hz countdown: the countdown value is not rendered, and
+        // publishing it every second forced a full-screen recomposition for the whole idle window.
         _uiState.update { it.copy(idleSecondsRemaining = configured) }
         idleTimerJob = viewModelScope.launch {
-            var remaining = configured
-            while (remaining > 0 && isActive) {
-                delay(1000L)
-                remaining -= 1
-                _uiState.update { it.copy(idleSecondsRemaining = remaining) }
-            }
-            if (isActive && _uiState.value.selectedLocationId != HallstatDefaults.CURRENT_LOCATION_ID) {
+            delay(configured * 1000L)
+            val latestHomeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+            if (isActive && _uiState.value.selectedLocationId != latestHomeId) {
                 _uiState.update {
                     it.copy(
-                        selectedLocationId = HallstatDefaults.CURRENT_LOCATION_ID,
+                        selectedLocationId = latestHomeId,
                         idleSecondsRemaining = 0
                     )
                 }
@@ -318,6 +426,49 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(isPortraitMode = portrait) }
     }
 
+    fun setUse24HourTime(enabled: Boolean) {
+        prefs.use24HourTime = enabled
+        _uiState.update { it.copy(use24HourTime = enabled) }
+    }
+
+    fun setFontScalePercent(percent: Int) {
+        val snapped = HallstatPreferences.snapFontScale(percent)
+        prefs.fontScalePercent = snapped
+        _uiState.update { it.copy(fontScalePercent = snapped) }
+    }
+
+    fun setHideCurrentLocation(hide: Boolean) {
+        prefs.hideCurrentLocation = hide
+        val existing = _uiState.value.locations
+        val customs = existing.filterNot { it.isCurrentLocation }
+        val updated = if (hide) {
+            if (customs.isNotEmpty()) {
+                customs.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
+            } else {
+                HallstatDefaults.defaultLocations.filterNot { it.isCurrentLocation }.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
+            }
+        } else {
+            val currentSlot = existing.firstOrNull { it.isCurrentLocation } ?: HallstatDefaults.defaultLocations.first()
+            listOf(currentSlot) + customs.take(HallstatDefaults.MAX_VISIBLE_SLOTS - 1)
+        }
+        prefs.saveLocationsOrder(updated)
+        val nextSelected = if (updated.any { it.id == _uiState.value.selectedLocationId }) {
+            _uiState.value.selectedLocationId
+        } else {
+            updated.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
+        }
+        _uiState.update {
+            it.copy(
+                hideCurrentLocation = hide,
+                locations = updated,
+                selectedLocationId = nextSelected
+            )
+        }
+        if (!hide) {
+            refreshAllWeather()
+        }
+    }
+
     fun setRefreshInterval(interval: RefreshInterval) {
         prefs.refreshInterval = interval
         _uiState.update { it.copy(refreshInterval = interval) }
@@ -332,6 +483,12 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     fun setAllowIpLocationFallback(allow: Boolean) {
         prefs.allowIpLocationFallback = allow
         _uiState.update { it.copy(allowIpLocationFallback = allow) }
+        refreshAllWeather()
+    }
+
+    fun setApproximateLocationPrivacy(enabled: Boolean) {
+        prefs.approximateLocationPrivacy = enabled
+        _uiState.update { it.copy(approximateLocationPrivacy = enabled) }
         refreshAllWeather()
     }
 
@@ -403,7 +560,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
 
     fun addCustomLocation(city: GeocodedCity) {
         val existing = _uiState.value.locations
-        if (existing.size >= 8) return
+        if (existing.size >= HallstatDefaults.MAX_VISIBLE_SLOTS) return
         val newId = "custom_${System.currentTimeMillis()}"
         val newSlot = LocationSlot(
             id = newId,
@@ -423,7 +580,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             )
         }
         viewModelScope.launch {
-            val w = weatherRepo.fetchWeather(newSlot, _uiState.value.weatherProvider)
+            val w = weatherRepo.fetchWeather(newSlot, _uiState.value.weatherProvider, _uiState.value.approximateLocationPrivacy)
             _uiState.update { state ->
                 state.copy(weatherById = state.weatherById + (newId to w))
             }
@@ -431,12 +588,14 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun removeCustomLocation(locationId: String) {
-        if (locationId == HallstatDefaults.CURRENT_LOCATION_ID) return
-        val updated = _uiState.value.locations.filterNot { it.id == locationId }
+        val existing = _uiState.value.locations
+        val target = existing.firstOrNull { it.id == locationId } ?: return
+        if (target.isCurrentLocation) return
+        val updated = existing.filterNot { it.id == locationId }
         if (updated.isEmpty()) return
         prefs.saveLocationsOrder(updated)
         val nextSelected = if (_uiState.value.selectedLocationId == locationId) {
-            HallstatDefaults.CURRENT_LOCATION_ID
+            updated.first().id
         } else {
             _uiState.value.selectedLocationId
         }
@@ -447,7 +606,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 weatherById = it.weatherById - locationId
             )
         }
-        if (nextSelected == HallstatDefaults.CURRENT_LOCATION_ID) {
+        if (nextSelected == updated.first().id) {
             cancelIdleTimer()
         }
     }
@@ -476,7 +635,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         }
         val target = updated.firstOrNull { it.id == locationId } ?: return
         viewModelScope.launch {
-            val w = weatherRepo.fetchWeather(target, _uiState.value.weatherProvider)
+            val w = weatherRepo.fetchWeather(target, _uiState.value.weatherProvider, _uiState.value.approximateLocationPrivacy)
             _uiState.update { state ->
                 state.copy(weatherById = state.weatherById + (locationId to w))
             }
@@ -485,20 +644,42 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
 
     fun savePowerwallConfig(config: PowerwallConfig) {
         val prev = _uiState.value.powerwallConfig
-        if (prev.gatewayHost != config.gatewayHost || prev.gatewayPassword != config.gatewayPassword) {
-            prefs.cachedGatewayToken = ""
+        // TLS pins are stored per host, so switching hosts never needs to discard an existing pin
+        if (prev.gatewayHost != config.gatewayHost || prev.gatewayPassword != config.gatewayPassword ||
+            prev.proxyBaseUrl != config.proxyBaseUrl || prev.mode != config.mode ||
+            prev.companionApiToken != config.companionApiToken
+        ) {
+            prefs.clearGatewayToken()
+            powerwallClient.resetSessionState()
         }
         prefs.savePowerwallConfig(config)
         _uiState.update { it.copy(powerwallConfig = config, powerwallTestMessage = null) }
         refreshEnergyNow()
     }
 
+    fun clearSavedPowerwallCredentials() {
+        prefs.clearPowerwallCredentials()
+        powerwallClient.resetSessionState()
+        val resetConfig = prefs.loadPowerwallConfig()
+        _uiState.update {
+            it.copy(
+                powerwallConfig = resetConfig,
+                powerwallTestMessage = "Saved password, token, and TLS certificate pin cleared."
+            )
+        }
+        refreshEnergyNow()
+    }
+
     fun testPowerwallConfig(config: PowerwallConfig) {
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingPowerwall = true, powerwallTestMessage = null) }
-            prefs.cachedGatewayToken = ""
-            val pw = powerwallClient.fetchStats(config)
-            val wc = powerwallClient.fetchWallConnectorStats(config)
+            prefs.clearGatewayToken()
+            powerwallClient.resetSessionState()
+            val (pw, wc) = coroutineScope {
+                val pwTask = async { powerwallClient.fetchStats(config) }
+                val wcTask = async { powerwallClient.fetchWallConnectorStats(config) }
+                pwTask.await() to wcTask.await()
+            }
             val pwMsg = if (pw.errorMessage != null) {
                 "Powerwall failed: ${pw.errorMessage}"
             } else {
@@ -520,6 +701,10 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 )
             }
         }
+    }
+
+    companion object {
+        private const val WEATHER_MIN_REFRESH_MS = 10L * 60L * 1000L
     }
 
     fun defaultSubnetPrefix(): String {

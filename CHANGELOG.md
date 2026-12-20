@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.0.0-rc.1] - 2026-12-19 - Hallway Polish, Icons, Security & Privacy Hardening
+
+### Security
+- **Android / iOS:** Per-host TOFU TLS pin store (Gateway and HTTPS LAN proxies), host-bound Gateway tokens and cookies, no redirect following on LAN calls, strict proxy URL validation (cleartext only on the LAN), and a 5 minute login back-off after a rejected password.
+- **Android:** Password and token fields use a password keyboard so the IME does not learn secrets. New optional encrypted **Companion API Token** setting.
+- **iOS:** Atomic Keychain writes with status checks, lock-protected TLS mismatch state, and legacy pin/token migration.
+- **Companion server:** Host header allowlist, required `X-Hallstat` header, API token for LAN binds, no redirects or environment proxies, RFC 1918 / `.local` upstream targets only, one scan at a time, and `--password` replaced by `POWERWALL_PASSWORD` / `--prompt-password`.
+- **Web:** Narrower Content Security Policy `connect-src`, request timeouts, and companion headers on every API call.
+
+### Privacy
+- IP geolocation fallback is now opt-in on all platforms and cached (1 hour on mobile, 6 hours on Web).
+- Web no longer persists current-location coordinates or the Tesla email. iOS uses ephemeral, cache-free network sessions and ships `PrivacyInfo.xcprivacy`; the unused location usage string was removed.
+
+### Efficiency
+- Weather, AQI, and alerts refresh at most every 10 minutes while energy keeps the chosen interval (up to 10x fewer third-party requests on the default 1 minute interval).
+- Android reuses keep-alive connections and TLS sessions between polls, removes a duplicate refresh at launch, and drops a 1 Hz idle countdown that recomposed the whole screen.
+- Failed weather refreshes keep the last good reading instead of showing placeholder values.
+- iOS polls with a re-entrancy guard, fetches energy concurrently with weather, debounces city search, and renders the clock with `TimelineView(.everyMinute)`.
+- Companion server fetches Gateway endpoints in parallel and caches backup reserve for 5 minutes.
+
 ## [1.0.0-beta.3] - 2026-12-19
 
 ### Added

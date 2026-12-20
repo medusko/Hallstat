@@ -1,5 +1,11 @@
 (() => {
   const STORAGE_KEY = "hallstat_web_settings_v3";
+  const COMPANION_TOKEN_KEY = "hallstat_companion_token";
+  const FETCH_TIMEOUT_MS = 8000;
+  const MIN_REFRESH_MS = 60000;
+  const MIN_WEATHER_REFRESH_MS = 10 * 60 * 1000;
+  const LOGIN_BACKOFF_MS = 5 * 60 * 1000;
+  const IP_GEO_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
   const DEFAULT_LOCATIONS = [
     { id: "current", isCurrent: true, name: "Current Location", region: "Detecting...", latitude: 37.7749, longitude: -122.4194 },
@@ -13,40 +19,191 @@
     theme: "dark",
     layout: "landscape",
     fullScreen: false,
+    use24Hour: false,
+    hideCurrentLocation: false,
+    fontScalePercent: 100,
     unit: "F",
     feed: "open-meteo",
     refreshMs: 60000,
     idleReturnSeconds: 60,
-    allowIpFallback: true,
+    allowIpFallback: false,
+    approximateLocationPrivacy: true,
     metrics: { sunrise: true, feels: true, wind: true, humidity: true, uv: true, sunset: true },
     locations: DEFAULT_LOCATIONS,
     powerwall: {
       mode: "demo",
       proxyUrl: "",
       gatewayHost: "192.168.0.55",
-      gatewayEmail: "",
       showWallCharger: true,
       wallConnectorHost: "192.168.0.42"
     }
   };
 
+  function normalizeLocations(raw, hideCurrent) {
+    const customs = (Array.isArray(raw) ? raw : []).filter((l) => !l.isCurrent);
+    if (hideCurrent) {
+      return customs.length > 0 ? customs.slice(0, 5) : structuredClone(DEFAULT_LOCATIONS.filter((l) => !l.isCurrent)).slice(0, 5);
+    }
+    const cur = (Array.isArray(raw) ? raw : []).find((l) => l.isCurrent) || structuredClone(DEFAULT_LOCATIONS[0]);
+    return [cur, ...customs.slice(0, 4)];
+  }
+
+  function aqiMeta(v) {
+    if (v <= 50) return { label: "Good", color: "#10B981" };
+    if (v <= 100) return { label: "Moderate", color: "#F59E0B" };
+    if (v <= 150) return { label: "Unhealthy for Sensitive", color: "#F97316" };
+    if (v <= 200) return { label: "Unhealthy", color: "#EF4444" };
+    if (v <= 300) return { label: "Very Unhealthy", color: "#E11D48" };
+    return { label: "Hazardous", color: "#9F1239" };
+  }
+
+  function escapeHtml(raw) {
+    return String(raw ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
+  function roundCoord(val, approx) {
+    const num = Number(val);
+    if (Number.isNaN(num)) return 0;
+    return approx ? Math.round(num * 100) / 100 : Math.round(num * 10000) / 10000;
+  }
+
+  function fmtCoord(val, approx) {
+    return roundCoord(val, approx).toFixed(approx ? 2 : 4);
+  }
+
+  function gridKey(lat, lon, approx) {
+    return `${fmtCoord(lat, approx)},${fmtCoord(lon, approx)}`;
+  }
+
+  function normalizeLanHost(raw) {
+    const stripped = String(raw || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase();
+    if (!stripped || /[@\\?#\/\s]/.test(stripped)) return "";
+    return stripped;
+  }
+
+  function splitHostPort(clean) {
+    if (!clean) return null;
+    if (!clean.includes(":")) return { host: clean, port: null };
+    const idx = clean.lastIndexOf(":");
+    const portStr = clean.slice(idx + 1);
+    if (!/^\d+$/.test(portStr)) return null;
+    const port = Number(portStr);
+    if (port < 1 || port > 65535) return null;
+    return { host: clean.slice(0, idx), port };
+  }
+
+  function isMdnsHost(host) {
+    return /^[a-z0-9-]+(\.[a-z0-9-]+)*\.local$/.test(host);
+  }
+
+  // RFC 1918 IPv4 literals or .local names only (no loopback, 0.0.0.0, or link-local), on allowed ports.
+  function isPrivateLanHost(raw, allowedPorts) {
+    const hp = splitHostPort(normalizeLanHost(raw));
+    if (!hp) return false;
+    if (hp.port !== null && Array.isArray(allowedPorts) && !allowedPorts.includes(hp.port)) return false;
+    const host = hp.host;
+    if (isMdnsHost(host)) return true;
+    const parts = host.split(".");
+    if (parts.length !== 4 || !parts.every((p) => /^\d+$/.test(p))) return false;
+    const oct = parts.map(Number);
+    if (!oct.every((n) => n >= 0 && n <= 255)) return false;
+    const [a, b] = oct;
+    return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+  }
+
+  function timeoutSignal(ms) {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
+    if (typeof AbortController === "undefined") return undefined;
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), ms);
+    return ctrl.signal;
+  }
+
+  function fetchT(url, opts = {}, ms = FETCH_TIMEOUT_MS) {
+    return fetch(url, { ...opts, signal: timeoutSignal(ms) });
+  }
+
+  function normalizeBaseUrl(raw) {
+    const base = String(raw || "").trim().replace(/\/+$/, "");
+    return /^https?:\/\/[^\s]+$/i.test(base) ? base : "";
+  }
+
+  function isLoopbackHostname(h) {
+    return h === "127.0.0.1" || h === "localhost" || h === "[::1]";
+  }
+
+  // Browsers block http:// requests from https:// pages except to loopback hosts.
+  function isMixedContentBlocked(url) {
+    if (location.protocol !== "https:") return false;
+    try {
+      const u = new URL(url, location.href);
+      return u.protocol === "http:" && !isLoopbackHostname(u.hostname);
+    } catch {
+      return true;
+    }
+  }
+
+  // Companion server bases: configured proxy URL first, then same origin when the page is served by the companion (http).
+  function companionBases(proxyUrl) {
+    const bases = [];
+    const proxy = normalizeBaseUrl(proxyUrl);
+    if (proxy && !isMixedContentBlocked(proxy)) bases.push(proxy);
+    if (location.protocol === "http:" && !bases.includes(location.origin)) bases.push("");
+    return bases;
+  }
+
+  function companionHeaders(extra = {}) {
+    const headers = { Accept: "application/json", "X-Hallstat": "1", ...extra };
+    if (sessionCompanionToken) headers["X-Hallstat-Token"] = sessionCompanionToken;
+    return headers;
+  }
+
+  function setCompanionToken(raw) {
+    sessionCompanionToken = String(raw || "").trim();
+    try {
+      if (sessionCompanionToken) sessionStorage.setItem(COMPANION_TOKEN_KEY, sessionCompanionToken);
+      else sessionStorage.removeItem(COMPANION_TOKEN_KEY);
+    } catch {}
+  }
+
   let sessionGatewayPassword = "";
+  let sessionGatewayEmail = "";
+  let sessionCompanionToken = "";
+  try { sessionCompanionToken = sessionStorage.getItem(COMPANION_TOKEN_KEY) || ""; } catch {}
+  let gatewayLoginBlockedUntil = 0;
+  let cachedIpGeo = { ts: 0, loc: null };
+  const weatherCache = new Map();
+  let cachedGeocode = { key: "", name: "", region: "", ts: 0 };
+  const GEOCODE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
   function loadSettings() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return structuredClone(defaultSettings);
       const parsed = JSON.parse(raw);
-      const locs = Array.isArray(parsed.locations) && parsed.locations.length > 0
-        ? parsed.locations
-        : structuredClone(DEFAULT_LOCATIONS);
-      if (!locs.some((l) => l.isCurrent)) locs.unshift(structuredClone(DEFAULT_LOCATIONS[0]));
+      const hideCurrent = Boolean(parsed.hideCurrentLocation);
+      // Never trust stored coordinates for the current-location slot; it is resolved fresh each session.
+      const locs = normalizeLocations(parsed.locations, hideCurrent).map((l) => (l.isCurrent ? structuredClone(DEFAULT_LOCATIONS[0]) : l));
+      const storedPw = { ...(parsed.powerwall || {}) };
+      if (storedPw.gatewayEmail) sessionGatewayEmail = String(storedPw.gatewayEmail);
+      delete storedPw.gatewayEmail;
+      delete storedPw.gatewayPassword;
       return {
         ...structuredClone(defaultSettings),
         ...parsed,
+        refreshMs: Math.max(MIN_REFRESH_MS, Number(parsed.refreshMs) || MIN_REFRESH_MS),
+        hideCurrentLocation: hideCurrent,
+        allowIpFallback: parsed.allowIpFallback === true,
+        approximateLocationPrivacy: parsed.approximateLocationPrivacy !== false,
+        fontScalePercent: Math.max(100, Math.min(200, Math.round((Number(parsed.fontScalePercent) || 100) / 25) * 25)),
         metrics: { ...defaultSettings.metrics, ...(parsed.metrics || {}) },
         locations: locs,
-        powerwall: { ...defaultSettings.powerwall, ...(parsed.powerwall || {}) }
+        powerwall: { ...defaultSettings.powerwall, ...storedPw }
       };
     } catch {
       return structuredClone(defaultSettings);
@@ -57,6 +214,12 @@
     try {
       const toStore = structuredClone(state.settings);
       delete toStore.powerwall.gatewayPassword;
+      delete toStore.powerwall.gatewayEmail;
+      if (Array.isArray(toStore.locations)) {
+        toStore.locations = toStore.hideCurrentLocation
+          ? toStore.locations.filter((l) => !l.isCurrent)
+          : toStore.locations.map((l) => (l.isCurrent ? { id: "current", isCurrent: true, name: "Current Location", region: "Detecting..." } : l));
+      }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));
     } catch {}
   }
@@ -67,7 +230,9 @@
     selectedId: "current",
     dragSourceIdx: null,
     idleTimer: null,
-    pollTimer: null,
+    energyTimer: null,
+    weatherTimer: null,
+    clockTimer: null,
     cachedGatewayToken: "",
     pwStats: null,
     wcStats: { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Checking...", gridVoltageV: null, gridHz: null }
@@ -148,30 +313,35 @@
   }
 
   function fmtHour(iso) {
-    const part = iso.split("T")[1] || "";
+    const part = (iso || "").split("T")[1] || "";
     const h = parseInt(part.slice(0, 2), 10);
     if (Number.isNaN(h)) return part.slice(0, 5);
+    if (state.settings.use24Hour) return `${String(h).padStart(2, "0")}:00`;
     return `${h % 12 === 0 ? 12 : h % 12} ${h >= 12 ? "PM" : "AM"}`;
   }
 
   function fmtClockTime(iso) {
-    const part = iso.split("T")[1] || "";
+    const part = (iso || "").split("T")[1] || "";
     const h = parseInt(part.slice(0, 2), 10);
     const m = part.slice(3, 5) || "00";
     if (Number.isNaN(h)) return part.slice(0, 5);
+    if (state.settings.use24Hour) return `${String(h).padStart(2, "0")}:${m}`;
     return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h >= 12 ? "PM" : "AM"}`;
   }
 
-  function fmtDayName(dateStr, idx) {
-    if (idx === 0) return "Today";
+  function fmtDayName(dateStr) {
     return new Date(`${dateStr}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
   }
 
   function moveLocation(fromIdx, toIdx) {
     const arr = state.settings.locations;
     if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= arr.length || toIdx >= arr.length) return;
+    if (arr[fromIdx].isCurrent) return;
+    const minIdx = arr[0] && arr[0].isCurrent ? 1 : 0;
+    const clampedTo = Math.max(minIdx, Math.min(arr.length - 1, toIdx));
+    if (clampedTo === fromIdx) return;
     const [moved] = arr.splice(fromIdx, 1);
-    arr.splice(toIdx, 0, moved);
+    arr.splice(clampedTo, 0, moved);
     saveSettings();
     renderLocations();
     renderSettingsLocations();
@@ -190,24 +360,45 @@
   }
 
   async function resolveCurrentLocation(previous) {
+    const approx = Boolean(state.settings.approximateLocationPrivacy);
     if (navigator.geolocation) {
       try {
         const pos = await new Promise((resolve, reject) => {
           navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 3500, maximumAge: 300000 });
         });
-        const lat = pos.coords.latitude;
-        const lon = pos.coords.longitude;
-        const rev = await (await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`)).json();
-        return { id: "current", isCurrent: true, name: rev.city || rev.locality || "Current Location", region: [rev.principalSubdivision, rev.countryCode].filter(Boolean).join(", "), latitude: lat, longitude: lon };
+        const lat = roundCoord(pos.coords.latitude, approx);
+        const lon = roundCoord(pos.coords.longitude, approx);
+        const gKey = gridKey(lat, lon, approx);
+        const now = Date.now();
+        if (cachedGeocode.key === gKey && (now - cachedGeocode.ts) < GEOCODE_CACHE_TTL_MS) {
+          return { id: "current", isCurrent: true, name: cachedGeocode.name, region: cachedGeocode.region, latitude: lat, longitude: lon };
+        }
+        const latStr = fmtCoord(lat, approx);
+        const lonStr = fmtCoord(lon, approx);
+        const rev = await (await fetchT(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latStr}&longitude=${lonStr}&localityLanguage=en`)).json();
+        const name = rev.city || rev.locality || "Current Location";
+        const region = [rev.principalSubdivision, rev.countryCode].filter(Boolean).join(", ");
+        cachedGeocode = { key: gKey, name, region, ts: now };
+        return { id: "current", isCurrent: true, name, region, latitude: lat, longitude: lon };
       } catch {}
     }
     if (state.settings.allowIpFallback) {
+      if (cachedIpGeo.loc && (Date.now() - cachedIpGeo.ts) < IP_GEO_CACHE_TTL_MS) return { ...cachedIpGeo.loc };
       try {
-        const geo = await (await fetch("https://get.geojs.io/v1/ip/geo.json")).json();
-        const lat = parseFloat(geo.latitude);
-        const lon = parseFloat(geo.longitude);
-        if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
-          return { id: "current", isCurrent: true, name: geo.city || "Current Location", region: [geo.region, geo.country_code].filter(Boolean).join(", ") || "IP Location", latitude: lat, longitude: lon };
+        const geo = await (await fetchT("https://get.geojs.io/v1/ip/geo.json")).json();
+        const rawLat = parseFloat(geo.latitude);
+        const rawLon = parseFloat(geo.longitude);
+        if (!Number.isNaN(rawLat) && !Number.isNaN(rawLon)) {
+          const loc = {
+            id: "current",
+            isCurrent: true,
+            name: geo.city || "Current Location",
+            region: [geo.region, geo.country_code].filter(Boolean).join(", ") || "IP Location",
+            latitude: roundCoord(rawLat, approx),
+            longitude: roundCoord(rawLon, approx)
+          };
+          cachedIpGeo = { ts: Date.now(), loc };
+          return { ...loc };
         }
       } catch {}
     }
@@ -215,8 +406,26 @@
   }
 
   async function fetchWeatherAndHazardsForSlot(slot) {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${slot.latitude.toFixed(4)}&longitude=${slot.longitude.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7`;
-    const data = await (await fetch(url)).json();
+    const approx = Boolean(state.settings.approximateLocationPrivacy);
+    const latStr = fmtCoord(slot.latitude, approx);
+    const lonStr = fmtCoord(slot.longitude, approx);
+    const safeLat = roundCoord(slot.latitude, approx);
+    const safeLon = roundCoord(slot.longitude, approx);
+    const inUs = safeLat >= 18 && safeLat <= 72 && safeLon >= -172 && safeLon <= -64;
+
+    const forecastPromise = fetchT(`https://api.open-meteo.com/v1/forecast?latitude=${latStr}&longitude=${lonStr}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8`).then((r) => r.json());
+    // NWS alerts are US-only and need no API key. The /points endpoint is not used by the web dashboard.
+    const alertsPromise = inUs
+      ? fetchT(`https://api.weather.gov/alerts/active?point=${latStr},${lonStr}`).then((r) => (r.ok ? r.json() : null))
+      : Promise.resolve(null);
+    const aqiPromise = fetchT(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latStr}&longitude=${lonStr}&current=us_aqi,pm2_5,pm10`).then((r) => (r.ok ? r.json() : null));
+
+    const [forecastRes, alertRes, aqiRes] = await Promise.allSettled([forecastPromise, alertsPromise, aqiPromise]);
+    if (forecastRes.status !== "fulfilled" || !forecastRes.value || !forecastRes.value.current) {
+      throw new Error("Forecast unavailable");
+    }
+
+    const data = forecastRes.value;
     const cur = data.current;
     const hr = data.hourly;
     const dy = data.daily;
@@ -227,6 +436,7 @@
     const hourly = [];
     for (let i = startIdx; i < Math.min(startIdx + 18, hr.time.length); i++) {
       hourly.push({
+        iso: hr.time[i],
         timeLabel: i === startIdx ? "Now" : fmtHour(hr.time[i]),
         tempF: hr.temperature_2m[i],
         weatherCode: hr.weather_code[i],
@@ -237,9 +447,9 @@
     }
 
     const daily = [];
-    for (let i = 0; i < Math.min(7, dy.time.length); i++) {
+    for (let i = 1; i < Math.min(7, dy.time.length); i++) {
       daily.push({
-        dayLabel: fmtDayName(dy.time[i], i),
+        dayLabel: fmtDayName(dy.time[i]),
         weatherCode: dy.weather_code[i],
         lowF: dy.temperature_2m_min[i],
         highF: dy.temperature_2m_max[i],
@@ -248,52 +458,41 @@
     }
 
     const hazards = [];
-    const inUs = slot.latitude >= 18 && slot.latitude <= 72 && slot.longitude >= -172 && slot.longitude <= -64;
-    if (inUs) {
-      try {
-        const alertRes = await fetch(`https://api.weather.gov/alerts/active?point=${slot.latitude.toFixed(4)},${slot.longitude.toFixed(4)}`);
-        if (alertRes.ok) {
-          const alertData = await alertRes.json();
-          (alertData.features || []).forEach((f) => {
-            const p = f.properties || {};
-            const sevRaw = String(p.severity || "Advisory").toLowerCase();
-            hazards.push({
-              event: p.event || "Weather Alert",
-              severity: sevRaw.includes("extreme") || sevRaw.includes("severe") ? "severe" : "advisory",
-              severityLabel: p.severity || "Advisory",
-              headline: p.headline || p.event || "Active alert",
-              description: (p.description || "").slice(0, 420),
-              instruction: (p.instruction || "").slice(0, 320),
-              source: "NOAA / NWS"
-            });
-          });
-        }
-      } catch {}
+    if (alertRes.status === "fulfilled" && alertRes.value) {
+      (alertRes.value.features || []).forEach((f) => {
+        const p = f.properties || {};
+        const sevRaw = String(p.severity || "Advisory").toLowerCase();
+        hazards.push({
+          event: p.event || "Weather Alert",
+          severity: sevRaw.includes("extreme") || sevRaw.includes("severe") ? "severe" : "advisory",
+          severityLabel: p.severity || "Advisory",
+          headline: p.headline || p.event || "Active alert",
+          description: (p.description || "").slice(0, 420),
+          instruction: (p.instruction || "").slice(0, 320),
+          source: "NOAA / NWS"
+        });
+      });
     }
 
     let airQuality = null;
-    try {
-      const aqiRes = await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${slot.latitude.toFixed(4)}&longitude=${slot.longitude.toFixed(4)}&current=us_aqi,pm2_5,pm10`);
-      if (aqiRes.ok) {
-        const aqiCur = (await aqiRes.json()).current;
-        if (aqiCur && aqiCur.us_aqi != null) {
-          const v = Number(aqiCur.us_aqi);
-          const category = v <= 50 ? "Good" : (v <= 100 ? "Moderate" : (v <= 150 ? "Unhealthy for Sensitive" : "Unhealthy"));
-          airQuality = { usAqi: Math.round(v), pm25: Number(aqiCur.pm2_5 || 0), pm10: Number(aqiCur.pm10 || 0), category };
-          if (v > 100) {
-            hazards.push({
-              event: "Air Quality Advisory",
-              severity: v >= 151 ? "severe" : "advisory",
-              severityLabel: v >= 151 ? "Severe" : "Advisory",
-              headline: `US AQI ${Math.round(v)} (${category})`,
-              description: `Fine particulate reading (PM2.5) is ${Number(aqiCur.pm2_5 || 0).toFixed(1)} ug/m3.`,
-              instruction: "Limit prolonged outdoor exertion if sensitive to air quality.",
-              source: "Air Quality Feed"
-            });
-          }
-        }
+    if (aqiRes.status === "fulfilled" && aqiRes.value && aqiRes.value.current && aqiRes.value.current.us_aqi != null) {
+      const aqiCur = aqiRes.value.current;
+      const v = Number(aqiCur.us_aqi);
+      const meta = aqiMeta(v);
+      const category = meta.label;
+      airQuality = { usAqi: Math.round(v), pm25: Number(aqiCur.pm2_5 || 0), pm10: Number(aqiCur.pm10 || 0), category, color: meta.color };
+      if (v > 100) {
+        hazards.push({
+          event: "Air Quality Advisory",
+          severity: v >= 151 ? "severe" : "advisory",
+          severityLabel: v >= 151 ? "Severe" : "Advisory",
+          headline: `US AQI ${Math.round(v)} (${category})`,
+          description: `Fine particulate reading (PM2.5) is ${Number(aqiCur.pm2_5 || 0).toFixed(1)} ug/m3.`,
+          instruction: "Limit prolonged outdoor exertion if sensitive to air quality.",
+          source: "Air Quality Feed"
+        });
       }
-    } catch {}
+    }
 
     const tempF = cur.temperature_2m;
     const windMph = cur.wind_speed_10m;
@@ -320,6 +519,8 @@
       uvIndex: dy.uv_index_max ? dy.uv_index_max[0] : 0,
       highF: dy.temperature_2m_max[0],
       lowF: dy.temperature_2m_min[0],
+      sunriseIso: dy.sunrise ? dy.sunrise[0] : "",
+      sunsetIso: dy.sunset ? dy.sunset[0] : "",
       sunrise: dy.sunrise ? fmtClockTime(dy.sunrise[0]) : "--",
       sunset: dy.sunset ? fmtClockTime(dy.sunset[0]) : "--",
       weatherCode: cur.weather_code,
@@ -331,19 +532,64 @@
     };
   }
 
-  async function refreshAllWeather() {
-    const curIdx = state.settings.locations.findIndex((l) => l.isCurrent);
-    if (curIdx >= 0) {
-      state.settings.locations[curIdx] = await resolveCurrentLocation(state.settings.locations[curIdx]);
+  function weatherIntervalMs() {
+    return Math.max(MIN_WEATHER_REFRESH_MS, energyIntervalMs());
+  }
+
+  function energyIntervalMs() {
+    return Math.max(MIN_REFRESH_MS, Number(state.settings.refreshMs) || MIN_REFRESH_MS);
+  }
+
+  async function doRefreshAllWeather(force) {
+    if (!state.settings.hideCurrentLocation) {
+      const curIdx = state.settings.locations.findIndex((l) => l.isCurrent);
+      if (curIdx >= 0) {
+        state.settings.locations[curIdx] = await resolveCurrentLocation(state.settings.locations[curIdx]);
+      }
     }
-    const results = await Promise.all(
-      state.settings.locations.map(async (slot) => {
-        try { return [slot.id, await fetchWeatherAndHazardsForSlot(slot)]; } catch { return [slot.id, null]; }
+    const approx = Boolean(state.settings.approximateLocationPrivacy);
+    const groups = new Map();
+    for (const slot of state.settings.locations) {
+      const key = gridKey(slot.latitude, slot.longitude, approx);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(slot);
+    }
+    // Allow a small slack so a timer firing on schedule still refetches.
+    const maxAge = weatherIntervalMs() - 30000;
+    const now = Date.now();
+    for (const key of Array.from(weatherCache.keys())) {
+      if (!groups.has(key)) weatherCache.delete(key);
+    }
+    await Promise.all(
+      Array.from(groups.entries()).map(async ([key, slots]) => {
+        let weather = null;
+        const cached = weatherCache.get(key);
+        if (!force && cached && (now - cached.ts) < maxAge) {
+          weather = cached.data;
+        } else {
+          try {
+            weather = await fetchWeatherAndHazardsForSlot(slots[0]);
+            weatherCache.set(key, { ts: Date.now(), data: weather });
+          } catch {
+            weather = cached ? cached.data : null;
+          }
+        }
+        if (weather) {
+          for (const slot of slots) {
+            state.weatherById[slot.id] = weather;
+          }
+        }
       })
     );
-    for (const [id, w] of results) { if (w) state.weatherById[id] = w; }
     renderLocations();
     renderCenterWeather();
+  }
+
+  let weatherInFlight = null;
+  function refreshAllWeather(force = false) {
+    if (weatherInFlight) return weatherInFlight;
+    weatherInFlight = doRefreshAllWeather(Boolean(force)).finally(() => { weatherInFlight = null; });
+    return weatherInFlight;
   }
 
   function derivePowerwallStats(soeObj, aggObj, gridObj, opObj, mode, sourceLabel) {
@@ -397,11 +643,14 @@
 
   async function fetchWallConnector(pwCfg = state.settings.powerwall) {
     if (!pwCfg.showWallCharger) return { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Disabled", gridVoltageV: null, gridHz: null };
-    const host = (pwCfg.wallConnectorHost || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    if (!host) return { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Not configured", gridVoltageV: null, gridHz: null };
-    for (const u of [`/api/wallconnector/vitals`, `http://${host}/api/1/vitals`]) {
+    const host = normalizeLanHost(pwCfg.wallConnectorHost || "");
+    if (!host || !isPrivateLanHost(host, [80])) return { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: host ? "LAN Only" : "Not configured", gridVoltageV: null, gridHz: null };
+    const attempts = companionBases(pwCfg.proxyUrl).map((b) => ({ url: `${b}/api/wallconnector/vitals`, companion: true }));
+    const direct = `http://${host}/api/1/vitals`;
+    if (!isMixedContentBlocked(direct)) attempts.push({ url: direct, companion: false });
+    for (const { url, companion } of attempts) {
       try {
-        const res = await fetch(u, u.startsWith("/") ? { headers: { "X-WallConnector-Host": host } } : undefined);
+        const res = await fetchT(url, companion ? { headers: companionHeaders({ "X-WallConnector-Host": host }) } : {});
         if (!res.ok) continue;
         const j = await res.json();
         const connected = Boolean(j.vehicle_connected);
@@ -420,50 +669,97 @@
   async function fetchPowerwallStats(pwCfg = state.settings.powerwall) {
     if (pwCfg.mode === "demo") return buildDemoPowerwall();
     if (pwCfg.mode === "proxy") {
-      const base = (pwCfg.proxyUrl || "").trim().replace(/\/+$/, "");
-      if (!base) return { error: "Set Proxy Base URL in Settings.", sourceLabel: "Not configured", mode: "proxy" };
+      const base = normalizeBaseUrl(pwCfg.proxyUrl);
+      if (!base) return { error: "Set Proxy Base URL (http:// or https://) in Settings.", sourceLabel: "Not configured", mode: "proxy" };
+      if (isMixedContentBlocked(base)) {
+        return { error: "This https page cannot reach an http:// LAN proxy. Open the dashboard from the companion server or use http://127.0.0.1.", sourceLabel: base, mode: "proxy" };
+      }
+      let companionStatus = 0;
       try {
-        const u = await fetch(`${base}/api/powerwall/status`);
+        const u = await fetchT(`${base}/api/powerwall/status`, { headers: companionHeaders() }, 15000);
+        companionStatus = u.status;
         if (u.ok) {
           const j = await u.json();
           if (j.soe && j.aggregates) return derivePowerwallStats(j.soe, j.aggregates, j.grid_status, j.operation, "proxy", "Proxy");
         }
       } catch {}
+      if (companionStatus === 401) return { error: "Companion server rejected the API token. Enter it under Companion API Token.", sourceLabel: base, mode: "proxy" };
+      // pypowerwall fallback: plain GETs without Hallstat headers so no CORS preflight is needed.
       try {
-        const [s, a] = await Promise.all([fetch(`${base}/soe`), fetch(`${base}/aggregates`)]);
+        const [s, a] = await Promise.all([fetchT(`${base}/soe`), fetchT(`${base}/aggregates`)]);
         if (s.ok && a.ok) return derivePowerwallStats(await s.json(), await a.json(), null, null, "proxy", "pypowerwall");
       } catch {}
       return { error: `Unable to reach proxy at ${base}.`, sourceLabel: base, mode: "proxy" };
     }
-    const host = (pwCfg.gatewayHost || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+    const host = normalizeLanHost(pwCfg.gatewayHost || "");
     if (!host) return { error: "Enter Gateway IP in Settings.", sourceLabel: "Not configured", mode: "gateway" };
+    if (!isPrivateLanHost(host, [443])) return { error: "Direct Gateway mode only allows private LAN IPv4 or .local hostnames on port 443.", sourceLabel: "Blocked", mode: "gateway" };
+    if (!isMdnsHost(splitHostPort(host).host)) {
+      // The page CSP only permits https://*.local for LAN HTTPS, and gateways send no CORS headers anyway.
+      return { error: `Browsers cannot call the gateway at ${host} directly (self-signed TLS, no CORS). Run server/hallstat_server.py and use Companion Proxy mode.`, sourceLabel: host, mode: "gateway" };
+    }
     try {
       const headers = { Accept: "application/json" };
-      if (!state.cachedGatewayToken && sessionGatewayPassword) {
-        const lr = await fetch(`https://${host}/api/login/Basic`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "customer", password: sessionGatewayPassword, email: pwCfg.gatewayEmail || "owner@local.lan", force_sm_off: false }) });
-        if (lr.ok) state.cachedGatewayToken = (await lr.json()).token || "";
+      if (!state.cachedGatewayToken && sessionGatewayPassword && Date.now() >= gatewayLoginBlockedUntil) {
+        try {
+          const lr = await fetchT(`https://${host}/api/login/Basic`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "customer", password: sessionGatewayPassword, email: pwCfg.gatewayEmail || sessionGatewayEmail || "owner@local.lan", force_sm_off: false }) });
+          const token = lr.ok ? ((await lr.json()).token || "") : "";
+          if (token) state.cachedGatewayToken = token;
+          else gatewayLoginBlockedUntil = Date.now() + LOGIN_BACKOFF_MS;
+        } catch {
+          gatewayLoginBlockedUntil = Date.now() + LOGIN_BACKOFF_MS;
+        }
       }
       if (state.cachedGatewayToken) headers.Authorization = `Bearer ${state.cachedGatewayToken}`;
-      const [sr, ar] = await Promise.all([fetch(`https://${host}/api/system_status/soe`, { headers }), fetch(`https://${host}/api/meters/aggregates`, { headers })]);
+      const [sr, ar] = await Promise.all([fetchT(`https://${host}/api/system_status/soe`, { headers }), fetchT(`https://${host}/api/meters/aggregates`, { headers })]);
+      if (sr.status === 401 || sr.status === 403) state.cachedGatewayToken = "";
       if (!sr.ok || !ar.ok) throw new Error("HTTP error");
       return derivePowerwallStats(await sr.json(), await ar.json(), null, null, "gateway", host);
     } catch {
-      return { error: `Blocked by browser CORS/TLS or unreachable at ${host}. Run server/hallstat_server.py as a local proxy.`, sourceLabel: host, mode: "gateway" };
+      const paused = Date.now() < gatewayLoginBlockedUntil ? " Login paused for 5 minutes after a failed attempt." : "";
+      return { error: `Blocked by browser CORS/TLS or unreachable at ${host}. Run server/hallstat_server.py as a local proxy.${paused}`, sourceLabel: host, mode: "gateway" };
     }
   }
 
-  async function refreshEnergy() {
+  async function doRefreshEnergy() {
     const [pw, wc] = await Promise.all([fetchPowerwallStats(), fetchWallConnector()]);
     state.pwStats = pw;
     state.wcStats = wc;
     renderPowerwall();
   }
 
-  async function refreshAll() { await Promise.all([refreshAllWeather(), refreshEnergy()]); }
+  let energyInFlight = null;
+  function refreshEnergy() {
+    if (energyInFlight) return energyInFlight;
+    energyInFlight = doRefreshEnergy().finally(() => { energyInFlight = null; });
+    return energyInFlight;
+  }
+
+  let refreshAllInFlight = null;
+  function refreshAll(force = false) {
+    if (refreshAllInFlight) return refreshAllInFlight;
+    refreshAllInFlight = Promise.all([refreshAllWeather(force === true), refreshEnergy()]).finally(() => { refreshAllInFlight = null; });
+    return refreshAllInFlight;
+  }
+
+  function stopPolling() {
+    if (state.energyTimer) { clearInterval(state.energyTimer); state.energyTimer = null; }
+    if (state.weatherTimer) { clearInterval(state.weatherTimer); state.weatherTimer = null; }
+  }
 
   function restartPolling() {
-    if (state.pollTimer) clearInterval(state.pollTimer);
-    state.pollTimer = setInterval(refreshAll, Number(state.settings.refreshMs || 60000));
+    stopPolling();
+    if (document.hidden) return;
+    state.energyTimer = setInterval(() => { refreshEnergy(); }, energyIntervalMs());
+    state.weatherTimer = setInterval(() => { refreshAllWeather(false); }, weatherIntervalMs());
+  }
+
+  function scheduleNextClockTick() {
+    if (state.clockTimer) clearTimeout(state.clockTimer);
+    renderClock();
+    if (document.hidden) return;
+    const rem = 60000 - (Date.now() % 60000) + 50;
+    state.clockTimer = setTimeout(scheduleNextClockTick, Math.max(500, rem));
   }
 
   function onLocationTapped(locId) {
@@ -494,7 +790,11 @@
 
   function renderClock() {
     const now = new Date();
-    const t = now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    const t = now.toLocaleTimeString("en-US", {
+      hour: state.settings.use24Hour ? "2-digit" : "numeric",
+      minute: "2-digit",
+      hour12: !state.settings.use24Hour
+    });
     const d = now.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
     document.getElementById("clockTime").textContent = t;
     document.getElementById("clockDate").textContent = d;
@@ -506,11 +806,16 @@
     document.documentElement.setAttribute("data-theme", state.settings.theme);
     document.documentElement.setAttribute("data-layout", state.settings.layout);
     document.documentElement.setAttribute("data-fullscreen", String(Boolean(state.settings.fullScreen)));
+    const scale = Math.max(100, Math.min(200, Number(state.settings.fontScalePercent) || 100)) / 100;
+    document.querySelector(".pillars").style.fontSize = `${Math.round(scale * 100)}%`;
     document.getElementById("btnTheme").innerHTML = state.settings.theme === "dark" ? SVG.themeSun : SVG.moon;
     document.getElementById("btnUnit").textContent = `°${state.settings.unit}`;
     document.getElementById("drawerTrigger").classList.toggle("hidden", !state.settings.fullScreen);
     document.getElementById("embeddedClockRow").classList.toggle("hidden", !state.settings.fullScreen);
+    document.getElementById("btnEditLocations").classList.toggle("hidden", Boolean(state.settings.fullScreen));
+    document.getElementById("btnPowerwallSetup").classList.toggle("hidden", Boolean(state.settings.fullScreen));
     if (!state.settings.fullScreen) setDrawerOpen(false);
+    renderClock();
   }
 
   function setDrawerOpen(open) {
@@ -527,13 +832,13 @@
       const isSev = hasHaz && w.hazards.some((h) => h.severity === "severe");
       const card = document.createElement("div");
       card.className = `location-card${slot.id === state.selectedId ? " selected" : ""}${slot.isCurrent ? " is-current" : ""}`;
-      card.draggable = true;
+      card.draggable = !slot.isCurrent;
       const tag = slot.isCurrent ? "CURRENT" : (slot.region || "").split(",")[0].trim().toUpperCase();
       card.innerHTML = `
-        <span class="drag-grip" title="Drag to reorder">${SVG.grip}</span>
+        ${slot.isCurrent ? "" : `<span class="drag-grip" title="Drag to reorder">${SVG.grip}</span>`}
         <div class="loc-left">
-          <span class="loc-tag-row"><span class="loc-tag">${tag || "SAVED"}</span>${hasHaz ? `<span class="hazard-dot${isSev ? " severe" : ""}"></span>` : ""}</span>
-          <span class="loc-name">${slot.name}</span>
+          <span class="loc-tag-row"><span class="loc-tag">${escapeHtml(tag || "SAVED")}</span>${hasHaz ? `<span class="hazard-dot${isSev ? " severe" : ""}"></span>` : ""}</span>
+          <span class="loc-name">${escapeHtml(slot.name)}</span>
         </div>
         <div class="loc-right">
           <div class="loc-temp-row">
@@ -570,31 +875,60 @@
       hazBadge.classList.add("hidden");
     }
 
-    const aqiTxt = w.airQuality ? `  |  AQI ${w.airQuality.usAqi}` : "";
-    document.getElementById("heroSubtitle").textContent = `${slot.isCurrent ? "Current Location" : slot.region}  |  H:${fmtTemp(w.highF)}  L:${fmtTemp(w.lowF)}${aqiTxt}`;
+    document.getElementById("heroSubtitle").textContent = `${slot.isCurrent ? "Current Location" : slot.region} | H:${fmtTemp(w.highF)} L:${fmtTemp(w.lowF)}`;
+    const aqiBadge = document.getElementById("heroAqiBadge");
+    if (w.airQuality) {
+      const meta = aqiMeta(w.airQuality.usAqi);
+      aqiBadge.classList.remove("hidden");
+      aqiBadge.textContent = `AQI ${w.airQuality.usAqi}`;
+      aqiBadge.style.color = meta.color;
+      aqiBadge.style.borderColor = `${meta.color}88`;
+      aqiBadge.style.background = `${meta.color}22`;
+    } else {
+      aqiBadge.classList.add("hidden");
+    }
     document.getElementById("heroIcon").innerHTML = wmoIcon(w.weatherCode, 38);
     document.getElementById("heroTemp").textContent = fmtTemp(w.tempF);
     document.getElementById("heroCondition").textContent = w.conditionLabel;
 
     const m = state.settings.metrics;
-    const metricItems = [];
-    if (m.sunrise) metricItems.push(["Sunrise", w.sunrise]);
-    if (m.feels) metricItems.push(["Feels", fmtTemp(w.feelsLikeF)]);
-    if (m.wind) metricItems.push(["Wind", `${fmtWind(w.windMph)} ${w.windCard}`]);
-    if (m.humidity) metricItems.push(["Humid", `${Math.round(w.humidity)}%`]);
-    if (m.uv) metricItems.push(["UV", String(Math.round(w.uvIndex))]);
-    if (m.sunset) metricItems.push(["Sunset", w.sunset]);
-
+    const srVal = w.sunriseIso ? fmtClockTime(w.sunriseIso) : w.sunrise;
+    const ssVal = w.sunsetIso ? fmtClockTime(w.sunsetIso) : w.sunset;
     const strip = document.getElementById("metricsStrip");
-    strip.classList.toggle("hidden", metricItems.length === 0);
-    strip.innerHTML = metricItems.map(([label, val]) => `<div class="metric-item"><span class="m-label">${label}</span><span class="m-val">${val}</span></div>`).join("");
+    if (state.settings.layout === "portrait") {
+      const cols = [];
+      const c1 = [];
+      if (m.sunrise) c1.push(["Sunrise", srVal]);
+      if (m.sunset) c1.push(["Sunset", ssVal]);
+      if (c1.length) cols.push(c1);
+      const c2 = [];
+      if (m.feels) c2.push(["Feels", fmtTemp(w.feelsLikeF)]);
+      if (m.humidity) c2.push(["Humid", `${Math.round(w.humidity)}%`]);
+      if (c2.length) cols.push(c2);
+      const c3 = [];
+      if (m.wind) c3.push(["Wind", `${fmtWind(w.windMph)} ${w.windCard}`]);
+      if (m.uv) c3.push(["UV", String(Math.round(w.uvIndex))]);
+      if (c3.length) cols.push(c3);
+      strip.classList.toggle("hidden", cols.length === 0);
+      strip.innerHTML = cols.map((col) => `<div class="metric-col">${col.map(([label, val]) => `<div class="metric-item"><span class="m-label">${escapeHtml(label)}</span><span class="m-val">${escapeHtml(val)}</span></div>`).join("")}</div>`).join("");
+    } else {
+      const metricItems = [];
+      if (m.sunrise) metricItems.push(["Sunrise", srVal]);
+      if (m.feels) metricItems.push(["Feels", fmtTemp(w.feelsLikeF)]);
+      if (m.wind) metricItems.push(["Wind", `${fmtWind(w.windMph)} ${w.windCard}`]);
+      if (m.humidity) metricItems.push(["Humid", `${Math.round(w.humidity)}%`]);
+      if (m.uv) metricItems.push(["UV", String(Math.round(w.uvIndex))]);
+      if (m.sunset) metricItems.push(["Sunset", ssVal]);
+      strip.classList.toggle("hidden", metricItems.length === 0);
+      strip.innerHTML = metricItems.map(([label, val]) => `<div class="metric-item"><span class="m-label">${escapeHtml(label)}</span><span class="m-val">${escapeHtml(val)}</span></div>`).join("");
+    }
 
     document.getElementById("hourlyRow").innerHTML = w.hourly.map((h) => `
       <div class="hourly-tile${h.isNow ? " now" : ""}">
-        <span class="hr-time">${h.timeLabel}</span>
+        <span class="hr-time">${escapeHtml(h.isNow ? "Now" : (h.iso ? fmtHour(h.iso) : h.timeLabel))}</span>
         <span>${wmoIcon(h.weatherCode, 17)}</span>
-        <span class="hr-temp">${fmtTemp(h.tempF)}</span>
-        <span class="hr-sub${h.precipProb >= 25 ? " rain" : ""}">${h.precipProb > 0 ? `${h.precipProb}% rain` : h.condition}</span>
+        <span class="hr-temp">${escapeHtml(fmtTemp(h.tempF))}</span>
+        <span class="hr-sub${h.precipProb >= 25 ? " rain" : ""}">${escapeHtml(h.precipProb > 0 ? `${h.precipProb}%` : h.condition)}</span>
       </div>
     `).join("");
 
@@ -606,11 +940,11 @@
       const widthPct = Math.max(8, Math.min(100 - leftPct, ((d.highF - d.lowF) / span) * 100));
       return `
         <div class="daily-row">
-          <span class="day-name">${d.dayLabel}</span>
-          <span class="day-icon-wrap">${wmoIcon(d.weatherCode, 15)} ${d.precipProb > 0 ? `${d.precipProb}%` : ""}</span>
-          <span class="day-low">${fmtTemp(d.lowF)}</span>
+          <span class="day-name">${escapeHtml(d.dayLabel)}</span>
+          <span class="day-icon-wrap">${wmoIcon(d.weatherCode, 15)} ${escapeHtml(d.precipProb > 0 ? `${d.precipProb}%` : "")}</span>
+          <span class="day-low">${escapeHtml(fmtTemp(d.lowF))}</span>
           <div class="temp-bar-track"><div class="temp-bar-fill" style="left:${leftPct}%;width:${widthPct}%"></div></div>
-          <span class="day-high">${fmtTemp(d.highF)}</span>
+          <span class="day-high">${escapeHtml(fmtTemp(d.highF))}</span>
         </div>
       `;
     }).join("");
@@ -674,7 +1008,7 @@
     document.getElementById("pwSelfBar").style.width = `${s.selfPowered}%`;
     const effV = s.voltageV || state.wcStats.gridVoltageV;
     const effHz = s.frequencyHz || state.wcStats.gridHz;
-    document.getElementById("pwElecMeta").textContent = (effV && effHz) ? `${Math.round(effV)}V ${effHz.toFixed(1)}Hz` : s.sourceLabel;
+    document.getElementById("pwElecMeta").textContent = (effV && effHz) ? `${Math.round(effV)}V ${Math.round(effHz)}Hz` : s.sourceLabel;
   }
 
   function openHazardsModal() {
@@ -686,14 +1020,15 @@
     const parts = [];
     if (w && w.airQuality) {
       const a = w.airQuality;
-      parts.push(`<div class="surface-subcard"><strong>AIR QUALITY: AQI ${a.usAqi} (${a.category})</strong><small class="helper-text">PM2.5: ${a.pm25.toFixed(1)} ug/m3 | PM10: ${a.pm10.toFixed(1)} ug/m3</small></div>`);
+      const meta = aqiMeta(a.usAqi);
+      parts.push(`<div class="surface-subcard" style="border-color:${meta.color}88;background:${meta.color}1A;"><strong style="color:${meta.color}">AIR QUALITY: AQI ${escapeHtml(a.usAqi)} (${escapeHtml(meta.label)})</strong><small class="helper-text">PM2.5: ${escapeHtml(a.pm25.toFixed(1))} ug/m3 | PM10: ${escapeHtml(a.pm10.toFixed(1))} ug/m3</small></div>`);
     }
     const hazards = (w && w.hazards) ? w.hazards : [];
     if (hazards.length === 0) {
-      parts.push(`<div class="hazard-card clear"><div class="hazard-head"><span>No Active Weather Hazards</span><span class="hazard-sev">Clear</span></div><p class="helper-text">No active advisories, watches, warnings, or severe local weather conditions reported for ${slot.name}.</p></div>`);
+      parts.push(`<div class="hazard-card clear"><div class="hazard-head"><span>No Active Weather Hazards</span><span class="hazard-sev">Clear</span></div><p class="helper-text">No active advisories, watches, warnings, or severe local weather conditions reported for ${escapeHtml(slot.name)}.</p></div>`);
     } else {
       hazards.forEach((h) => {
-        parts.push(`<div class="hazard-card${h.severity === "severe" ? " severe" : ""}"><div class="hazard-head"><span>${h.event}</span><span class="hazard-sev">${h.severityLabel}</span></div><strong>${h.headline}</strong>${h.description ? `<p class="helper-text">${h.description}</p>` : ""}${h.instruction ? `<p class="helper-text"><strong>Guidance:</strong> ${h.instruction}</p>` : ""}<small class="helper-text">${h.source}</small></div>`);
+        parts.push(`<div class="hazard-card${h.severity === "severe" ? " severe" : ""}"><div class="hazard-head"><span>${escapeHtml(h.event)}</span><span class="hazard-sev">${escapeHtml(h.severityLabel)}</span></div><strong>${escapeHtml(h.headline)}</strong>${h.description ? `<p class="helper-text">${escapeHtml(h.description)}</p>` : ""}${h.instruction ? `<p class="helper-text"><strong>Guidance:</strong> ${escapeHtml(h.instruction)}</p>` : ""}<small class="helper-text">${escapeHtml(h.source)}</small></div>`);
       });
     }
     body.innerHTML = parts.join("");
@@ -703,6 +1038,7 @@
   // Settings Modal
   const settingsModal = document.getElementById("settingsModal");
   const aboutModal = document.getElementById("aboutModal");
+  const powerwallInfoModal = document.getElementById("powerwallInfoModal");
 
   function switchTab(tabName) {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
@@ -722,14 +1058,14 @@
     state.settings.locations.forEach((slot, idx) => {
       const row = document.createElement("div");
       row.className = "settings-loc-row";
-      row.draggable = true;
+      row.draggable = !slot.isCurrent;
       row.innerHTML = `
-        <span class="drag-grip">${SVG.grip}</span>
+        ${slot.isCurrent ? "" : `<span class="drag-grip">${SVG.grip}</span>`}
         <div class="settings-loc-info">
-          <strong>${slot.isCurrent ? `${slot.name} (Current)` : slot.name}</strong>
-          <small>${slot.isCurrent ? "Automatic GPS / IP location" : slot.region}</small>
+          <strong>${escapeHtml(slot.isCurrent ? `${slot.name} (Current)` : slot.name)}</strong>
+          <small>${escapeHtml(slot.isCurrent ? "Pinned on top (automatic GPS / IP location)" : slot.region)}</small>
         </div>
-        ${slot.isCurrent ? "" : `<button type="button" class="del-city-btn" title="Delete ${slot.name}">X</button>`}
+        ${slot.isCurrent ? "" : `<button type="button" class="del-city-btn" title="Delete ${escapeHtml(slot.name)}">X</button>`}
       `;
       const delBtn = row.querySelector(".del-city-btn");
       if (delBtn) delBtn.addEventListener("click", (e) => { e.stopPropagation(); removeLocation(slot.id); });
@@ -750,8 +1086,9 @@
     document.getElementById("pwModeSelect").value = state.settings.powerwall.mode;
     document.getElementById("pwProxyUrl").value = state.settings.powerwall.proxyUrl || "";
     document.getElementById("pwGatewayHost").value = state.settings.powerwall.gatewayHost || "192.168.0.55";
-    document.getElementById("pwGatewayEmail").value = state.settings.powerwall.gatewayEmail || "";
+    document.getElementById("pwGatewayEmail").value = sessionGatewayEmail;
     document.getElementById("pwGatewayPassword").value = sessionGatewayPassword;
+    document.getElementById("companionTokenInput").value = sessionCompanionToken;
     document.getElementById("showWallChargerToggle").checked = Boolean(state.settings.powerwall.showWallCharger);
     document.getElementById("wallConnectorHostInput").value = state.settings.powerwall.wallConnectorHost || "192.168.0.42";
     document.getElementById("pwTestMsg").textContent = "";
@@ -762,8 +1099,13 @@
     document.getElementById("layoutSelect").value = state.settings.layout;
     document.getElementById("unitSelect").value = state.settings.unit;
     document.getElementById("themeSelect").value = state.settings.theme;
+    document.getElementById("hideCurrentToggle").checked = Boolean(state.settings.hideCurrentLocation);
+    document.getElementById("use24HourToggle").checked = Boolean(state.settings.use24Hour);
+    document.getElementById("fontScaleRange").value = String(state.settings.fontScalePercent || 100);
+    document.getElementById("fontScaleVal").textContent = `${state.settings.fontScalePercent || 100}%`;
     document.getElementById("fullScreenToggle").checked = Boolean(state.settings.fullScreen);
     document.getElementById("idleSelect").value = String(state.settings.idleReturnSeconds);
+    document.getElementById("approxPrivacyToggle").checked = state.settings.approximateLocationPrivacy !== false;
     document.getElementById("allowIpFallbackToggle").checked = Boolean(state.settings.allowIpFallback);
 
     document.getElementById("chkSunrise").checked = Boolean(state.settings.metrics.sunrise);
@@ -784,16 +1126,16 @@
     if (q.length < 2) { resultsEl.innerHTML = ""; return; }
     searchTimeout = setTimeout(async () => {
       try {
-        const json = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`)).json();
+        const json = await (await fetchT(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`)).json();
         resultsEl.innerHTML = "";
         (json.results || []).forEach((city) => {
           const region = [city.admin1, city.country_code || city.country].filter(Boolean).join(", ");
           const row = document.createElement("button");
           row.type = "button";
           row.className = "search-result-item";
-          row.innerHTML = `<div><strong>${city.name}</strong><br><small style="color:var(--text-muted)">${region}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">+ Add</span>`;
+          row.innerHTML = `<div><strong>${escapeHtml(city.name)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(region)}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">+ Add</span>`;
           row.addEventListener("click", async () => {
-            if (state.settings.locations.length >= 8) return;
+            if (state.settings.locations.length >= 5) return;
             const newId = `custom_${Date.now()}`;
             const newSlot = { id: newId, isCurrent: false, name: city.name, region, latitude: city.latitude, longitude: city.longitude };
             state.settings.locations.push(newSlot);
@@ -802,8 +1144,11 @@
             renderLocations();
             resultsEl.innerHTML = "";
             document.getElementById("citySearchInput").value = "";
-            const w = await fetchWeatherAndHazardsForSlot(newSlot);
-            state.weatherById[newId] = w;
+            try {
+              const w = await fetchWeatherAndHazardsForSlot(newSlot);
+              state.weatherById[newId] = w;
+              weatherCache.set(gridKey(newSlot.latitude, newSlot.longitude, Boolean(state.settings.approximateLocationPrivacy)), { ts: Date.now(), data: w });
+            } catch {}
             renderLocations();
             renderCenterWeather();
           });
@@ -821,8 +1166,15 @@
     const listEl = document.getElementById("lanDevicesList");
     msgEl.textContent = `Scanning ${subnet}.0/24...`;
     listEl.innerHTML = "";
+    const bases = companionBases(document.getElementById("pwProxyUrl").value);
+    if (bases.length === 0) {
+      msgEl.textContent = "Run python3 server/hallstat_server.py and open the dashboard from it (or set a Proxy Base URL) to enable LAN auto-discovery.";
+      return;
+    }
     try {
-      const res = await fetch(`/api/powerwall/discover?subnet=${encodeURIComponent(subnet)}`);
+      const res = await fetchT(`${bases[0]}/api/powerwall/discover?subnet=${encodeURIComponent(subnet)}`, { headers: companionHeaders() }, 45000);
+      if (res.status === 429) { msgEl.textContent = "A LAN scan is already running. Try again in a few seconds."; return; }
+      if (res.status === 401) { msgEl.textContent = "Companion server rejected the API token. Enter it under Companion API Token."; return; }
       if (!res.ok) throw new Error("unavailable");
       const devices = (await res.json()).devices || [];
       msgEl.textContent = devices.length ? `Found ${devices.length} Tesla device(s). Tap to apply IP.` : `No Tesla devices responded on ${subnet}.0/24.`;
@@ -830,7 +1182,7 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "search-result-item";
-        btn.innerHTML = `<div><strong>${dev.title}</strong><br><small style="color:var(--text-muted)">${dev.detail}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">Use IP</span>`;
+        btn.innerHTML = `<div><strong>${escapeHtml(dev.title)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(dev.detail)}</small></div><span style="color:var(--accent);font-weight:800;font-size:11px">Use IP</span>`;
         btn.addEventListener("click", () => {
           if (dev.kind === "powerwall") { document.getElementById("pwGatewayHost").value = dev.ip; document.getElementById("pwModeSelect").value = "gateway"; }
           else { document.getElementById("wallConnectorHostInput").value = dev.ip; document.getElementById("showWallChargerToggle").checked = true; }
@@ -855,6 +1207,8 @@
   document.getElementById("btnCloseSettings").addEventListener("click", () => settingsModal.classList.add("hidden"));
   document.getElementById("btnAbout").addEventListener("click", () => aboutModal.classList.remove("hidden"));
   document.getElementById("btnCloseAbout").addEventListener("click", () => aboutModal.classList.add("hidden"));
+  document.getElementById("btnPowerwallInfo").addEventListener("click", () => powerwallInfoModal.classList.remove("hidden"));
+  document.getElementById("btnClosePowerwallInfo").addEventListener("click", () => powerwallInfoModal.classList.add("hidden"));
   document.getElementById("heroHazardTrigger").addEventListener("click", openHazardsModal);
   document.getElementById("btnCloseHazards").addEventListener("click", () => document.getElementById("hazardsModal").classList.add("hidden"));
 
@@ -866,7 +1220,7 @@
   document.getElementById("btnUnit").addEventListener("click", toggleUnit);
   document.getElementById("btnFlip").addEventListener("click", toggleLayout);
   document.getElementById("btnTheme").addEventListener("click", toggleTheme);
-  document.getElementById("btnRefresh").addEventListener("click", refreshAll);
+  document.getElementById("btnRefresh").addEventListener("click", () => refreshAll(true));
   document.getElementById("btnFullScreen").addEventListener("click", toggleFull);
 
   document.getElementById("drawerTrigger").addEventListener("click", () => setDrawerOpen(true));
@@ -874,21 +1228,24 @@
   document.getElementById("btnCloseDrawer").addEventListener("click", () => setDrawerOpen(false));
   document.getElementById("drwExitFull").addEventListener("click", () => { setDrawerOpen(false); toggleFull(); });
   document.getElementById("drwUnit").addEventListener("click", toggleUnit);
-  document.getElementById("drwRefresh").addEventListener("click", () => { refreshAll(); setDrawerOpen(false); });
+  document.getElementById("drwRefresh").addEventListener("click", () => { refreshAll(true); setDrawerOpen(false); });
   document.getElementById("drwFlip").addEventListener("click", () => { toggleLayout(); setDrawerOpen(false); });
   document.getElementById("drwTheme").addEventListener("click", toggleTheme);
   document.getElementById("drwAbout").addEventListener("click", () => { setDrawerOpen(false); aboutModal.classList.remove("hidden"); });
+  document.getElementById("drwLocations").addEventListener("click", () => { setDrawerOpen(false); openSettings("locations"); });
   document.getElementById("drwSettings").addEventListener("click", () => { setDrawerOpen(false); openSettings("display"); });
   document.getElementById("drwPowerwall").addEventListener("click", () => { setDrawerOpen(false); openSettings("powerwall"); });
 
   document.getElementById("btnSavePowerwall").addEventListener("click", () => {
     state.cachedGatewayToken = "";
+    gatewayLoginBlockedUntil = 0;
     sessionGatewayPassword = document.getElementById("pwGatewayPassword").value;
+    sessionGatewayEmail = document.getElementById("pwGatewayEmail").value.trim();
+    setCompanionToken(document.getElementById("companionTokenInput").value);
     state.settings.powerwall = {
       mode: document.getElementById("pwModeSelect").value,
       proxyUrl: document.getElementById("pwProxyUrl").value.trim(),
       gatewayHost: document.getElementById("pwGatewayHost").value.trim(),
-      gatewayEmail: document.getElementById("pwGatewayEmail").value.trim(),
       showWallCharger: document.getElementById("showWallChargerToggle").checked,
       wallConnectorHost: document.getElementById("wallConnectorHostInput").value.trim()
     };
@@ -896,7 +1253,7 @@
     refreshEnergy();
     const msg = document.getElementById("pwTestMsg");
     msg.style.color = "var(--battery)";
-    msg.textContent = "Saved (password kept in session memory only).";
+    msg.textContent = "Saved (password, email, and API token kept in session memory only).";
   });
 
   document.getElementById("btnTestPowerwall").addEventListener("click", async () => {
@@ -904,7 +1261,9 @@
     msgEl.style.color = "var(--text-muted)";
     msgEl.textContent = "Testing connection...";
     state.cachedGatewayToken = "";
+    gatewayLoginBlockedUntil = 0;
     sessionGatewayPassword = document.getElementById("pwGatewayPassword").value;
+    setCompanionToken(document.getElementById("companionTokenInput").value);
     const cfg = {
       mode: document.getElementById("pwModeSelect").value,
       proxyUrl: document.getElementById("pwProxyUrl").value.trim(),
@@ -918,14 +1277,53 @@
     msgEl.textContent = `${pw.error ? `Powerwall failed: ${pw.error}` : `Powerwall OK (${Math.round(pw.batteryPercent)}% SoC)`} | ${!cfg.showWallCharger ? "Wall Connector hidden" : (wc.isReachable ? `Wall Connector OK (${wc.statusLabel})` : "Wall Connector unreachable")}`;
   });
 
-  document.getElementById("refreshSelect").addEventListener("change", (e) => { state.settings.refreshMs = Number(e.target.value); saveSettings(); restartPolling(); });
-  document.getElementById("feedSelect").addEventListener("change", (e) => { state.settings.feed = e.target.value; saveSettings(); refreshAllWeather(); });
+  document.getElementById("btnClearPowerwall").addEventListener("click", () => {
+    sessionGatewayPassword = "";
+    sessionGatewayEmail = "";
+    setCompanionToken("");
+    state.cachedGatewayToken = "";
+    gatewayLoginBlockedUntil = 0;
+    state.settings.powerwall.mode = "demo";
+    document.getElementById("pwGatewayPassword").value = "";
+    document.getElementById("pwGatewayEmail").value = "";
+    document.getElementById("companionTokenInput").value = "";
+    document.getElementById("pwModeSelect").value = "demo";
+    updatePowerwallFieldVisibility();
+    saveSettings();
+    refreshEnergy();
+    const msgEl = document.getElementById("pwTestMsg");
+    msgEl.style.color = "var(--battery)";
+    msgEl.textContent = "Cleared session password, email, API token, cached gateway token, and switched to Demo mode.";
+  });
+
+  document.getElementById("refreshSelect").addEventListener("change", (e) => { state.settings.refreshMs = Math.max(MIN_REFRESH_MS, Number(e.target.value) || MIN_REFRESH_MS); saveSettings(); restartPolling(); });
+  document.getElementById("feedSelect").addEventListener("change", (e) => { state.settings.feed = e.target.value; saveSettings(); refreshAllWeather(true); });
   document.getElementById("layoutSelect").addEventListener("change", (e) => { state.settings.layout = e.target.value; saveSettings(); applyDisplayState(); });
   document.getElementById("unitSelect").addEventListener("change", (e) => { state.settings.unit = e.target.value; saveSettings(); applyDisplayState(); renderLocations(); renderCenterWeather(); });
   document.getElementById("themeSelect").addEventListener("change", (e) => { state.settings.theme = e.target.value; saveSettings(); applyDisplayState(); });
   document.getElementById("fullScreenToggle").addEventListener("change", (e) => { state.settings.fullScreen = e.target.checked; saveSettings(); applyDisplayState(); });
+  document.getElementById("use24HourToggle").addEventListener("change", (e) => { state.settings.use24Hour = e.target.checked; saveSettings(); renderClock(); renderCenterWeather(); });
+  document.getElementById("fontScaleRange").addEventListener("input", (e) => {
+    const val = Math.max(100, Math.min(200, Math.round(Number(e.target.value) / 25) * 25));
+    state.settings.fontScalePercent = val;
+    document.getElementById("fontScaleVal").textContent = `${val}%`;
+    saveSettings();
+    applyDisplayState();
+  });
+  document.getElementById("hideCurrentToggle").addEventListener("change", (e) => {
+    state.settings.hideCurrentLocation = e.target.checked;
+    state.settings.locations = normalizeLocations(state.settings.locations, e.target.checked);
+    if (!state.settings.locations.some((l) => l.id === state.selectedId)) {
+      state.selectedId = state.settings.locations[0].id;
+    }
+    saveSettings();
+    renderSettingsLocations();
+    renderLocations();
+    refreshAllWeather();
+  });
   document.getElementById("idleSelect").addEventListener("change", (e) => { state.settings.idleReturnSeconds = Number(e.target.value); saveSettings(); });
-  document.getElementById("allowIpFallbackToggle").addEventListener("change", (e) => { state.settings.allowIpFallback = e.target.checked; saveSettings(); refreshAllWeather(); });
+  document.getElementById("approxPrivacyToggle").addEventListener("change", (e) => { state.settings.approximateLocationPrivacy = e.target.checked; cachedGeocode = { key: "", name: "", region: "", ts: 0 }; cachedIpGeo = { ts: 0, loc: null }; weatherCache.clear(); saveSettings(); refreshAllWeather(true); });
+  document.getElementById("allowIpFallbackToggle").addEventListener("change", (e) => { state.settings.allowIpFallback = e.target.checked; if (!e.target.checked) cachedIpGeo = { ts: 0, loc: null }; saveSettings(); refreshAllWeather(); });
 
   const metricMap = { chkSunrise: "sunrise", chkFeels: "feels", chkWind: "wind", chkHumidity: "humidity", chkUv: "uv", chkSunset: "sunset" };
   Object.entries(metricMap).forEach(([id, key]) => {
@@ -936,11 +1334,22 @@
     });
   });
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopPolling();
+      if (state.clockTimer) { clearTimeout(state.clockTimer); state.clockTimer = null; }
+    } else {
+      scheduleNextClockTick();
+      refreshAll(false);
+      restartPolling();
+    }
+  });
+
   hydrateStaticIcons();
   applyDisplayState();
-  renderClock();
+  scheduleNextClockTick();
   renderLocations();
-  refreshAll();
-  setInterval(renderClock, 1000);
+  saveSettings(); // purges legacy fields (email, current-location coordinates) from localStorage
+  refreshAll(true);
   restartPolling();
 })();

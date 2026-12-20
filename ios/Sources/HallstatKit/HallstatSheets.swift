@@ -8,6 +8,7 @@ struct HallstatSettingsSheet: View {
     @State private var searchQuery = ""
     @State private var subnetPrefix = HallstatDefaults.defaultSubnetPrefix
     @State private var draftConfig = PowerwallConfig()
+    @State private var showPowerwallGuide = false
 
     var body: some View {
         NavigationStack {
@@ -41,6 +42,9 @@ struct HallstatSettingsSheet: View {
             .onAppear {
                 draftConfig = viewModel.powerwallConfig
             }
+            .sheet(isPresented: $showPowerwallGuide) {
+                PowerwallSetupGuideSheet(palette: palette)
+            }
         }
     }
 
@@ -48,9 +52,20 @@ struct HallstatSettingsSheet: View {
         List {
             Section("Add a City") {
                 TextField("Search Open-Meteo cities", text: $searchQuery)
-                    .onChange(of: searchQuery) { _, newValue in
-                        Task { await viewModel.searchCities(newValue) }
+                    .disabled(viewModel.locations.count >= HallstatDefaults.maxVisibleSlots)
+                    .task(id: searchQuery) {
+                        // Debounce typing; a new keystroke cancels this task and any in-flight search.
+                        let query = searchQuery
+                        if query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            guard !Task.isCancelled else { return }
+                        }
+                        await viewModel.searchCities(query)
                     }
+                Toggle("Remove Current Location (5 custom cities)", isOn: Binding(
+                    get: { viewModel.hideCurrentLocation },
+                    set: { viewModel.setHideCurrentLocation($0) }
+                ))
                 ForEach(viewModel.citySearchResults) { city in
                     Button {
                         viewModel.addCity(city)
@@ -102,6 +117,21 @@ struct HallstatSettingsSheet: View {
 
     private var displayTab: some View {
         Form {
+            Section("Text Scaling (100% to 200%)") {
+                VStack(alignment: .leading) {
+                    Text("Dashboard Font Scale: \(viewModel.fontScalePercent)%")
+                        .font(.subheadline.bold())
+                    Slider(
+                        value: Binding(
+                            get: { Double(viewModel.fontScalePercent) },
+                            set: { viewModel.fontScalePercent = HallstatStore.snapFontScale(Int($0.rounded())) }
+                        ),
+                        in: 100...200,
+                        step: 25
+                    )
+                }
+            }
+
             Section("Auto-Refresh Interval") {
                 Picker("Refresh Every", selection: $viewModel.refreshInterval) {
                     ForEach(RefreshInterval.allCases) { interval in
@@ -123,13 +153,14 @@ struct HallstatSettingsSheet: View {
                 Toggle("Sunset", isOn: $viewModel.metricToggles.showSunset)
             }
 
-            Section("Display & Feeds") {
+            Section {
                 Picker("Weather Feed", selection: $viewModel.weatherProvider) {
                     ForEach(WeatherFeedProvider.allCases) { feed in
                         Text(feed.label).tag(feed)
                     }
                 }
                 Toggle("Full Screen Mode", isOn: $viewModel.isFullScreenMode)
+                Toggle("24-Hour Clock", isOn: $viewModel.use24HourTime)
                 Toggle("Portrait Layout", isOn: $viewModel.isPortraitOverride)
                 Picker("Units", selection: $viewModel.tempUnit) {
                     ForEach(TempUnit.allCases) { unit in
@@ -141,16 +172,32 @@ struct HallstatSettingsSheet: View {
                         Text(mode.rawValue).tag(mode)
                     }
                 }
-                Toggle("Allow IP Geolocation Fallback", isOn: $viewModel.allowIpFallback)
+                Toggle("Approximate Location Privacy (~1 km)", isOn: $viewModel.approximateLocationPrivacy)
+                Toggle("IP-Based Current Location", isOn: $viewModel.allowIpFallback)
+            } footer: {
+                Text("IP-based location is off by default. When on, Hallstat sends your public IP address to geojs.io (at most once per hour) to estimate your city. Off keeps the last saved current location.")
             }
         }
         .onChange(of: viewModel.metricToggles) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.isFullScreenMode) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.use24HourTime) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.fontScalePercent) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.isPortraitOverride) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.approximateLocationPrivacy) { _, _ in viewModel.locationPrivacySettingsChanged() }
+        .onChange(of: viewModel.allowIpFallback) { _, _ in viewModel.locationPrivacySettingsChanged() }
     }
 
     private var powerwallTab: some View {
         Form {
+            Section {
+                Button {
+                    showPowerwallGuide = true
+                } label: {
+                    Label("Powerwall 2 & 3 Setup Guide", systemImage: "info.circle")
+                        .font(.subheadline.bold())
+                }
+            }
+
             Section("LAN Auto-Discovery") {
                 HStack {
                     TextField("Subnet Prefix", text: $subnetPrefix)
@@ -198,6 +245,14 @@ struct HallstatSettingsSheet: View {
                     SecureField("Customer Password (last 5 of sticker)", text: $draftConfig.gatewayPassword)
                 } else if draftConfig.mode == .pypowerwallProxy {
                     TextField("Proxy Base URL", text: $draftConfig.proxyBaseUrl)
+                        .textContentType(.URL)
+                        .autocorrectionDisabled()
+                    if !draftConfig.proxyBaseUrl.isEmpty,
+                       let proxyError = HallstatEnergyParser.proxyBaseUrlError(draftConfig.proxyBaseUrl) {
+                        Text(proxyError)
+                            .font(.caption)
+                            .foregroundColor(.red)
+                    }
                 }
             }
 
@@ -214,6 +269,10 @@ struct HallstatSettingsSheet: View {
                 }
                 Button("Test Connection") {
                     Task { await viewModel.testPowerwallConfig(draftConfig) }
+                }
+                Button("Clear Credentials", role: .destructive) {
+                    viewModel.clearPowerwallCredentials()
+                    draftConfig = viewModel.powerwallConfig
                 }
                 if !viewModel.powerwallTestMessage.isEmpty {
                     Text(viewModel.powerwallTestMessage)
@@ -246,6 +305,7 @@ struct HallstatHazardsSheet: View {
                             Spacer()
                             Text("AQI \(aqi.usAqi)")
                                 .font(.title3.bold())
+                                .foregroundColor(Color(hex: aqi.severity.darkHex))
                         }
                     }
                 }
@@ -287,6 +347,58 @@ struct HallstatHazardsSheet: View {
     }
 }
 
+struct PowerwallSetupGuideSheet: View {
+    let palette: HallstatPalette
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Powerwall 2 / Backup Gateway 2") {
+                    guideRow("Mode & IP", "Select Local Gateway HTTPS (PW2/+). Tap Scan or enter your Gateway IP.")
+                    guideRow("Password Location", "Open the hinged white Backup Gateway 2 door by hand (no tools, no exposed wiring). Read the QR sticker inside the door and enter the last 5 characters (or the full sticker password).")
+                    guideRow("Security", "Hallstat pins the Gateway TLS certificate fingerprint on first connect (TOFU) and stores credentials in Apple Keychain.")
+                }
+
+                Section("Powerwall 3 (Direct Sticker Password)") {
+                    guideRow("Safety Notice", "Do not unscrew the Powerwall 3 front cover yourself. Removing it exposes energized internal hardware.")
+                    guideRow("Password Location", "Check your installer handover packet or commissioning PDF for a duplicate peel-off QR sticker (TeslaPW_xxxxxx), or request it from your installer or Tesla Powerwall Support via the Tesla App (Support menu) with your serial number.")
+                    guideRow("Leader Unit & Firmware", "If Scan finds multiple units, test each IP because only the Leader accepts login. Newer Powerwall 3 firmware can block direct LAN REST reads (HTTP 403 or 404); if so, use Proxy mode below.")
+                }
+
+                Section("Powerwall 3 via Proxy (Recommended)") {
+                    guideRow("Install pypowerwall", "Run pypowerwall on an always-on computer or Raspberry Pi (pip install pypowerwall, then pypowerwall setup) with your Tesla account login.")
+                    guideRow("Configure Hallstat", "Select pypowerwall / Proxy (PW3) and enter http://<host-ip>:8675 (LAN-only http://; use https:// for remote proxies).")
+                }
+
+                Section("Wall Connector & Troubleshooting") {
+                    guideRow("Gen 3 Wall Connector", "No password is required. Run Scan or enter its local IP to read live charging status from /api/1/vitals.")
+                    guideRow("HTTP 401 / 429", "HTTP 401 means the password was rejected (use the sticker password, not your Tesla account password) or you targeted a Follower IP. On HTTP 429, wait 60 seconds before retrying.")
+                    guideRow("TLS Pin Mismatch", "If you replace your Gateway or reset its certificate, tap Clear Credentials and reconnect.")
+                }
+
+                Section("Links") {
+                    Link("pypowerwall Setup", destination: URL(string: "https://github.com/jasonacox/pypowerwall")!)
+                    Link("Tesla Powerwall Support", destination: URL(string: "https://www.tesla.com/support/energy/powerwall")!)
+                }
+            }
+            .navigationTitle("Powerwall Setup Guide")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func guideRow(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.subheadline.bold())
+            Text(detail).font(.caption).foregroundColor(.secondary)
+        }
+    }
+}
+
 struct HallstatInfoSheet: View {
     let palette: HallstatPalette
     @Environment(\.dismiss) private var dismiss
@@ -318,7 +430,7 @@ struct HallstatInfoSheet: View {
                     Link("privacy@medusko.com", destination: URL(string: "mailto:privacy@medusko.com")!)
                 }
             }
-            .navigationTitle("Information")
+            .navigationTitle("About")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Close") { dismiss() }

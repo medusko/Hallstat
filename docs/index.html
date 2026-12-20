@@ -3,7 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <!-- Keep connect-src in sync with CSP_HEADER in server/hallstat_server.py. http: stays open for LAN proxies and Wall Connectors; https is limited to the weather/geocoding APIs and .local hosts. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://geocoding-api.open-meteo.com https://api.weather.gov https://api.bigdatacloud.net https://get.geojs.io https://*.local http:; object-src 'none'; base-uri 'self'; form-action 'none';">
   <title>Hallstat | Medusko Hallway Weather &amp; Powerwall Dashboard</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -36,7 +41,7 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
         </button>
         <span class="top-divider"></span>
-        <button id="btnAbout" class="pill-btn" type="button" title="Information" aria-label="Information">
+        <button id="btnAbout" class="pill-btn" type="button" title="About Hallstat" aria-label="About">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="7.5" r="0.6" fill="currentColor"/></svg>
         </button>
         <button id="btnTheme" class="pill-btn" type="button" title="Toggle dark and light theme" aria-label="Toggle theme"></button>
@@ -61,7 +66,8 @@
       <button id="drwRefresh" class="drawer-item" type="button">Refresh Now</button>
       <button id="drwFlip" class="drawer-item" type="button">Flip Orientation</button>
       <button id="drwTheme" class="drawer-item" type="button">Toggle Theme</button>
-      <button id="drwAbout" class="drawer-item" type="button">Information</button>
+      <button id="drwAbout" class="drawer-item" type="button">About</button>
+      <button id="drwLocations" class="drawer-item" type="button">Locations</button>
       <button id="drwSettings" class="drawer-item" type="button">Settings</button>
       <button id="drwPowerwall" class="drawer-item" type="button">Powerwall &amp; EV</button>
     </aside>
@@ -93,6 +99,7 @@
                 <span id="heroHazardBadge" class="hazard-pill hidden"></span>
               </div>
               <div id="heroSubtitle" class="hero-subtitle">Current Location</div>
+              <span id="heroAqiBadge" class="aqi-pill hidden"></span>
             </div>
             <div class="hero-right">
               <span id="heroIcon" class="hero-icon"></span>
@@ -151,59 +158,39 @@
 
         <div class="pw-grid" id="pwGrid">
           <div class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span class="label-solar">SOLAR</span><span class="tile-ico label-solar" data-ico="sun"></span></div>
-              <span id="pwSolarSub" class="pw-tile-sub">Idle</span>
-            </div>
+            <div class="pw-tile-top"><span class="pw-tile-title"><span class="label-solar">SOLAR</span><span id="pwSolarSub" class="pw-tile-sub">Idle</span></span><span class="tile-ico label-solar" data-ico="sun"></span></div>
             <div class="pw-tile-bottom">
               <span class="pw-tile-val"><span id="pwSolarVal">0.00</span><small>kW</small></span>
             </div>
           </div>
           <div class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span class="label-battery">BATTERY</span><span class="tile-ico label-battery" data-ico="bolt"></span></div>
-              <span id="pwBatterySub" class="pw-tile-sub">Standby</span>
-            </div>
+            <div class="pw-tile-top"><span class="pw-tile-title"><span class="label-battery">BATTERY</span><span id="pwBatterySub" class="pw-tile-sub">Standby</span></span><span class="tile-ico label-battery" data-ico="bolt"></span></div>
             <div class="pw-tile-bottom">
               <span class="pw-tile-val"><span id="pwBatteryVal">0.00</span><small>kW</small></span>
             </div>
           </div>
           <div class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span class="label-house">HOUSE</span><span class="tile-ico label-house" data-ico="home"></span></div>
-              <span class="pw-tile-sub">Pulling</span>
-            </div>
+            <div class="pw-tile-top"><span class="pw-tile-title"><span class="label-house">HOUSE</span><span class="pw-tile-sub">Pulling</span></span><span class="tile-ico label-house" data-ico="home"></span></div>
             <div class="pw-tile-bottom">
               <span class="pw-tile-val"><span id="pwHouseVal">0.00</span><small>kW</small></span>
             </div>
           </div>
           <div class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span class="label-grid">GRID</span><span class="tile-ico label-grid" data-ico="grid"></span></div>
-              <span id="pwGridSub" class="pw-tile-sub">Balanced</span>
-            </div>
+            <div class="pw-tile-top"><span class="pw-tile-title"><span class="label-grid">GRID</span><span id="pwGridSub" class="pw-tile-sub">Balanced</span></span><span class="tile-ico label-grid" data-ico="grid"></span></div>
             <div class="pw-tile-bottom">
               <span class="pw-tile-val"><span id="pwGridVal">0.00</span><small>kW</small></span>
             </div>
           </div>
           <div id="pwCarTile" class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span id="pwCarLabel" class="label-ev">CAR</span><span id="pwCarIcon" class="tile-ico label-ev" data-ico="ev"></span></div>
-              <span id="pwCarSub" class="pw-tile-sub">Unplugged</span>
-            </div>
+            <div class="pw-tile-top"><span class="pw-tile-title"><span id="pwCarLabel" class="label-ev">CAR</span><span id="pwCarSub" class="pw-tile-sub">Unplugged</span></span><span id="pwCarIcon" class="tile-ico label-ev" data-ico="ev"></span></div>
             <div class="pw-tile-bottom">
               <span class="pw-tile-val"><span id="pwCarVal">0.00</span><small>kW</small></span>
             </div>
           </div>
           <div id="pwSelfTile" class="surface-card pw-tile">
-            <div class="pw-tile-head">
-              <div class="pw-tile-top"><span class="label-battery">SELF</span><span class="tile-ico label-battery" data-ico="shield"></span></div>
-              <div class="self-mini-wrap">
-                <div class="self-bar-track"><div id="pwSelfBar" class="self-bar-fill"></div></div>
-                <div id="pwElecMeta" class="pw-elec-meta">Simulated</div>
-              </div>
-            </div>
-            <div class="pw-tile-bottom">
+            <div class="pw-tile-top"><span class="pw-tile-title"><span class="label-battery">SELF</span><span id="pwElecMeta" class="pw-elec-meta">Simulated</span></span><span class="tile-ico label-battery" data-ico="shield"></span></div>
+            <div class="pw-tile-bottom self-row">
+              <div class="self-bar-track"><div id="pwSelfBar" class="self-bar-fill"></div></div>
               <span class="pw-tile-val label-battery"><span id="pwSelfPowered">0%</span></span>
             </div>
           </div>
@@ -233,15 +220,30 @@
             <input id="citySearchInput" type="text" placeholder="Type city name (e.g. Seattle, London, Zurich)">
           </div>
           <div id="citySearchResults" class="search-results"></div>
-          <p class="helper-text">Drag any tile to reorder your display. Tap X to remove a custom city.</p>
+          <label class="toggle-row surface-subcard">
+            <input id="hideCurrentToggle" type="checkbox">
+            <span>Remove Current Location (unlocks 1 extra custom city slot, 5 custom cities total)</span>
+          </label>
+          <p class="helper-text">Current Location stays pinned on top when enabled. Drag custom city tiles to reorder or tap X to remove.</p>
           <div id="settingsLocationsList" class="settings-loc-list"></div>
         </div>
 
         <!-- Display & Feeds Tab (Middle) -->
         <div id="tab-display" class="tab-panel">
+          <div class="surface-subcard">
+            <div class="field-row" style="align-items:center;justify-content:space-between;">
+              <label for="fontScaleRange" style="font-size:12px;font-weight:800;color:var(--text);">Text Scaling (100% to 200%)</label>
+              <strong id="fontScaleVal" style="color:var(--accent);font-size:12px;">100%</strong>
+            </div>
+            <input id="fontScaleRange" type="range" min="100" max="200" step="25" value="100" style="width:100%;">
+            <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text-muted);font-weight:700;">
+              <span>100%</span><span>125%</span><span>150%</span><span>175%</span><span>200%</span>
+            </div>
+          </div>
+
           <div class="field-row">
             <div class="field-group">
-              <label for="refreshSelect">Auto-Refresh Interval (Weather, Hazards &amp; Powerwall)</label>
+              <label for="refreshSelect">Auto-Refresh Interval (Powerwall; weather &amp; hazards at most every 10 minutes)</label>
               <select id="refreshSelect">
                 <option value="60000">1 minute</option>
                 <option value="300000">5 minutes</option>
@@ -295,8 +297,13 @@
           </div>
 
           <label class="toggle-row">
+            <input id="use24HourToggle" type="checkbox">
+            <span>Use 24-Hour Clock (e.g. 18:30, Sunrise 07:18, Sunset 16:53)</span>
+          </label>
+
+          <label class="toggle-row">
             <input id="fullScreenToggle" type="checkbox">
-            <span>Full Screen Mode (hide top bar, move clock above weather, tuck buttons in drawer)</span>
+            <span>Full Screen Mode (hide top bar, Edit/Setup buttons, move clock above weather)</span>
           </label>
 
           <div class="field-group">
@@ -310,14 +317,25 @@
           </div>
 
           <label class="toggle-row">
-            <input id="allowIpFallbackToggle" type="checkbox" checked>
-            <span>Allow IP geolocation fallback when browser geolocation is unavailable</span>
+            <input id="approxPrivacyToggle" type="checkbox" checked>
+            <span>Approximate Location Privacy (~1 km neighborhood rounding for weather &amp; AQI queries)</span>
+          </label>
+
+          <label class="toggle-row">
+            <input id="allowIpFallbackToggle" type="checkbox">
+            <span>Allow IP geolocation fallback when browser geolocation is unavailable (off by default; sends your IP to get.geojs.io, cached 6 hours)</span>
           </label>
         </div>
 
         <!-- Powerwall & EV Tab (Last) -->
         <div id="tab-powerwall" class="tab-panel">
-          <p class="helper-text">Settings are saved locally in your browser. Powerwall passwords stay strictly in volatile session memory and are never written to <code>localStorage</code>. Run <code>python3 server/hallstat_server.py</code> for LAN discovery and CORS-free polling.</p>
+          <div class="pw-tab-intro-row">
+            <p class="helper-text">Settings are saved locally in your browser. Powerwall passwords, Tesla email, and the companion API token are never written to <code>localStorage</code>. Run <code>python3 server/hallstat_server.py</code> for LAN discovery and CORS-free polling.</p>
+            <button id="btnPowerwallInfo" class="info-guide-btn" type="button" title="Powerwall 2 and 3 setup instructions" aria-label="Powerwall 2 and 3 setup instructions">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="7.5" r="0.6" fill="currentColor"/></svg>
+              <span>Setup Guide</span>
+            </button>
+          </div>
 
           <div class="surface-subcard">
             <div class="section-label">AUTO-DISCOVER TESLA DEVICES ON LAN</div>
@@ -337,12 +355,16 @@
             <select id="pwModeSelect">
               <option value="demo">Live Demo Simulation</option>
               <option value="proxy">Companion Proxy / pypowerwall (Web &amp; PW3)</option>
-              <option value="gateway">Direct Local Gateway HTTPS (PW2 / PW+)</option>
+              <option value="gateway">Direct Local Gateway HTTPS (advanced: .local hosts with CORS only)</option>
             </select>
           </div>
           <div id="pwProxyFields" class="field-group hidden">
             <label for="pwProxyUrl">Proxy Base URL</label>
             <input id="pwProxyUrl" type="text" placeholder="http://127.0.0.1:8787 or http://192.168.0.20:8675">
+          </div>
+          <div class="field-group">
+            <label for="companionTokenInput">Companion API Token (only when the server runs with a LAN --bind; kept for this tab only)</label>
+            <input id="companionTokenInput" type="password" autocomplete="off" placeholder="Printed by hallstat_server.py or set via HALLSTAT_TOKEN">
           </div>
           <div id="pwGatewayFields" class="gateway-fields hidden">
             <div class="field-row">
@@ -351,7 +373,7 @@
                 <input id="pwGatewayHost" type="text" placeholder="192.168.0.55">
               </div>
               <div class="field-group">
-                <label for="pwGatewayEmail">Tesla Email (Optional)</label>
+                <label for="pwGatewayEmail">Tesla Email (Optional, session only)</label>
                 <input id="pwGatewayEmail" type="email" placeholder="owner@example.com">
               </div>
             </div>
@@ -375,6 +397,7 @@
           <div class="btn-row">
             <button id="btnSavePowerwall" class="primary-btn" type="button">Save &amp; Apply</button>
             <button id="btnTestPowerwall" class="secondary-btn" type="button">Test Connection</button>
+            <button id="btnClearPowerwall" class="secondary-btn" type="button" style="color:var(--danger);">Clear Credentials</button>
           </div>
           <div id="pwTestMsg" class="test-msg"></div>
         </div>
@@ -396,12 +419,53 @@
     </div>
   </div>
 
-  <!-- Expanded Information Modal -->
+  <!-- Powerwall 2 & 3 Setup Guide Modal -->
+  <div id="powerwallInfoModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div>
+          <h2>Powerwall 2 &amp; 3 Setup Guide</h2>
+          <p class="modal-subtitle">Local Gateway, sticker password, and pypowerwall proxy instructions</p>
+        </div>
+        <button id="btnClosePowerwallInfo" class="pill-btn" type="button" aria-label="Close">X</button>
+      </div>
+      <div class="modal-body">
+        <div class="surface-subcard">
+          <div class="section-label">POWERWALL 2 / BACKUP GATEWAY 2</div>
+          <p class="helper-text"><strong>Mode &amp; IP:</strong> Use <code>python3 server/hallstat_server.py</code> (recommended for browsers) or select Local Gateway HTTPS if using a <code>.local</code> host with CORS.</p>
+          <p class="helper-text"><strong>Where to find the password:</strong> Open the hinged white Backup Gateway 2 door by hand (no tools, no exposed wiring). Read the QR sticker inside the door and enter the last 5 characters of its password (or paste the full sticker password).</p>
+          <p class="helper-text"><strong>Security:</strong> Passwords and emails stay in volatile tab memory only and are never saved to <code>localStorage</code>.</p>
+        </div>
+        <div class="surface-subcard">
+          <div class="section-label">POWERWALL 3 (DIRECT STICKER PASSWORD)</div>
+          <p class="helper-text"><strong>Safety notice:</strong> Do not unscrew the Powerwall 3 front cover yourself. Removing it exposes energized internal hardware.</p>
+          <p class="helper-text"><strong>Where to get the password:</strong> Check your installer handover folder or commissioning PDF for a duplicate peel-off QR sticker (<code>TeslaPW_xxxxxx</code> and its password), or request it from your installer or Tesla Powerwall Support via the Tesla App (<code>Support</code> menu) with your system serial number.</p>
+          <p class="helper-text"><strong>Leader unit &amp; firmware:</strong> If Scan Network finds multiple units, test each IP because only the Leader accepts login. Newer Powerwall 3 firmware can block direct LAN REST reads (<code>HTTP 403</code> or <code>404</code>); if so, use Proxy mode below.</p>
+        </div>
+        <div class="surface-subcard">
+          <div class="section-label">POWERWALL 3 VIA PROXY (RECOMMENDED, NO STICKER)</div>
+          <p class="helper-text"><strong>Install pypowerwall:</strong> Run <code>pypowerwall</code> on an always-on computer or Raspberry Pi (<code>pip install pypowerwall</code>, then <code>pypowerwall setup</code>) using your standard Tesla account login.</p>
+          <p class="helper-text"><strong>Configure Hallstat:</strong> Switch to <strong>Companion Proxy / pypowerwall</strong> mode and enter <code>http://&lt;host-ip&gt;:8675</code> (or <code>http://127.0.0.1:8787</code> for <code>hallstat_server.py</code>; paste the Companion API Token if bound to a LAN address).</p>
+        </div>
+        <div class="surface-subcard">
+          <div class="section-label">WALL CONNECTOR &amp; TROUBLESHOOTING</div>
+          <p class="helper-text"><strong>Gen 3 Wall Connector:</strong> No password is required. Run Scan Network or enter its local IP to display live charging status from <code>/api/1/vitals</code>.</p>
+          <p class="helper-text"><strong>HTTP 401 / 429:</strong> <code>HTTP 401</code> means the password was rejected (use the sticker password, not your Tesla account password) or you targeted a Follower IP. On <code>HTTP 429</code>, wait 60 seconds before retrying.</p>
+        </div>
+        <div class="about-pills">
+          <a href="https://github.com/jasonacox/pypowerwall" target="_blank" rel="noopener noreferrer">pypowerwall Setup</a>
+          <a href="https://www.tesla.com/support/energy/powerwall" target="_blank" rel="noopener noreferrer">Tesla Powerwall Support</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- About Modal -->
   <div id="aboutModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card modal-md">
       <div class="modal-header">
         <div>
-          <h2>Hallstat</h2>
+          <h2>About Hallstat</h2>
           <p class="modal-subtitle">Medusko Weather &amp; Powerwall Kiosk Dashboard</p>
         </div>
         <button id="btnCloseAbout" class="pill-btn" type="button" aria-label="Close">X</button>
@@ -409,19 +473,19 @@
       <div class="modal-body">
         <p class="helper-text">Three-pillar hallway dashboard for multi-location weather forecasts, hazard alerts, air quality, direct Tesla Powerwall telemetry, and Gen 3 Wall Connector EV status. Zero ads, zero tracking, and local-first privacy.</p>
         <div class="about-pills">
-          <a href="https://medusko.github.io/Hallstat/" target="_blank" rel="noopener">Live Web App</a>
-          <a href="https://github.com/medusko/Hallstat" target="_blank" rel="noopener">Source Code</a>
-          <a href="https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
-          <a href="https://github.com/medusko/Hallstat/releases" target="_blank" rel="noopener">Releases</a>
-          <a href="https://github.com/medusko/Hallstat/issues" target="_blank" rel="noopener">Issues</a>
-          <a href="https://medusko.github.io/privacy/#hallstat" target="_blank" rel="noopener">Privacy Policy</a>
-          <a href="https://github.com/sponsors/Zlatty" target="_blank" rel="noopener">Sponsor</a>
+          <a href="https://medusko.github.io/Hallstat/" target="_blank" rel="noopener noreferrer">Live Web App</a>
+          <a href="https://github.com/medusko/Hallstat" target="_blank" rel="noopener noreferrer">Source Code</a>
+          <a href="https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+          <a href="https://github.com/medusko/Hallstat/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/medusko/Hallstat/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+          <a href="https://medusko.github.io/privacy/#hallstat" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+          <a href="https://github.com/sponsors/Zlatty" target="_blank" rel="noopener noreferrer">Sponsor</a>
         </div>
         <div class="about-links">
-          <div><strong>Website:</strong> <a href="https://medusko.com" target="_blank" rel="noopener">medusko.com</a></div>
+          <div><strong>Website:</strong> <a href="https://medusko.com" target="_blank" rel="noopener noreferrer">medusko.com</a></div>
           <div><strong>Support:</strong> <a href="mailto:support@medusko.com">support@medusko.com</a></div>
           <div><strong>Privacy:</strong> <a href="mailto:privacy@medusko.com">privacy@medusko.com</a></div>
-          <div><strong>Social:</strong> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener">@meduskodev</a></div>
+          <div><strong>Social:</strong> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener noreferrer">@meduskodev</a></div>
         </div>
         <p class="version-line">Hallstat Web v1.0.0-beta.3 | Medusko Software</p>
       </div>

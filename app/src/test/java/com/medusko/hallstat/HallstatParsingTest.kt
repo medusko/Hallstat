@@ -1,7 +1,11 @@
 package com.medusko.hallstat
 
+import com.medusko.hallstat.data.HallstatPreferences
 import com.medusko.hallstat.data.PowerwallClient
+import com.medusko.hallstat.data.TeslaLanScanner
 import com.medusko.hallstat.data.WeatherRepository
+import com.medusko.hallstat.model.AqiSeverity
+import com.medusko.hallstat.model.HallstatPrivacy
 import com.medusko.hallstat.model.PowerwallActivityState
 import com.medusko.hallstat.model.PowerwallConnectionMode
 import com.medusko.hallstat.model.RefreshInterval
@@ -139,8 +143,27 @@ class HallstatParsingTest {
         assertEquals(3, parsed.hourlyRestOfDay.size)
         assertEquals("Now", parsed.hourlyRestOfDay.first().timeLabel)
         assertEquals("4 PM", parsed.hourlyRestOfDay[1].timeLabel)
+        assertEquals("16:00", parsed.hourlyRestOfDay[1].formattedTime(true))
         assertEquals("7:21 AM", parsed.sunrise)
-        assertEquals(2, parsed.dailyForecast.size)
+        assertEquals("07:21", parsed.formattedSunrise(true))
+        assertEquals("16:54", parsed.formattedSunset(true))
+        assertEquals(1, parsed.dailyForecast.size)
+        assertEquals("Sun", parsed.dailyForecast.first().dayLabel)
+    }
+
+    @Test
+    fun aqiSeverityAndFontScaleSnap() {
+        assertEquals(AqiSeverity.GOOD, AqiSeverity.fromUsAqi(42))
+        assertEquals(AqiSeverity.MODERATE, AqiSeverity.fromUsAqi(72))
+        assertEquals(AqiSeverity.SENSITIVE, AqiSeverity.fromUsAqi(125))
+        assertEquals(AqiSeverity.UNHEALTHY, AqiSeverity.fromUsAqi(175))
+        assertEquals(AqiSeverity.VERY_UNHEALTHY, AqiSeverity.fromUsAqi(250))
+        assertEquals(AqiSeverity.HAZARDOUS, AqiSeverity.fromUsAqi(350))
+
+        assertEquals(100, HallstatPreferences.snapFontScale(90))
+        assertEquals(125, HallstatPreferences.snapFontScale(124))
+        assertEquals(150, HallstatPreferences.snapFontScale(155))
+        assertEquals(200, HallstatPreferences.snapFontScale(220))
     }
 
     @Test
@@ -163,8 +186,32 @@ class HallstatParsingTest {
         assertTrue(PowerwallClient.isPrivateLanHost("192.168.0.55"))
         assertTrue(PowerwallClient.isPrivateLanHost("10.0.0.12:8675"))
         assertTrue(PowerwallClient.isPrivateLanHost("172.16.4.2"))
+        assertTrue(PowerwallClient.isPrivateLanHost("172.31.255.1"))
+        assertTrue(PowerwallClient.isPrivateLanHost("127.0.0.1:8787"))
+        assertTrue(PowerwallClient.isPrivateLanHost("localhost:8787"))
         assertTrue(PowerwallClient.isPrivateLanHost("powerwall.local"))
         assertFalse(PowerwallClient.isPrivateLanHost("example.com"))
+        assertFalse(PowerwallClient.isPrivateLanHost("10.attacker.com"))
+        assertFalse(PowerwallClient.isPrivateLanHost("192.168.evil.org"))
+        assertFalse(PowerwallClient.isPrivateLanHost("172.16.bad.net"))
+        assertFalse(PowerwallClient.isPrivateLanHost("172.32.0.1"))
+        assertFalse(PowerwallClient.isPrivateLanHost("192.168.0.55@evil.com"))
+        assertFalse(PowerwallClient.isPrivateLanHost("8.8.8.8"))
+    }
+
+    @Test
+    fun privateSubnetValidationAndCoordinateRounding() {
+        assertEquals("192.168.0", TeslaLanScanner.normalizeSubnetPrefix("192.168.0"))
+        assertEquals("10.0.1", TeslaLanScanner.normalizeSubnetPrefix("10.0.1.55"))
+        assertEquals("172.20.5", TeslaLanScanner.normalizeSubnetPrefix("172.20.5.0/24"))
+        assertEquals(null, TeslaLanScanner.normalizeSubnetPrefix("8.8.8"))
+        assertEquals(null, TeslaLanScanner.normalizeSubnetPrefix("1.1.1.0/24"))
+        assertEquals(null, TeslaLanScanner.normalizeSubnetPrefix("172.32.0"))
+
+        assertEquals(37.77, HallstatPrivacy.roundCoord(37.7749, true), 0.0001)
+        assertEquals(-122.42, HallstatPrivacy.roundCoord(-122.4194, true), 0.0001)
+        assertEquals("37.77,-122.42", HallstatPrivacy.gridKey(37.7749, -122.4194, true))
+        assertEquals("37.7749,-122.4194", HallstatPrivacy.gridKey(37.7749, -122.4194, false))
     }
 
     @Test
@@ -197,5 +244,46 @@ class HallstatParsingTest {
         requireNotNull(aqi)
         assertEquals(58, aqi.usAqi)
         assertEquals("Moderate", aqi.categoryLabel)
+    }
+
+    @Test
+    fun parseProxyBaseUrl_enforcesSchemeAndHostRules() {
+        val lan = PowerwallClient.parseProxyBaseUrl("http://192.168.0.20:8675/")
+        requireNotNull(lan)
+        assertEquals("http://192.168.0.20:8675", lan.baseUrl)
+        assertEquals("192.168.0.20:8675", lan.hostPort)
+        assertTrue(lan.isLan)
+        assertFalse(lan.isHttps)
+
+        val bare = PowerwallClient.parseProxyBaseUrl("pw.local:8675")
+        requireNotNull(bare)
+        assertEquals("http://pw.local:8675", bare.baseUrl)
+
+        val remote = PowerwallClient.parseProxyBaseUrl("HTTPS://Proxy.Example.com/pw")
+        requireNotNull(remote)
+        assertTrue(remote.isHttps)
+        assertFalse(remote.isLan)
+        assertEquals("https://proxy.example.com/pw", remote.baseUrl)
+
+        assertEquals(null, PowerwallClient.parseProxyBaseUrl("http://user:pw@192.168.0.20"))
+        assertEquals(null, PowerwallClient.parseProxyBaseUrl("http://192.168.0.20/?x=1"))
+        assertEquals(null, PowerwallClient.parseProxyBaseUrl("ftp://192.168.0.20"))
+        assertEquals(null, PowerwallClient.parseProxyBaseUrl("http://192.168.0.20:99999"))
+        assertEquals(null, PowerwallClient.parseProxyBaseUrl("http://bad host"))
+    }
+
+    @Test
+    fun normalizeKeyHost_bindsPinsAndTokensPerHost() {
+        assertEquals("192.168.0.55", HallstatPreferences.normalizeKeyHost(" https://192.168.0.55:443/ "))
+        assertEquals("192.168.0.20:8675", HallstatPreferences.normalizeKeyHost("http://192.168.0.20:8675/api"))
+        assertEquals("pw.local", HallstatPreferences.normalizeKeyHost("PW.local"))
+    }
+
+    @Test
+    fun sha256Hex_matchesKnownVector() {
+        assertEquals(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            PowerwallClient.sha256Hex("abc".toByteArray())
+        )
     }
 }

@@ -8,6 +8,7 @@ import com.medusko.hallstat.model.AirQualitySnapshot
 import com.medusko.hallstat.model.DailyForecastItem
 import com.medusko.hallstat.model.GeocodedCity
 import com.medusko.hallstat.model.HallstatDefaults
+import com.medusko.hallstat.model.HallstatPrivacy
 import com.medusko.hallstat.model.HazardSeverity
 import com.medusko.hallstat.model.HourlyForecastItem
 import com.medusko.hallstat.model.LocationSlot
@@ -16,10 +17,10 @@ import com.medusko.hallstat.model.WeatherFeedProvider
 import com.medusko.hallstat.model.WeatherHazard
 import com.medusko.hallstat.model.WmoWeatherCodes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -28,50 +29,72 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import java.util.zip.GZIPInputStream
 
 class WeatherRepository(private val context: Context?) {
+
+    private data class GeocodeCacheEntry(val key: String, val result: Pair<String, String>, val timestampMs: Long)
+    private data class IpLocationCacheEntry(val slot: LocationSlot, val approximate: Boolean, val timestampMs: Long)
+
+    @Volatile
+    private var geocodeCache: GeocodeCacheEntry? = null
+
+    /** IP geolocation is cached so the public IP is shared with geojs.io at most once per hour. */
+    @Volatile
+    private var ipLocationCache: IpLocationCacheEntry? = null
 
     @SuppressLint("MissingPermission")
     suspend fun resolveCurrentLocation(
         hasLocationPermission: Boolean,
         allowIpFallback: Boolean,
+        approximatePrivacy: Boolean = true,
         previousFallback: LocationSlot? = null
     ): LocationSlot = withContext(Dispatchers.IO) {
         if (hasLocationPermission && context != null) {
             val loc = getBestLastKnownLocation(context)
             if (loc != null) {
-                val resolved = reverseGeocode(loc.latitude, loc.longitude)
+                val safeLat = HallstatPrivacy.roundCoord(loc.latitude, approximatePrivacy)
+                val safeLon = HallstatPrivacy.roundCoord(loc.longitude, approximatePrivacy)
+                val resolved = reverseGeocode(safeLat, safeLon, approximatePrivacy)
                 return@withContext LocationSlot(
                     id = HallstatDefaults.CURRENT_LOCATION_ID,
                     isCurrentLocation = true,
                     name = resolved.first,
                     region = resolved.second,
-                    latitude = loc.latitude,
-                    longitude = loc.longitude
+                    latitude = safeLat,
+                    longitude = safeLon
                 )
             }
         }
 
         if (allowIpFallback) {
-            // IP geolocation fallback when GPS permission is declined or unavailable
+            // IP geolocation fallback when location permission is declined or unavailable (opt-in)
+            val cachedIp = ipLocationCache
+            if (cachedIp != null && cachedIp.approximate == approximatePrivacy &&
+                System.currentTimeMillis() - cachedIp.timestampMs < IP_LOCATION_CACHE_TTL_MS
+            ) {
+                return@withContext cachedIp.slot
+            }
             try {
                 val json = httpGet("https://get.geojs.io/v1/ip/geo.json")
                 val obj = JSONObject(json)
-                val lat = obj.optString("latitude").toDoubleOrNull()
-                val lon = obj.optString("longitude").toDoubleOrNull()
+                val rawLat = obj.optString("latitude").toDoubleOrNull()
+                val rawLon = obj.optString("longitude").toDoubleOrNull()
                 val city = obj.optString("city", "").ifBlank { "Current Location" }
                 val region = obj.optString("region", "")
                 val countryCode = obj.optString("country_code", "")
                 val regionLabel = listOf(region, countryCode).filter { it.isNotBlank() }.joinToString(", ")
-                if (lat != null && lon != null) {
-                    return@withContext LocationSlot(
+                if (rawLat != null && rawLon != null) {
+                    val slot = LocationSlot(
                         id = HallstatDefaults.CURRENT_LOCATION_ID,
                         isCurrentLocation = true,
                         name = city,
                         region = regionLabel.ifBlank { "IP Location" },
-                        latitude = lat,
-                        longitude = lon
+                        latitude = HallstatPrivacy.roundCoord(rawLat, approximatePrivacy),
+                        longitude = HallstatPrivacy.roundCoord(rawLon, approximatePrivacy)
                     )
+                    ipLocationCache = IpLocationCacheEntry(slot, approximatePrivacy, System.currentTimeMillis())
+                    return@withContext slot
                 }
             } catch (_: Exception) {
             }
@@ -103,14 +126,71 @@ class WeatherRepository(private val context: Context?) {
 
     suspend fun fetchWeather(
         slot: LocationSlot,
-        provider: WeatherFeedProvider
+        provider: WeatherFeedProvider,
+        approximatePrivacy: Boolean = true
     ): LocationWeather = withContext(Dispatchers.IO) {
+        val latStr = HallstatPrivacy.formatCoord(slot.latitude, approximatePrivacy)
+        val lonStr = HallstatPrivacy.formatCoord(slot.longitude, approximatePrivacy)
+        val safeLat = HallstatPrivacy.roundCoord(slot.latitude, approximatePrivacy)
+        val safeLon = HallstatPrivacy.roundCoord(slot.longitude, approximatePrivacy)
+        val inUsBox = safeLat in 18.0..72.0 && safeLon in -172.0..-64.0
         try {
-            val base = when (provider) {
-                WeatherFeedProvider.OPEN_METEO -> fetchOpenMeteo(slot, "Open-Meteo")
-                WeatherFeedProvider.NOAA_NWS -> fetchNoaaEnriched(slot)
+            coroutineScope {
+                val forecastDeferred = async { fetchOpenMeteo(slot.id, latStr, lonStr, "Open-Meteo") }
+                val alertsDeferred = async {
+                    if (inUsBox) {
+                        try {
+                            parseNwsAlertsJson(httpGet("https://api.weather.gov/alerts/active?point=$latStr,$lonStr"))
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                }
+                val aqiDeferred = async {
+                    try {
+                        val aqiUrl = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$latStr&longitude=$lonStr&current=us_aqi,pm2_5,pm10"
+                        parseAirQualityJson(httpGet(aqiUrl))
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                val noaaLabelDeferred = async {
+                    if (provider == WeatherFeedProvider.NOAA_NWS && inUsBox) {
+                        fetchNoaaLabel(latStr, lonStr)
+                    } else {
+                        null
+                    }
+                }
+
+                val base = forecastDeferred.await()
+                val hazards = alertsDeferred.await().toMutableList()
+                val aqi = aqiDeferred.await()
+                val noaaLabel = noaaLabelDeferred.await()
+
+                if (aqi != null && aqi.usAqi > 100 && hazards.none { it.event.contains("Air Quality", ignoreCase = true) }) {
+                    hazards.add(
+                        WeatherHazard(
+                            id = "aqi_${slot.id}",
+                            event = "Air Quality Advisory",
+                            severity = if (aqi.usAqi >= 151) HazardSeverity.SEVERE else HazardSeverity.ADVISORY,
+                            headline = "US AQI ${aqi.usAqi} (${aqi.categoryLabel})",
+                            description = "Current fine particulate level (PM2.5) is ${String.format(Locale.US, "%.1f", aqi.pm25)} ug/m3.",
+                            instruction = "Reduce prolonged or heavy outdoor exertion if sensitive to air pollution.",
+                            expires = "Current reading",
+                            source = "Air Quality Feed"
+                        )
+                    )
+                }
+
+                hazards.addAll(deriveLocalWeatherHazards(slot.id, base, hazards))
+                base.copy(
+                    providerLabel = noaaLabel ?: base.providerLabel,
+                    hazards = hazards,
+                    airQuality = aqi
+                )
             }
-            enrichHazardsAndAqi(slot, base)
         } catch (_: Exception) {
             LocationWeather(
                 locationId = slot.id,
@@ -136,108 +216,55 @@ class WeatherRepository(private val context: Context?) {
         }
     }
 
-    private fun fetchOpenMeteo(slot: LocationSlot, providerLabel: String): LocationWeather {
-        val url = String.format(
-            Locale.US,
-            "https://api.open-meteo.com/v1/forecast" +
-                "?latitude=%.4f&longitude=%.4f" +
-                "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m" +
-                "&hourly=temperature_2m,weather_code,precipitation_probability" +
-                "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max" +
-                "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7",
-            slot.latitude,
-            slot.longitude
-        )
+    private fun fetchOpenMeteo(
+        locationId: String,
+        latStr: String,
+        lonStr: String,
+        providerLabel: String
+    ): LocationWeather {
+        val url = "https://api.open-meteo.com/v1/forecast" +
+            "?latitude=$latStr&longitude=$lonStr" +
+            "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m" +
+            "&hourly=temperature_2m,weather_code,precipitation_probability" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max" +
+            "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8"
         val raw = httpGet(url)
-        return parseOpenMeteoForecast(slot.id, raw, providerLabel)
+        return parseOpenMeteoForecast(locationId, raw, providerLabel)
     }
 
-    private fun enrichHazardsAndAqi(slot: LocationSlot, base: LocationWeather): LocationWeather {
-        val hazards = mutableListOf<WeatherHazard>()
-        val inUsBox = slot.latitude in 18.0..72.0 && slot.longitude in -172.0..-64.0
-        if (inUsBox) {
-            try {
-                val alertsUrl = String.format(
-                    Locale.US,
-                    "https://api.weather.gov/alerts/active?point=%.4f,%.4f",
-                    slot.latitude,
-                    slot.longitude
-                )
-                hazards.addAll(parseNwsAlertsJson(httpGet(alertsUrl)))
-            } catch (_: Exception) {
-            }
-        }
-
-        val aqi = try {
-            val aqiUrl = String.format(
-                Locale.US,
-                "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=%.4f&longitude=%.4f&current=us_aqi,pm2_5,pm10",
-                slot.latitude,
-                slot.longitude
-            )
-            parseAirQualityJson(httpGet(aqiUrl))
+    private fun fetchNoaaLabel(latStr: String, lonStr: String): String? {
+        return try {
+            val pointsUrl = "https://api.weather.gov/points/$latStr,$lonStr"
+            val points = JSONObject(httpGet(pointsUrl))
+            val props = points.optJSONObject("properties") ?: return null
+            val office = props.optString("gridId", "")
+            if (office.isNotBlank()) "NOAA $office" else "NOAA / NWS"
         } catch (_: Exception) {
             null
         }
-
-        if (aqi != null && aqi.usAqi > 100 && hazards.none { it.event.contains("Air Quality", ignoreCase = true) }) {
-            hazards.add(
-                WeatherHazard(
-                    id = "aqi_${slot.id}",
-                    event = "Air Quality Advisory",
-                    severity = if (aqi.usAqi >= 151) HazardSeverity.SEVERE else HazardSeverity.ADVISORY,
-                    headline = "US AQI ${aqi.usAqi} (${aqi.categoryLabel})",
-                    description = "Current fine particulate level (PM2.5) is ${String.format(Locale.US, "%.1f", aqi.pm25)} ug/m3.",
-                    instruction = "Reduce prolonged or heavy outdoor exertion if sensitive to air pollution.",
-                    expires = "Current reading",
-                    source = "Air Quality Feed"
-                )
-            )
-        }
-
-        hazards.addAll(deriveLocalWeatherHazards(slot.id, base, hazards))
-        return base.copy(hazards = hazards, airQuality = aqi)
     }
 
-    private fun fetchNoaaEnriched(slot: LocationSlot): LocationWeather {
-        val base = fetchOpenMeteo(slot, "Open-Meteo (Global)")
-        // NOAA/NWS covers US territories; enrich station label when available
-        val inUsBox = slot.latitude in 18.0..72.0 && slot.longitude in -172.0..-64.0
-        if (!inUsBox) return base
-        return try {
-            val pointsUrl = String.format(Locale.US, "https://api.weather.gov/points/%.4f,%.4f", slot.latitude, slot.longitude)
-            val points = JSONObject(httpGet(pointsUrl))
-            val props = points.optJSONObject("properties") ?: return base
-            val relLoc = props.optJSONObject("relativeLocation")?.optJSONObject("properties")
-            val city = relLoc?.optString("city", "").orEmpty()
-            val office = props.optString("gridId", "")
-            val badge = when {
-                office.isNotBlank() && city.isNotBlank() -> "NOAA $office"
-                office.isNotBlank() -> "NOAA $office"
-                else -> "NOAA / NWS"
-            }
-            base.copy(providerLabel = badge)
-        } catch (_: Exception) {
-            base
+    private fun reverseGeocode(lat: Double, lon: Double, approximatePrivacy: Boolean): Pair<String, String> {
+        val key = HallstatPrivacy.gridKey(lat, lon, approximatePrivacy)
+        val now = System.currentTimeMillis()
+        val cached = geocodeCache
+        if (cached != null && cached.key == key && (now - cached.timestampMs) < GEOCODE_CACHE_TTL_MS) {
+            return cached.result
         }
-    }
-
-    private fun reverseGeocode(lat: Double, lon: Double): Pair<String, String> {
+        val latStr = HallstatPrivacy.formatCoord(lat, approximatePrivacy)
+        val lonStr = HallstatPrivacy.formatCoord(lon, approximatePrivacy)
         return try {
-            val url = String.format(
-                Locale.US,
-                "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=%.4f&longitude=%.4f&localityLanguage=en",
-                lat,
-                lon
-            )
+            val url = "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=$latStr&longitude=$lonStr&localityLanguage=en"
             val obj = JSONObject(httpGet(url))
             val city = obj.optString("city").ifBlank { obj.optString("locality") }.ifBlank { "Current Location" }
             val state = obj.optString("principalSubdivision", "")
             val country = obj.optString("countryCode", "")
             val region = listOf(state, country).filter { it.isNotBlank() }.joinToString(", ")
-            city to region
+            val result = city to region
+            geocodeCache = GeocodeCacheEntry(key, result, now)
+            result
         } catch (_: Exception) {
-            "Current Location" to String.format(Locale.US, "%.2f, %.2f", lat, lon)
+            "Current Location" to "$latStr, $lonStr"
         }
     }
 
@@ -246,8 +273,8 @@ class WeatherRepository(private val context: Context?) {
         return try {
             val manager = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
             val providers = listOf(
-                LocationManager.GPS_PROVIDER,
                 LocationManager.NETWORK_PROVIDER,
+                "fused",
                 LocationManager.PASSIVE_PROVIDER
             )
             providers.mapNotNull { provider ->
@@ -267,24 +294,40 @@ class WeatherRepository(private val context: Context?) {
             requestMethod = "GET"
             connectTimeout = 8000
             readTimeout = 8000
+            useCaches = false
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("Accept-Encoding", "gzip")
             setRequestProperty("User-Agent", "Hallstat/1.0-beta (https://medusko.com; support@medusko.com)")
         }
+        // The body stream is consumed and closed by readBoundedUtf8. Skipping disconnect() on
+        // success returns the socket to the keep-alive pool, so the ~15 HTTPS requests per weather
+        // refresh reuse a handful of TLS sessions instead of a fresh handshake each.
         return try {
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            if (stream == null) throw IllegalStateException("Empty HTTP response ($code)")
-            val body = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
+            if (rawStream == null) throw IllegalStateException("Empty HTTP response ($code)")
+            val decoded = if (conn.contentEncoding?.contains("gzip", ignoreCase = true) == true) {
+                GZIPInputStream(rawStream)
+            } else {
+                rawStream
+            }
+            val body = PowerwallClient.readBoundedUtf8(decoded, PowerwallClient.MAX_RESPONSE_CHARS)
             if (code !in 200..299) {
                 throw IllegalStateException("HTTP $code from weather service")
             }
             body
-        } finally {
+        } catch (e: Exception) {
             conn.disconnect()
+            throw e
         }
     }
 
     companion object {
+        private const val GEOCODE_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+        private const val IP_LOCATION_CACHE_TTL_MS = 60L * 60L * 1000L
+        private val FMT_ISO_TIME_12: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+        private val FMT_ISO_HOUR_12: DateTimeFormatter = DateTimeFormatter.ofPattern("h a", Locale.US)
+        private val FMT_SHORT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
         fun parseNwsAlertsJson(rawJson: String): List<WeatherHazard> {
             val root = JSONObject(rawJson)
             val features = root.optJSONArray("features") ?: return emptyList()
@@ -525,8 +568,10 @@ class WeatherRepository(private val context: Context?) {
             val todayLow = dailyMin?.optDouble(0, tempF - 5.0) ?: (tempF - 5.0)
             val todayUv = dailyUv?.optDouble(0, 0.0) ?: 0.0
             val todayPrecip = dailyPrecip?.optInt(0, 0) ?: 0
-            val sunrise = formatIsoTime(dailySunrise?.optString(0, "").orEmpty())
-            val sunset = formatIsoTime(dailySunset?.optString(0, "").orEmpty())
+            val sunriseIso = dailySunrise?.optString(0, "").orEmpty()
+            val sunsetIso = dailySunset?.optString(0, "").orEmpty()
+            val sunrise = formatIsoTime(sunriseIso)
+            val sunset = formatIsoTime(sunsetIso)
 
             val hourlyTimes = hourly?.optJSONArray("time")
             val hourlyTemps = hourly?.optJSONArray("temperature_2m")
@@ -558,7 +603,8 @@ class WeatherRepository(private val context: Context?) {
                             weatherCode = code,
                             condition = WmoWeatherCodes.shortLabelFor(code),
                             precipProbPercent = hourlyPrecip?.optInt(i, 0) ?: 0,
-                            isNow = isNow
+                            isNow = isNow,
+                            isoTimestamp = iso
                         )
                     )
                 }
@@ -567,14 +613,14 @@ class WeatherRepository(private val context: Context?) {
             val currentPrecip = hourlyItems.firstOrNull()?.precipProbPercent ?: todayPrecip
 
             val dailyItems = mutableListOf<DailyForecastItem>()
-            if (dailyTimes != null && dailyTimes.length() > 0) {
-                val count = minOf(dailyTimes.length(), 6)
-                for (i in 0 until count) {
+            if (dailyTimes != null && dailyTimes.length() > 1) {
+                val count = minOf(dailyTimes.length(), 7)
+                for (i in 1 until count) {
                     val dateStr = dailyTimes.optString(i, "")
                     val code = dailyCodes?.optInt(i, weatherCode) ?: weatherCode
                     dailyItems.add(
                         DailyForecastItem(
-                            dayLabel = if (i == 0) "Today" else formatDayName(dateStr),
+                            dayLabel = formatDayName(dateStr),
                             dateLabel = formatShortDate(dateStr),
                             weatherCode = code,
                             condition = WmoWeatherCodes.shortLabelFor(code),
@@ -605,15 +651,16 @@ class WeatherRepository(private val context: Context?) {
                 updatedEpochMs = nowEpochMs,
                 hourlyRestOfDay = hourlyItems,
                 dailyForecast = dailyItems,
-                isError = false
+                isError = false,
+                sunriseIso = sunriseIso,
+                sunsetIso = sunsetIso
             )
         }
 
         private fun formatIsoTime(iso: String): String {
             if (iso.isBlank()) return "--"
             return try {
-                val dt = LocalDateTime.parse(iso)
-                dt.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+                LocalDateTime.parse(iso).format(FMT_ISO_TIME_12)
             } catch (_: Exception) {
                 iso.substringAfter("T", iso).take(5)
             }
@@ -622,8 +669,7 @@ class WeatherRepository(private val context: Context?) {
         private fun formatIsoHour(iso: String): String {
             if (iso.isBlank()) return "--"
             return try {
-                val dt = LocalDateTime.parse(iso)
-                dt.format(DateTimeFormatter.ofPattern("h a", Locale.US))
+                LocalDateTime.parse(iso).format(FMT_ISO_HOUR_12)
             } catch (_: Exception) {
                 iso.substringAfter("T", iso).take(5)
             }
@@ -640,8 +686,7 @@ class WeatherRepository(private val context: Context?) {
 
         private fun formatShortDate(dateStr: String): String {
             return try {
-                val d = LocalDate.parse(dateStr)
-                d.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))
+                LocalDate.parse(dateStr).format(FMT_SHORT_DATE)
             } catch (_: Exception) {
                 dateStr
             }

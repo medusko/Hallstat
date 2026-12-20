@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -35,15 +36,19 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +58,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,6 +70,7 @@ import androidx.compose.ui.zIndex
 import com.medusko.hallstat.BuildConfig
 import com.medusko.hallstat.model.DiscoveredTeslaDevice
 import com.medusko.hallstat.model.GeocodedCity
+import com.medusko.hallstat.model.HallstatDefaults
 import com.medusko.hallstat.model.HazardSeverity
 import com.medusko.hallstat.model.LocationSlot
 import com.medusko.hallstat.model.LocationWeather
@@ -80,6 +88,7 @@ import com.medusko.hallstat.ui.theme.AlertRed
 import com.medusko.hallstat.ui.theme.BatteryEmerald
 import com.medusko.hallstat.ui.theme.SolarAmber
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -103,11 +112,17 @@ fun HallstatSettingsDialog(
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetPortraitMode: (Boolean) -> Unit,
     onSetFullScreenMode: (Boolean) -> Unit,
+    onSetUse24HourTime: (Boolean) -> Unit,
+    onSetHideCurrentLocation: (Boolean) -> Unit,
+    onSetFontScalePercent: (Int) -> Unit,
     onSetIdleReturnSeconds: (Int) -> Unit,
-    onSetAllowIpFallback: (Boolean) -> Unit
+    onSetAllowIpFallback: (Boolean) -> Unit,
+    onSetApproximateLocationPrivacy: (Boolean) -> Unit,
+    onClearCredentials: () -> Unit
 ) {
     // Tab order: 0 = Locations, 1 = Display & Feeds (middle), 2 = Powerwall & EV (last)
     var activeTab by remember(state.settingsInitialTab) { mutableIntStateOf(state.settingsInitialTab) }
+    var showPowerwallHelp by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var isDraggingLocation by remember { mutableStateOf(false) }
 
@@ -116,6 +131,7 @@ fun HallstatSettingsDialog(
     var pwEmail by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.gatewayEmail) }
     var pwPassword by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.gatewayPassword) }
     var pwProxyUrl by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.proxyBaseUrl) }
+    var pwCompanionToken by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.companionApiToken) }
     var showWallCharger by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.showWallCharger) }
     var wallConnectorHost by remember(state.powerwallConfig) { mutableStateOf(state.powerwallConfig.wallConnectorHost) }
     var subnetPrefix by remember(defaultSubnetPrefix) { mutableStateOf(defaultSubnetPrefix) }
@@ -200,9 +216,11 @@ fun HallstatSettingsDialog(
                     when (activeTab) {
                         0 -> LocationsSettingsTab(
                             locations = state.locations,
+                            hideCurrentLocation = state.hideCurrentLocation,
                             searchQuery = searchQuery,
                             isSearching = state.isSearchingCities,
                             results = state.citySearchResults,
+                            onSetHideCurrentLocation = onSetHideCurrentLocation,
                             onMoveLocation = onMoveLocation,
                             onDraggingChanged = { isDraggingLocation = it },
                             onRemoveLocation = onRemoveLocation,
@@ -218,6 +236,70 @@ fun HallstatSettingsDialog(
                         )
 
                         1 -> {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Text Scaling",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Adjust dashboard font size from 100% to 200% in 25% steps",
+                                                fontSize = 9.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = "${state.fontScalePercent}%",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Slider(
+                                        value = state.fontScalePercent.toFloat(),
+                                        onValueChange = { raw ->
+                                            val snapped = ((raw / 25f).roundToInt() * 25).coerceIn(100, 200)
+                                            onSetFontScalePercent(snapped)
+                                        },
+                                        valueRange = 100f..200f,
+                                        steps = 3,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        listOf(100, 125, 150, 175, 200).forEach { pct ->
+                                            SelectableChip("$pct%", state.fontScalePercent == pct) {
+                                                onSetFontScalePercent(pct)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             Text(
                                 text = "Auto-Refresh Interval (Weather, Hazards & Powerwall)",
                                 fontSize = 11.5.sp,
@@ -288,7 +370,7 @@ fun HallstatSettingsDialog(
                             }
 
                             Text(
-                                text = "Display Mode, Orientation, Theme & Units",
+                                text = "Display Mode, Orientation, Clock, Theme & Units",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -302,6 +384,8 @@ fun HallstatSettingsDialog(
                                 }
                                 SelectableChip("Landscape", !state.isPortraitMode) { onSetPortraitMode(false) }
                                 SelectableChip("Portrait", state.isPortraitMode) { onSetPortraitMode(true) }
+                                SelectableChip("12-Hour", !state.use24HourTime) { onSetUse24HourTime(false) }
+                                SelectableChip("24-Hour", state.use24HourTime) { onSetUse24HourTime(true) }
                                 TempUnit.entries.forEach { unit ->
                                     SelectableChip(unit.symbol, state.tempUnit == unit) { onSetTempUnit(unit) }
                                 }
@@ -338,13 +422,39 @@ fun HallstatSettingsDialog(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
+                                        text = "Approximate Location Privacy (~1 km)",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Rounds outgoing weather and AQI coordinates to ~1.1 km neighborhood precision so your exact home GPS address is never sent.",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = state.approximateLocationPrivacy,
+                                    onCheckedChange = onSetApproximateLocationPrivacy
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
                                         text = "Allow IP Geolocation Fallback",
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Used when GPS permission is unavailable. Disable for strict device-only location.",
+                                        text = "Off by default. When location permission is unavailable, sends your public IP to get.geojs.io (cached 1 hour) to estimate your city.",
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -357,11 +467,43 @@ fun HallstatSettingsDialog(
                         }
 
                         2 -> {
-                            Text(
-                                text = "Configure Tesla Powerwall and Gen 3 Wall Connector endpoints. Credentials stay encrypted on this device inside Android Keystore.",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Configure Tesla Powerwall and Gen 3 Wall Connector endpoints. Credentials stay encrypted on this device inside Android Keystore.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                    modifier = Modifier.clickable { showPowerwallHelp = true }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Info,
+                                            contentDescription = "Powerwall 2 and 3 setup instructions",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Setup Guide",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
 
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -466,6 +608,11 @@ fun HallstatSettingsDialog(
                                     onValueChange = { pwPassword = it },
                                     label = { Text("Gateway Customer Password (last 5 of sticker)", fontSize = 11.sp) },
                                     visualTransformation = PasswordVisualTransformation(),
+                                    // Password keyboard type keeps the IME from learning or suggesting the secret
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        autoCorrectEnabled = false
+                                    ),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -474,6 +621,21 @@ fun HallstatSettingsDialog(
                                     value = pwProxyUrl,
                                     onValueChange = { pwProxyUrl = it },
                                     label = { Text("Proxy Base URL (e.g. http://192.168.0.20:8675 or :8787)", fontSize = 11.sp) },
+                                    supportingText = { Text("http:// is LAN-only. Remote proxies must use https://.", fontSize = 10.sp) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = pwCompanionToken,
+                                    onValueChange = { pwCompanionToken = it },
+                                    label = { Text("Companion API Token (optional)", fontSize = 11.sp) },
+                                    supportingText = { Text("Required when hallstat_server.py is bound to a LAN address.", fontSize = 10.sp) },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        autoCorrectEnabled = false
+                                    ),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -530,12 +692,13 @@ fun HallstatSettingsDialog(
                                 gatewayEmail = pwEmail,
                                 gatewayPassword = pwPassword,
                                 proxyBaseUrl = pwProxyUrl,
+                                companionApiToken = pwCompanionToken.trim(),
                                 showWallCharger = showWallCharger,
                                 wallConnectorHost = wallConnectorHost
                             )
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
                                     onClick = { onSavePowerwall(draftConfig) },
@@ -554,6 +717,17 @@ fun HallstatSettingsDialog(
                                     }
                                     Text("Test Connection", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
+                                OutlinedButton(
+                                    onClick = {
+                                        pwPassword = ""
+                                        pwCompanionToken = ""
+                                        pwMode = PowerwallConnectionMode.DEMO
+                                        onClearCredentials()
+                                    },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Clear Credentials", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AlertRed)
+                                }
                             }
                             state.powerwallTestMessage?.let { msg ->
                                 Text(
@@ -569,14 +743,170 @@ fun HallstatSettingsDialog(
             }
         }
     }
+
+    if (showPowerwallHelp) {
+        PowerwallSetupInstructionsDialog(
+            isPortrait = isPortrait,
+            onDismiss = { showPowerwallHelp = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PowerwallSetupInstructionsDialog(
+    isPortrait: Boolean,
+    onDismiss: () -> Unit
+) {
+    val uriHandler = LocalUriHandler.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(if (isPortrait) 0.94f else 0.80f)
+                .fillMaxHeight(if (isPortrait) 0.82f else 0.86f),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Powerwall 2 & 3 Setup Guide",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Local Gateway, sticker password, and pypowerwall proxy instructions",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SetupGuideCard(
+                        title = "POWERWALL 2 / BACKUP GATEWAY 2",
+                        bullets = listOf(
+                            "Mode & IP" to "Select Local Gateway HTTPS (PW2/+). Tap Scan Network or enter your Gateway IP.",
+                            "Where to find the password" to "Open the hinged white Backup Gateway 2 door by hand (no tools, no exposed wiring). Read the QR sticker on the inside of the door and enter the last 5 characters of its password (or paste the full sticker password).",
+                            "First connection security" to "Hallstat pins the Gateway TLS certificate fingerprint on first connect (TOFU) and stores your password in hardware-backed Android Keystore."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "POWERWALL 3 (DIRECT STICKER PASSWORD)",
+                        bullets = listOf(
+                            "Safety notice" to "Do not unscrew the Powerwall 3 front cover yourself. Removing it exposes energized internal hardware.",
+                            "Where to get the password" to "Check your installer handover folder or commissioning PDF for a duplicate peel-off QR sticker (TeslaPW_xxxxxx and its password), or request it from your installer or Tesla Powerwall Support via the Tesla App (Support menu) with your system serial number.",
+                            "Leader unit & firmware" to "If Scan Network finds multiple units, test each IP because only the Leader accepts login. Newer Powerwall 3 firmware can block direct LAN REST reads (HTTP 403 or 404); if so, use Proxy mode below."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "POWERWALL 3 VIA PROXY (RECOMMENDED, NO STICKER)",
+                        bullets = listOf(
+                            "Install pypowerwall" to "Run pypowerwall on an always-on computer or Raspberry Pi on your home network: pip install pypowerwall, then pypowerwall setup using your Tesla account login.",
+                            "Configure Hallstat" to "Switch to pypowerwall / Proxy (PW3) mode and enter http://<host-ip>:8675 (LAN-only http://; use https:// for remote proxies).",
+                            "Companion server token" to "If using hallstat_server.py bound to a LAN address, paste the Companion API Token printed at startup (or set via HALLSTAT_TOKEN)."
+                        )
+                    )
+                    SetupGuideCard(
+                        title = "WALL CONNECTOR & TROUBLESHOOTING",
+                        bullets = listOf(
+                            "Gen 3 Wall Connector" to "No password is required. Tap Scan Network or enter its local IP to display live charging status from /api/1/vitals.",
+                            "HTTP 401 / HTTP 429" to "HTTP 401 means the password was rejected (use the sticker password, not your Tesla account password) or you targeted a Follower IP. On HTTP 429, wait 60 seconds before retrying.",
+                            "TLS certificate changed" to "If you replace your Gateway or reset its certificate, tap Clear Credentials in Powerwall & EV and reconnect."
+                        )
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ResourceLinkPill("pypowerwall Setup") {
+                            uriHandler.openUri("https://github.com/jasonacox/pypowerwall")
+                        }
+                        ResourceLinkPill("Tesla Powerwall Support") {
+                            uriHandler.openUri("https://www.tesla.com/support/energy/powerwall")
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupGuideCard(
+    title: String,
+    bullets: List<Pair<String, String>>
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            bullets.forEach { (heading, body) ->
+                InfoBullet(heading, body)
+            }
+        }
+    }
 }
 
 @Composable
 private fun LocationsSettingsTab(
     locations: List<LocationSlot>,
+    hideCurrentLocation: Boolean,
     searchQuery: String,
     isSearching: Boolean,
     results: List<GeocodedCity>,
+    onSetHideCurrentLocation: (Boolean) -> Unit,
     onMoveLocation: (Int, Int) -> Unit,
     onDraggingChanged: (Boolean) -> Unit,
     onRemoveLocation: (String) -> Unit,
@@ -586,12 +916,25 @@ private fun LocationsSettingsTab(
     var draggingId by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var rowHeightPx by remember { mutableIntStateOf(66) }
+    val latestLocations by rememberUpdatedState(locations)
+    val latestRowHeight by rememberUpdatedState(rowHeightPx)
+    val spacingPx = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.toPx() }
+    val canAddMore = locations.size < HallstatDefaults.MAX_VISIBLE_SLOTS
 
     // City search bar at the TOP of Locations settings
     OutlinedTextField(
         value = searchQuery,
         onValueChange = onSearchChange,
-        label = { Text("Add a city (search Open-Meteo)", fontSize = 11.sp) },
+        label = {
+            Text(
+                text = if (canAddMore) {
+                    "Add a city (${locations.size}/${HallstatDefaults.MAX_VISIBLE_SLOTS} slots used)"
+                } else {
+                    "All ${HallstatDefaults.MAX_VISIBLE_SLOTS} slots used (remove a city to add)"
+                },
+                fontSize = 11.sp
+            )
+        },
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = {
             if (isSearching) {
@@ -599,7 +942,7 @@ private fun LocationsSettingsTab(
             }
         },
         singleLine = true,
-        enabled = locations.size < 8,
+        enabled = canAddMore,
         modifier = Modifier.fillMaxWidth()
     )
 
@@ -657,43 +1000,86 @@ private fun LocationsSettingsTab(
         }
     }
 
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    text = "Remove Current Location",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Hides automatic GPS/IP location and adds 1 extra custom city slot (${HallstatDefaults.MAX_VISIBLE_SLOTS} custom cities total).",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = hideCurrentLocation,
+                onCheckedChange = onSetHideCurrentLocation
+            )
+        }
+    }
+
     Text(
-        text = "Tap and drag any tile to reorder your display. Tap X to remove a custom city.",
+        text = if (hideCurrentLocation) {
+            "Drag any city tile to reorder. Tap X to remove a city."
+        } else {
+            "Current Location stays pinned on top. Drag custom city tiles to reorder, or tap X to remove."
+        },
         fontSize = 10.5.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         locations.forEach { slot ->
-            val isDragging = draggingId == slot.id
+            key(slot.id) {
+                val isDragging = draggingId == slot.id
 
-            val handleDrag: (Float) -> Unit = { delta ->
-                dragOffsetY += delta
-                val step = (rowHeightPx + 12).coerceAtLeast(48)
-                val activeIndex = locations.indexOfFirst { it.id == slot.id }
-                if (activeIndex >= 0) {
-                    if (dragOffsetY > step * 0.55f && activeIndex < locations.lastIndex) {
-                        onMoveLocation(activeIndex, activeIndex + 1)
-                        dragOffsetY -= step
-                    } else if (dragOffsetY < -step * 0.55f && activeIndex > 0) {
-                        onMoveLocation(activeIndex, activeIndex - 1)
-                        dragOffsetY += step
+                DisposableEffect(slot.id) {
+                    onDispose {
+                        if (draggingId == slot.id) {
+                            draggingId = null
+                            dragOffsetY = 0f
+                            onDraggingChanged(false)
+                        }
                     }
                 }
-            }
 
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .zIndex(if (isDragging) 12f else 0f)
-                    .onSizeChanged { if (it.height > 20) rowHeightPx = it.height }
-                    .graphicsLayer {
-                        translationY = if (isDragging) dragOffsetY else 0f
-                        shadowElevation = if (isDragging) 14f else 0f
-                        scaleX = if (isDragging) 1.02f else 1f
-                        scaleY = if (isDragging) 1.02f else 1f
+                val handleDrag: (Float) -> Unit = { delta ->
+                    val listNow = latestLocations
+                    val minIdx = if (listNow.firstOrNull()?.isCurrentLocation == true) 1 else 0
+                    val activeIndex = listNow.indexOfFirst { it.id == slot.id }
+                    if (!slot.isCurrentLocation && activeIndex >= minIdx) {
+                        val step = (latestRowHeight + spacingPx).coerceAtLeast(48f)
+                        var nextOffset = dragOffsetY + delta
+                        if (activeIndex <= minIdx && nextOffset < 0f) nextOffset = 0f
+                        if (activeIndex >= listNow.lastIndex && nextOffset > 0f) nextOffset = 0f
+                        if (nextOffset > step * 0.55f && activeIndex < listNow.lastIndex) {
+                            onMoveLocation(activeIndex, activeIndex + 1)
+                            nextOffset -= step
+                        } else if (nextOffset < -step * 0.55f && activeIndex > minIdx) {
+                            onMoveLocation(activeIndex, activeIndex - 1)
+                            nextOffset += step
+                        }
+                        dragOffsetY = nextOffset
                     }
-                    .pointerInput(slot.id, locations.size) {
+                }
+
+                val dragModifier = if (!slot.isCurrentLocation) {
+                    Modifier.pointerInput(slot.id) {
                         detectDragGestures(
                             onDragStart = {
                                 draggingId = slot.id
@@ -715,63 +1101,83 @@ private fun LocationsSettingsTab(
                                 handleDrag(amount.y)
                             }
                         )
-                    },
-                shape = RoundedCornerShape(10.dp),
-                color = if (isDragging) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    }
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                },
-                border = BorderStroke(
-                    if (isDragging) 1.5.dp else 1.dp,
-                    if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                )
-            ) {
-                Row(
+                    Modifier
+                }
+
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 8.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DragIndicator,
-                        contentDescription = "Drag tile to reorder",
-                        tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        .zIndex(if (isDragging) 12f else 0f)
+                        .onSizeChanged { if (it.height > 20) rowHeightPx = it.height }
+                        .graphicsLayer {
+                            translationY = if (isDragging) dragOffsetY else 0f
+                            shadowElevation = if (isDragging) 14f else 0f
+                            scaleX = if (isDragging) 1.02f else 1f
+                            scaleY = if (isDragging) 1.02f else 1f
+                        }
+                        .then(dragModifier),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isDragging) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                    },
+                    border = BorderStroke(
+                        if (isDragging) 1.5.dp else 1.dp,
+                        if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (slot.isCurrentLocation) "${slot.name} (Current)" else slot.name,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (slot.isCurrentLocation) "Automatic GPS / IP location" else slot.region,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (!slot.isCurrentLocation) {
-                        IconButton(
-                            onClick = { onRemoveLocation(slot.id) },
-                            modifier = Modifier.size(30.dp)
-                        ) {
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!slot.isCurrentLocation) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Delete ${slot.name}",
-                                tint = AlertRed,
-                                modifier = Modifier.size(17.dp)
+                                imageVector = Icons.Rounded.DragIndicator,
+                                contentDescription = "Drag tile to reorder",
+                                tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (slot.isCurrentLocation) "${slot.name} (Current)" else slot.name,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (slot.isCurrentLocation) "Pinned on top (automatic GPS / IP location)" else slot.region,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (!slot.isCurrentLocation) {
+                            IconButton(
+                                onClick = { onRemoveLocation(slot.id) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Delete ${slot.name}",
+                                    tint = AlertRed,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+
 }
 
 @Composable
@@ -870,17 +1276,13 @@ fun LocationHazardsDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Air Quality Card
+                    // Air Quality Card (6-tier US EPA AirNow color coding)
                     if (aqi != null) {
-                        val aqiColor = when {
-                            aqi.usAqi <= 50 -> BatteryEmerald
-                            aqi.usAqi <= 100 -> SolarAmber
-                            else -> AlertRed
-                        }
+                        val aqiColor = Color(aqi.severity.darkHex)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            color = aqiColor.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, aqiColor.copy(alpha = 0.55f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -976,6 +1378,7 @@ fun LocationHazardsDialog(
             }
         }
     }
+
 }
 
 @Composable
@@ -1111,7 +1514,7 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
                 ) {
                     Column {
                         Text(
-                            text = "Hallstat",
+                            text = "About Hallstat",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.onSurface
@@ -1226,6 +1629,7 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
             }
         }
     }
+
 }
 
 @Composable

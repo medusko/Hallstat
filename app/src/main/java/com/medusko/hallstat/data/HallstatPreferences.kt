@@ -15,6 +15,8 @@ import com.medusko.hallstat.model.WeatherFeedProvider
 import com.medusko.hallstat.model.WeatherMetricToggles
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 class HallstatPreferences(context: Context) {
 
@@ -23,19 +25,54 @@ class HallstatPreferences(context: Context) {
         Context.MODE_PRIVATE
     )
 
-    private val securePrefs: SharedPreferences = try {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            SECURE_PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-    } catch (_: Exception) {
-        context.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+    private val securePrefs: SharedPreferences? = openEncryptedVault(context)
+
+    @Volatile
+    private var volatilePassword: String = ""
+
+    @Volatile
+    private var volatileToken: String = ""
+
+    @Volatile
+    private var volatileTokenHost: String = ""
+
+    @Volatile
+    private var volatileCompanionToken: String = ""
+
+    private val volatileTlsPins = ConcurrentHashMap<String, String>()
+
+    init {
+        // Delete any legacy plaintext fallback file if it ever existed from an older build
+        try {
+            context.deleteSharedPreferences(SECURE_FALLBACK_PREFS_NAME)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun openEncryptedVault(context: Context): SharedPreferences? {
+        fun createOnce(): SharedPreferences {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                context,
+                SECURE_PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+        return try {
+            createOnce()
+        } catch (_: Exception) {
+            try {
+                context.deleteSharedPreferences(SECURE_PREFS_NAME)
+                createOnce()
+            } catch (_: Exception) {
+                // Keep secrets strictly in volatile RAM rather than writing plaintext XML to disk
+                null
+            }
+        }
     }
 
     var themeMode: ThemeMode
@@ -68,6 +105,24 @@ class HallstatPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_FULL_SCREEN_MODE, value).apply()
         }
 
+    var use24HourTime: Boolean
+        get() = prefs.getBoolean(KEY_USE_24_HOUR_TIME, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_USE_24_HOUR_TIME, value).apply()
+        }
+
+    var hideCurrentLocation: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_CURRENT_LOCATION, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_HIDE_CURRENT_LOCATION, value).apply()
+        }
+
+    var fontScalePercent: Int
+        get() = snapFontScale(prefs.getInt(KEY_FONT_SCALE_PERCENT, 100))
+        set(value) {
+            prefs.edit().putInt(KEY_FONT_SCALE_PERCENT, snapFontScale(value)).apply()
+        }
+
     var refreshInterval: RefreshInterval
         get() {
             val raw = prefs.getString(KEY_REFRESH_INTERVAL, RefreshInterval.ONE_MINUTE.name)
@@ -93,9 +148,16 @@ class HallstatPreferences(context: Context) {
         }
 
     var allowIpLocationFallback: Boolean
-        get() = prefs.getBoolean(KEY_ALLOW_IP_FALLBACK, true)
+        // Opt-in: IP geolocation shares the public IP with a third party, so it stays off until enabled
+        get() = prefs.getBoolean(KEY_ALLOW_IP_FALLBACK, false)
         set(value) {
             prefs.edit().putBoolean(KEY_ALLOW_IP_FALLBACK, value).apply()
+        }
+
+    var approximateLocationPrivacy: Boolean
+        get() = prefs.getBoolean(KEY_APPROX_LOCATION_PRIVACY, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_APPROX_LOCATION_PRIVACY, value).apply()
         }
 
     var metricToggles: WeatherMetricToggles
@@ -120,6 +182,7 @@ class HallstatPreferences(context: Context) {
 
     fun loadLocations(): List<LocationSlot> {
         val defaults = HallstatDefaults.defaultLocations
+        val hideCurrent = hideCurrentLocation
         val rawOrdered = prefs.getString(KEY_ORDERED_LOCATIONS, null)
         if (!rawOrdered.isNullOrBlank()) {
             try {
@@ -141,18 +204,40 @@ class HallstatPreferences(context: Context) {
                     )
                 }
                 if (parsed.isNotEmpty()) {
-                    val hasCurrent = parsed.any { it.isCurrentLocation }
-                    return if (hasCurrent) parsed else listOf(defaults.first()) + parsed
+                    return normalizeLocationsList(parsed, hideCurrent, defaults)
                 }
             } catch (_: Exception) {
             }
         }
-        return defaults
+        return normalizeLocationsList(defaults, hideCurrent, defaults)
+    }
+
+    private fun normalizeLocationsList(
+        raw: List<LocationSlot>,
+        hideCurrent: Boolean,
+        defaults: List<LocationSlot>
+    ): List<LocationSlot> {
+        val customs = raw.filterNot { it.isCurrentLocation }
+        return if (hideCurrent) {
+            if (customs.isNotEmpty()) {
+                customs.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
+            } else {
+                defaults.filterNot { it.isCurrentLocation }.take(HallstatDefaults.MAX_VISIBLE_SLOTS)
+            }
+        } else {
+            val current = raw.firstOrNull { it.isCurrentLocation } ?: defaults.first()
+            listOf(current) + customs.take(HallstatDefaults.MAX_VISIBLE_SLOTS - 1)
+        }
     }
 
     fun saveLocationsOrder(locations: List<LocationSlot>) {
+        val sanitized = if (hideCurrentLocation) {
+            locations.filterNot { it.isCurrentLocation }
+        } else {
+            locations
+        }
         val arr = JSONArray()
-        locations.forEach { slot ->
+        sanitized.forEach { slot ->
             arr.put(
                 JSONObject().apply {
                     put("id", slot.id)
@@ -173,12 +258,15 @@ class HallstatPreferences(context: Context) {
             ?: PowerwallConnectionMode.DEMO
         val savedHost = prefs.getString(KEY_PW_HOST, null)
         val savedWallHost = prefs.getString(KEY_WALL_CONNECTOR_HOST, null)
+        val password = securePrefs?.getString(KEY_PW_PASSWORD, "") ?: volatilePassword
+        val companionToken = securePrefs?.getString(KEY_COMPANION_TOKEN, "") ?: volatileCompanionToken
         return PowerwallConfig(
             mode = mode,
             gatewayHost = if (savedHost.isNullOrBlank()) HallstatDefaults.DEFAULT_POWERWALL_HOST else savedHost,
             gatewayEmail = prefs.getString(KEY_PW_EMAIL, "").orEmpty(),
-            gatewayPassword = securePrefs.getString(KEY_PW_PASSWORD, "").orEmpty(),
+            gatewayPassword = password,
             proxyBaseUrl = prefs.getString(KEY_PW_PROXY_URL, "").orEmpty(),
+            companionApiToken = companionToken,
             showWallCharger = prefs.getBoolean(KEY_SHOW_WALL_CHARGER, true),
             wallConnectorHost = if (savedWallHost.isNullOrBlank()) HallstatDefaults.DEFAULT_WALL_CONNECTOR_HOST else savedWallHost
         )
@@ -193,16 +281,102 @@ class HallstatPreferences(context: Context) {
             .putBoolean(KEY_SHOW_WALL_CHARGER, config.showWallCharger)
             .putString(KEY_WALL_CONNECTOR_HOST, config.wallConnectorHost.trim())
             .apply()
-        securePrefs.edit()
-            .putString(KEY_PW_PASSWORD, config.gatewayPassword)
-            .apply()
+        val vault = securePrefs
+        if (vault != null) {
+            vault.edit()
+                .putString(KEY_PW_PASSWORD, config.gatewayPassword)
+                .putString(KEY_COMPANION_TOKEN, config.companionApiToken)
+                .apply()
+        } else {
+            volatilePassword = config.gatewayPassword
+            volatileCompanionToken = config.companionApiToken
+        }
     }
 
-    var cachedGatewayToken: String
-        get() = securePrefs.getString(KEY_PW_TOKEN, "").orEmpty()
-        set(value) {
-            securePrefs.edit().putString(KEY_PW_TOKEN, value).apply()
+    /**
+     * Gateway auth token, bound to the host that issued it. A token minted by one host (for example
+     * while testing a draft IP) is never replayed to a different host.
+     */
+    fun getGatewayToken(host: String): String {
+        val normalized = normalizeKeyHost(host)
+        if (normalized.isEmpty()) return ""
+        val vault = securePrefs
+        return if (vault != null) {
+            val tokenHost = vault.getString(KEY_PW_TOKEN_HOST, "").orEmpty()
+            if (tokenHost == normalized) vault.getString(KEY_PW_TOKEN, "").orEmpty() else ""
+        } else {
+            if (volatileTokenHost == normalized) volatileToken else ""
         }
+    }
+
+    fun setGatewayToken(host: String, token: String) {
+        val normalized = normalizeKeyHost(host)
+        val vault = securePrefs
+        if (vault != null) {
+            if (normalized.isEmpty() || token.isEmpty()) {
+                vault.edit().remove(KEY_PW_TOKEN).remove(KEY_PW_TOKEN_HOST).apply()
+            } else {
+                vault.edit().putString(KEY_PW_TOKEN, token).putString(KEY_PW_TOKEN_HOST, normalized).apply()
+            }
+        } else {
+            volatileToken = token
+            volatileTokenHost = normalized
+        }
+    }
+
+    fun clearGatewayToken() = setGatewayToken("", "")
+
+    /**
+     * Trust-on-first-use TLS certificate pins, keyed per host (or host:port for proxies). A pin is
+     * only ever written when no pin exists for that host, so probing another host can never
+     * silently replace the saved Gateway pin.
+     */
+    fun getTlsPin(host: String): String {
+        val normalized = normalizeKeyHost(host)
+        if (normalized.isEmpty()) return ""
+        val vault = securePrefs ?: return volatileTlsPins[normalized].orEmpty()
+        vault.getString(KEY_TLS_PIN_PREFIX + normalized, null)?.let { return it }
+        // Legacy single-slot pin from earlier builds
+        val legacyHost = vault.getString(KEY_PW_TLS_PIN_HOST, "").orEmpty().lowercase(Locale.US)
+        return if (legacyHost == normalized) vault.getString(KEY_PW_TLS_PIN, "").orEmpty() else ""
+    }
+
+    fun setTlsPin(host: String, sha256Hex: String) {
+        val normalized = normalizeKeyHost(host)
+        if (normalized.isEmpty() || sha256Hex.isEmpty()) return
+        val vault = securePrefs
+        if (vault != null) {
+            vault.edit().putString(KEY_TLS_PIN_PREFIX + normalized, sha256Hex.lowercase(Locale.US)).apply()
+        } else {
+            volatileTlsPins[normalized] = sha256Hex.lowercase(Locale.US)
+        }
+    }
+
+    private fun clearAllTlsPins() {
+        volatileTlsPins.clear()
+        val vault = securePrefs ?: return
+        val editor = vault.edit().remove(KEY_PW_TLS_PIN).remove(KEY_PW_TLS_PIN_HOST)
+        vault.all.keys.filter { it.startsWith(KEY_TLS_PIN_PREFIX) }.forEach { editor.remove(it) }
+        editor.apply()
+    }
+
+    fun clearPowerwallCredentials() {
+        volatilePassword = ""
+        volatileToken = ""
+        volatileTokenHost = ""
+        volatileCompanionToken = ""
+        securePrefs?.edit()
+            ?.remove(KEY_PW_PASSWORD)
+            ?.remove(KEY_COMPANION_TOKEN)
+            ?.remove(KEY_PW_TOKEN)
+            ?.remove(KEY_PW_TOKEN_HOST)
+            ?.apply()
+        clearAllTlsPins()
+        prefs.edit()
+            .putString(KEY_PW_MODE, PowerwallConnectionMode.DEMO.name)
+            .remove(KEY_PW_EMAIL)
+            .apply()
+    }
 
     companion object {
         private const val PREFS_NAME = "hallstat_prefs"
@@ -212,10 +386,14 @@ class HallstatPreferences(context: Context) {
         private const val KEY_TEMP_UNIT = "temp_unit"
         private const val KEY_PORTRAIT_MODE = "portrait_mode"
         private const val KEY_FULL_SCREEN_MODE = "full_screen_mode"
+        private const val KEY_USE_24_HOUR_TIME = "use_24_hour_time"
+        private const val KEY_HIDE_CURRENT_LOCATION = "hide_current_location"
+        private const val KEY_FONT_SCALE_PERCENT = "font_scale_percent"
         private const val KEY_REFRESH_INTERVAL = "refresh_interval"
         private const val KEY_WEATHER_PROVIDER = "weather_provider"
         private const val KEY_IDLE_RETURN_SECONDS = "idle_return_seconds"
         private const val KEY_ALLOW_IP_FALLBACK = "allow_ip_fallback"
+        private const val KEY_APPROX_LOCATION_PRIVACY = "approx_location_privacy"
         private const val KEY_METRIC_SUNRISE = "metric_sunrise"
         private const val KEY_METRIC_FEELS = "metric_feels"
         private const val KEY_METRIC_WIND = "metric_wind"
@@ -229,8 +407,26 @@ class HallstatPreferences(context: Context) {
         private const val KEY_PW_PASSWORD = "pw_password"
         private const val KEY_PW_PROXY_URL = "pw_proxy_url"
         private const val KEY_PW_TOKEN = "pw_token"
+        private const val KEY_PW_TLS_PIN = "pw_tls_pin"
+        private const val KEY_PW_TLS_PIN_HOST = "pw_tls_pin_host"
+        private const val KEY_PW_TOKEN_HOST = "pw_token_host"
+        private const val KEY_COMPANION_TOKEN = "companion_api_token"
+        private const val KEY_TLS_PIN_PREFIX = "tls_pin:"
         private const val KEY_SHOW_WALL_CHARGER = "show_wall_charger"
         private const val KEY_WALL_CONNECTOR_HOST = "wall_connector_host"
         const val DEFAULT_IDLE_RETURN_SECONDS = 60
+
+        /** Pins and tokens are keyed by bare lowercase host, or host:port when a port is given. */
+        fun normalizeKeyHost(raw: String): String = raw.trim()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .substringBefore('/')
+            .removeSuffix(":443")
+            .lowercase(Locale.US)
+
+        fun snapFontScale(percent: Int): Int {
+            val snapped = ((percent + 12) / 25) * 25
+            return snapped.coerceIn(100, 200)
+        }
     }
 }
