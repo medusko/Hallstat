@@ -140,10 +140,7 @@
               <span class="pw-bolt-badge" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>
               </span>
-              <div class="pw-soc-inline">
-                <span id="pwPercent" class="pw-percent">--%</span>
-                <span id="pwReserve" class="pw-reserve">Res 20%</span>
-              </div>
+              <span id="pwPercent" class="pw-percent">--%</span>
             </div>
             <span id="pwGridBadge" class="grid-badge">Grid Connected</span>
           </div>
@@ -154,8 +151,11 @@
           </div>
 
           <div class="pw-activity-row">
-            <span id="pwActivityDot" class="activity-dot"></span>
-            <span id="pwActivityText" class="pw-activity-text">Connecting...</span>
+            <div class="pw-activity-left">
+              <span id="pwActivityDot" class="activity-dot"></span>
+              <span id="pwActivityText" class="pw-activity-text">Connecting...</span>
+            </div>
+            <span id="pwReserve" class="pw-reserve">Res 20%</span>
           </div>
         </div>
 
@@ -296,6 +296,7 @@
                 <option value="dark">Dark Obsidian</option>
                 <option value="black">Pure Black (OLED)</option>
                 <option value="light">Warm Linen Light</option>
+                <option value="system">System (Auto)</option>
               </select>
             </div>
           </div>

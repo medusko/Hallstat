@@ -241,11 +241,13 @@
 
   const SVG = {
     sun: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5" fill="var(--solar)"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
-    partly: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="var(--solar)" stroke-width="1.8"><circle cx="9.5" cy="9" r="3.5" fill="var(--solar)"/><path d="M8 19h9a3.5 3.5 0 0 0 .5-6.95A4.8 4.8 0 0 0 8.5 13 3 3 0 0 0 8 19z" fill="var(--text-muted)" stroke="var(--text-muted)"/></svg>`,
-    cloud: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="var(--text-muted)"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 10.6 3.7 3.7 0 0 0 7 18z"/></svg>`,
-    rain: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--text-muted)"/><path d="M8.5 17l-1 3M12.5 17l-1 3M16.5 17l-1 3" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg>`,
-    snow: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--text-muted)"/><circle cx="9" cy="18" r="1.4" fill="var(--house)"/><circle cx="13" cy="19.5" r="1.4" fill="var(--house)"/><circle cx="16.5" cy="18" r="1.4" fill="var(--house)"/></svg>`,
-    storm: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 13h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 6.8 3.2 3.2 0 0 0 7 13z" fill="var(--text-muted)"/><path d="M13 13l-2.5 4h2l-1 4 3.5-5h-2l1.5-3z" fill="var(--solar)"/></svg>`,
+    partly: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="var(--solar)" stroke-width="1.8"><circle cx="9.2" cy="8.8" r="3.6" fill="var(--solar)"/><path d="M8 19h9a3.5 3.5 0 0 0 .5-6.95A4.8 4.8 0 0 0 8.5 13 3 3 0 0 0 8 19z" fill="var(--cloud)" stroke="var(--cloud)"/></svg>`,
+    cloud: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="var(--cloud)"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 10.6 3.7 3.7 0 0 0 7 18z"/></svg>`,
+    fog: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--cloud)"/><path d="M5 17.2h14M7 20.2h10" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round"/></svg>`,
+    drizzle: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--cloud)"/><path d="M9 17.2l-.6 1.8M12.5 17.2l-.6 1.8M16 17.2l-.6 1.8" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg>`,
+    rain: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--cloud)"/><path d="M8.5 16.8l-1.1 3.4M12.5 16.8l-1.1 3.4M16.5 16.8l-1.1 3.4" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round"/></svg>`,
+    snow: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--cloud)"/><circle cx="8.8" cy="18" r="1.45" fill="var(--snow)"/><circle cx="12.8" cy="19.6" r="1.45" fill="var(--snow)"/><circle cx="16.6" cy="18" r="1.45" fill="var(--snow)"/></svg>`,
+    storm: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 13h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 6.8 3.2 3.2 0 0 0 7 13z" fill="var(--cloud)"/><path d="M8.2 16.5l-.9 2.6M16.6 16.5l-.9 2.6" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"/><path d="M13.2 13l-2.6 4.2h2.1l-1.1 4.1 3.7-5.2h-2.1l1.5-3.1z" fill="var(--solar)"/></svg>`,
     moon: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>`,
     oledBlack: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="8"/></svg>`,
     themeSun: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
@@ -268,8 +270,12 @@
     const map = {
       0: "Clear Sky", 1: "Mostly Clear", 2: "Partly Cloudy", 3: "Overcast",
       45: "Foggy", 48: "Foggy", 51: "Drizzle", 53: "Drizzle", 55: "Drizzle",
-      61: "Light Rain", 63: "Rain", 65: "Heavy Rain", 71: "Light Snow",
-      73: "Snow", 75: "Heavy Snow", 80: "Showers", 81: "Showers", 82: "Heavy Showers",
+      56: "Freezing Drizzle", 57: "Freezing Drizzle",
+      61: "Light Rain", 63: "Rain", 65: "Heavy Rain",
+      66: "Freezing Rain", 67: "Freezing Rain",
+      71: "Light Snow", 73: "Snow", 75: "Heavy Snow", 77: "Snow Grains",
+      80: "Rain Showers", 81: "Rain Showers", 82: "Heavy Showers",
+      85: "Snow Showers", 86: "Snow Showers",
       95: "Thunderstorm", 96: "Storm & Hail", 99: "Storm & Hail"
     };
     return map[code] || "Partly Cloudy";
@@ -290,14 +296,21 @@
     return "Cloudy";
   }
 
+  function currentScale() {
+    return Math.max(100, Math.min(200, Number(state.settings.fontScalePercent) || 100)) / 100;
+  }
+
   function wmoIcon(code, size = 18) {
-    if (code === 0 || code === 1) return SVG.sun(size);
-    if (code === 2) return SVG.partly(size);
-    if (code === 3 || code === 45 || code === 48) return SVG.cloud(size);
-    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return SVG.rain(size);
-    if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return SVG.snow(size);
-    if (code >= 95) return SVG.storm(size);
-    return SVG.partly(size);
+    const s = Math.round(size * Math.min(currentScale(), 1.6));
+    if (code === 0 || code === 1) return SVG.sun(s);
+    if (code === 2) return SVG.partly(s);
+    if (code === 3) return SVG.cloud(s);
+    if (code === 45 || code === 48) return SVG.fog(s);
+    if (code >= 51 && code <= 57) return SVG.drizzle(s);
+    if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return SVG.rain(s);
+    if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return SVG.snow(s);
+    if (code >= 95) return SVG.storm(s);
+    return SVG.partly(s);
   }
 
   function cardinal(deg) {
@@ -738,9 +751,22 @@
   }
 
   let refreshAllInFlight = null;
+  function setRefreshingUi(active) {
+    const b1 = document.getElementById("btnRefresh");
+    const b2 = document.getElementById("fsRefreshBtn");
+    const drw = document.getElementById("drwRefresh");
+    if (b1) b1.classList.toggle("is-spinning", active);
+    if (b2) b2.classList.toggle("is-spinning", active);
+    if (drw) drw.textContent = active ? "Refreshing..." : "Refresh Now";
+  }
+
   function refreshAll(force = false) {
     if (refreshAllInFlight) return refreshAllInFlight;
-    refreshAllInFlight = Promise.all([refreshAllWeather(force === true), refreshEnergy()]).finally(() => { refreshAllInFlight = null; });
+    setRefreshingUi(true);
+    refreshAllInFlight = Promise.all([refreshAllWeather(force === true), refreshEnergy()]).finally(() => {
+      refreshAllInFlight = null;
+      setRefreshingUi(false);
+    });
     return refreshAllInFlight;
   }
 
@@ -804,20 +830,32 @@
     document.getElementById("fsClockDate").textContent = d;
   }
 
+  const systemDarkQuery = typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-color-scheme: dark)")
+    : null;
+
+  function effectiveTheme(mode) {
+    if (mode === "system") {
+      return (systemDarkQuery && !systemDarkQuery.matches) ? "light" : "dark";
+    }
+    return (mode === "black" || mode === "light" || mode === "dark") ? mode : "dark";
+  }
+
   function applyDisplayState() {
-    document.documentElement.setAttribute("data-theme", state.settings.theme);
+    const effTheme = effectiveTheme(state.settings.theme);
+    document.documentElement.setAttribute("data-theme", effTheme);
     document.documentElement.setAttribute("data-layout", state.settings.layout);
     document.documentElement.setAttribute("data-fullscreen", String(Boolean(state.settings.fullScreen)));
-    const scale = Math.max(100, Math.min(200, Number(state.settings.fontScalePercent) || 100)) / 100;
-    document.querySelector(".pillars").style.fontSize = `${Math.round(scale * 100)}%`;
-    document.getElementById("btnTheme").innerHTML = state.settings.theme === "dark"
+    const scale = currentScale();
+    document.documentElement.style.setProperty("--fs", String(scale));
+    document.getElementById("btnTheme").innerHTML = effTheme === "dark"
       ? SVG.oledBlack
-      : (state.settings.theme === "black" ? SVG.themeSun : SVG.moon);
+      : (effTheme === "black" ? SVG.themeSun : SVG.moon);
     const drwThemeEl = document.getElementById("drwTheme");
     if (drwThemeEl) {
-      drwThemeEl.textContent = state.settings.theme === "dark"
+      drwThemeEl.textContent = effTheme === "dark"
         ? "Black Theme (OLED)"
-        : (state.settings.theme === "black" ? "Light Theme" : "Dark Theme");
+        : (effTheme === "black" ? "Light Theme" : "Dark Theme");
     }
     document.getElementById("btnUnit").textContent = `°${state.settings.unit}`;
     document.getElementById("drawerTrigger").classList.toggle("hidden", !state.settings.fullScreen);
@@ -827,6 +865,12 @@
     document.getElementById("btnPowerwallSetup").classList.toggle("hidden", Boolean(state.settings.fullScreen));
     if (!state.settings.fullScreen) setDrawerOpen(false);
     renderClock();
+  }
+
+  if (systemDarkQuery && typeof systemDarkQuery.addEventListener === "function") {
+    systemDarkQuery.addEventListener("change", () => {
+      if (state.settings.theme === "system") applyDisplayState();
+    });
   }
 
   function setDrawerOpen(open) {
@@ -841,6 +885,7 @@
   function renderLocations() {
     const list = document.getElementById("locationsList");
     list.innerHTML = "";
+    list.classList.toggle("is-scrollable", state.settings.locations.length > 5);
     state.settings.locations.forEach((slot, idx) => {
       const w = state.weatherById[slot.id];
       const hasHaz = w && Array.isArray(w.hazards) && w.hazards.length > 0;
@@ -1036,14 +1081,14 @@
     if (w && w.airQuality) {
       const a = w.airQuality;
       const meta = aqiMeta(a.usAqi);
-      parts.push(`<div class="surface-subcard" style="border-color:${meta.color}88;background:${meta.color}1A;"><strong style="color:${meta.color}">AIR QUALITY: AQI ${escapeHtml(a.usAqi)} (${escapeHtml(meta.label)})</strong><small class="helper-text">PM2.5: ${escapeHtml(a.pm25.toFixed(1))} ug/m3 | PM10: ${escapeHtml(a.pm10.toFixed(1))} ug/m3</small></div>`);
+      parts.push(`<div class="hazard-aqi-card" style="border-color:${meta.color}88;background:${meta.color}1A;"><div class="hazard-aqi-meta"><span class="hazard-aqi-label">AIR QUALITY</span><span class="hazard-aqi-cat">${escapeHtml(meta.label)}</span><span class="hazard-aqi-pm">PM2.5: ${escapeHtml(a.pm25.toFixed(1))} ug/m3 | PM10: ${escapeHtml(a.pm10.toFixed(1))} ug/m3</span></div><span class="hazard-aqi-val" style="color:${meta.color}">AQI ${escapeHtml(a.usAqi)}</span></div>`);
     }
     const hazards = (w && w.hazards) ? w.hazards : [];
     if (hazards.length === 0) {
       parts.push(`<div class="hazard-card clear"><div class="hazard-head"><span>No Active Weather Hazards</span><span class="hazard-sev">Clear</span></div><p class="helper-text">No active advisories, watches, warnings, or severe local weather conditions reported for ${escapeHtml(slot.name)}.</p></div>`);
     } else {
       hazards.forEach((h) => {
-        parts.push(`<div class="hazard-card${h.severity === "severe" ? " severe" : ""}"><div class="hazard-head"><span>${escapeHtml(h.event)}</span><span class="hazard-sev">${escapeHtml(h.severityLabel)}</span></div><strong>${escapeHtml(h.headline)}</strong>${h.description ? `<p class="helper-text">${escapeHtml(h.description)}</p>` : ""}${h.instruction ? `<p class="helper-text"><strong>Guidance:</strong> ${escapeHtml(h.instruction)}</p>` : ""}<small class="helper-text">${escapeHtml(h.source)}</small></div>`);
+        parts.push(`<div class="hazard-card${h.severity === "severe" ? " severe" : ""}"><div class="hazard-head"><span>${escapeHtml(h.event)}</span><span class="hazard-sev">${escapeHtml(h.severityLabel)}</span></div><strong>${escapeHtml(h.headline)}</strong>${h.description ? `<p class="helper-text">${escapeHtml(h.description)}</p>` : ""}${h.instruction ? `<p class="helper-text"><strong>Guidance:</strong> ${escapeHtml(h.instruction)}</p>` : ""}<span class="hazard-source">${escapeHtml(h.source)}</span></div>`);
       });
     }
     body.innerHTML = parts.join("");
@@ -1238,9 +1283,10 @@
   const toggleUnit = () => { state.settings.unit = state.settings.unit === "F" ? "C" : "F"; saveSettings(); applyDisplayState(); renderLocations(); renderCenterWeather(); };
   const toggleLayout = () => { state.settings.layout = state.settings.layout === "landscape" ? "portrait" : "landscape"; saveSettings(); applyDisplayState(); };
   const toggleTheme = () => {
-    state.settings.theme = state.settings.theme === "dark"
+    const cur = effectiveTheme(state.settings.theme);
+    state.settings.theme = cur === "dark"
       ? "black"
-      : (state.settings.theme === "black" ? "light" : "dark");
+      : (cur === "black" ? "light" : "dark");
     saveSettings();
     applyDisplayState();
   };
@@ -1339,6 +1385,8 @@
     document.getElementById("fontScaleVal").textContent = `${val}%`;
     saveSettings();
     applyDisplayState();
+    renderLocations();
+    renderCenterWeather();
   });
   document.getElementById("hideCurrentToggle").addEventListener("change", (e) => {
     state.settings.hideCurrentLocation = e.target.checked;
