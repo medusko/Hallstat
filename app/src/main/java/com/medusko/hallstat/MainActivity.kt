@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.SYSTEM -> systemDark
             }
 
-            HallstatTheme(darkTheme = isDark, pureBlack = isPureBlack) {
+            HallstatTheme(darkTheme = isDark, pureBlack = isPureBlack, appFont = state.appFont) {
                 HallstatScreen(
                     state = state,
                     isDarkTheme = isDark,
@@ -84,6 +84,11 @@ class MainActivity : ComponentActivity() {
                     onToggleOrientation = viewModel::toggleOrientation,
                     onToggleFullScreen = viewModel::toggleFullScreenMode,
                     onSetDrawerOpen = viewModel::setFullScreenDrawerOpen,
+                    onSetLocationsDrawerOpen = viewModel::setLocationsDrawerOpen,
+                    onToggleMapClouds = viewModel::toggleMapClouds,
+                    onToggleMapWind = viewModel::toggleMapWind,
+                    onMapViewportChanged = viewModel::onMapViewportChanged,
+                    onResetMapViewport = viewModel::resetMapViewport,
                     onToggleTheme = viewModel::toggleTheme,
                     onRefreshAll = viewModel::refreshAll,
                     onOpenSettings = viewModel::openSettings,
@@ -114,9 +119,13 @@ class MainActivity : ComponentActivity() {
                         onSetUse24HourTime = viewModel::setUse24HourTime,
                         onSetHideCurrentLocation = viewModel::setHideCurrentLocation,
                         onSetFontScalePercent = viewModel::setFontScalePercent,
+                        onSetAppFont = viewModel::setAppFont,
                         onSetIdleReturnSeconds = viewModel::setIdleReturnSeconds,
                         onSetAllowIpFallback = viewModel::setAllowIpLocationFallback,
                         onSetApproximateLocationPrivacy = viewModel::setApproximateLocationPrivacy,
+                        onSetShowMapClouds = viewModel::setShowMapClouds,
+                        onSetShowMapWind = viewModel::setShowMapWind,
+                        onSetShowRadarLoop = viewModel::setShowRadarLoop,
                         onClearCredentials = viewModel::clearSavedPowerwallCredentials
                     )
                 }

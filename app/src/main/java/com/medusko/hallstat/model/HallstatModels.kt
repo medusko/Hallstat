@@ -1,20 +1,40 @@
 package com.medusko.hallstat.model
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.round
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.tan
 
 enum class ThemeMode(val label: String) {
     DARK("Dark"),
     BLACK("Black"),
     LIGHT("Light"),
     SYSTEM("System")
+}
+
+enum class AppFont(val id: String, val label: String) {
+    SANS("sans", "Sans"),
+    POPPINS("poppins", "Poppins"),
+    COURIER("courier", "Courier"),
+    MONO("mono", "Mono"),
+    SERIF("serif", "Serif")
 }
 
 enum class TempUnit(val symbol: String, val label: String) {
@@ -31,6 +51,39 @@ enum class TempUnit(val symbol: String, val label: String) {
             "${windMph.roundToInt()} mph"
         } else {
             "${(windMph * 1.60934).roundToInt()} km/h"
+        }
+    }
+
+    fun formatPrecip(mm: Double): String {
+        val safeMm = mm.coerceAtLeast(0.0)
+        return if (this == FAHRENHEIT) {
+            val inches = safeMm / 25.4
+            when {
+                safeMm < 0.05 -> "0.00 in"
+                inches < 0.01 -> "<0.01 in"
+                else -> String.format(Locale.US, "%.2f in", inches)
+            }
+        } else {
+            when {
+                safeMm < 0.05 -> "0.0 mm"
+                safeMm < 0.1 -> "<0.1 mm"
+                else -> String.format(Locale.US, "%.1f mm", safeMm)
+            }
+        }
+    }
+
+    fun formatPrecipRate(mmPerHour: Double): String {
+        return "${formatPrecip(mmPerHour)}/h"
+    }
+
+    fun formatVisibility(meters: Double): String {
+        val safeM = meters.coerceAtLeast(0.0)
+        return if (this == FAHRENHEIT) {
+            val miles = safeM / 1609.344
+            if (miles >= 9.95) "${miles.roundToInt()} mi" else String.format(Locale.US, "%.1f mi", miles)
+        } else {
+            val km = safeM / 1000.0
+            if (km >= 9.95) "${km.roundToInt()} km" else String.format(Locale.US, "%.1f km", km)
         }
     }
 }
@@ -78,12 +131,22 @@ data class WeatherMetricToggles(
     val showSunrise: Boolean = true,
     val showFeelsLike: Boolean = true,
     val showWind: Boolean = true,
+    val showWindGusts: Boolean = true,
     val showHumidity: Boolean = true,
     val showUv: Boolean = true,
-    val showSunset: Boolean = true
+    val showVisibility: Boolean = true,
+    val showSunset: Boolean = true,
+    val showMoonPhase: Boolean = true,
+    val showPollen: Boolean = true,
+    val showSolarOutlook: Boolean = true,
+    val showSunArcMoon: Boolean = true
 ) {
+    val hasStripMetrics: Boolean
+        get() = showSunrise || showFeelsLike || showWind || showWindGusts ||
+            showHumidity || showUv || showVisibility || showSunset || showMoonPhase
+
     val anyEnabled: Boolean
-        get() = showSunrise || showFeelsLike || showWind || showHumidity || showUv || showSunset
+        get() = hasStripMetrics || showPollen || showSolarOutlook || showSunArcMoon
 }
 
 data class LocationSlot(
@@ -113,10 +176,18 @@ data class HourlyForecastItem(
     val condition: String,
     val precipProbPercent: Int,
     val isNow: Boolean,
-    val isoTimestamp: String = ""
+    val isoTimestamp: String = "",
+    val precipitationMm: Double = 0.0,
+    val cloudCoverPercent: Int = 0,
+    val shortwaveRadiationWm2: Double = 0.0,
+    val isPast: Boolean = false
 ) {
     fun formattedTime(use24Hour: Boolean): String {
         if (isNow) return "Now"
+        return formattedClockHour(use24Hour)
+    }
+
+    fun formattedClockHour(use24Hour: Boolean): String {
         if (isoTimestamp.isBlank()) return timeLabel
         return try {
             val dt = LocalDateTime.parse(isoTimestamp)
@@ -124,6 +195,19 @@ data class HourlyForecastItem(
         } catch (_: Exception) {
             timeLabel
         }
+    }
+
+    fun hourOfDay(): Int {
+        val tPart = isoTimestamp.substringAfter('T', "")
+        return tPart.take(2).toIntOrNull()?.coerceIn(0, 23) ?: 0
+    }
+
+    fun shortAxisLabel(use24Hour: Boolean): String {
+        val h = hourOfDay()
+        if (use24Hour) return String.format(Locale.US, "%02d", h)
+        val h12 = if (h % 12 == 0) 12 else h % 12
+        val suffix = if (h >= 12) "p" else "a"
+        return "$h12$suffix"
     }
 
     companion object {
@@ -190,6 +274,403 @@ data class AirQualitySnapshot(
         get() = AqiSeverity.fromUsAqi(usAqi)
 }
 
+enum class PollenLevel(val label: String, val shortLabel: String, val darkHex: Long, val lightHex: Long) {
+    LOW("Low", "Low", 0xFF10B981, 0xFF059669),
+    MODERATE("Moderate", "Mod", 0xFFF59E0B, 0xFFD97706),
+    HIGH("High", "High", 0xFFF97316, 0xFFEA580C),
+    VERY_HIGH("Very High", "V.High", 0xFFEF4444, 0xFFDC2626);
+
+    companion object {
+        fun fromIndex(idx: Int): PollenLevel = when {
+            idx <= 1 -> LOW
+            idx == 2 -> MODERATE
+            idx == 3 -> HIGH
+            else -> VERY_HIGH
+        }
+    }
+}
+
+data class PollenSnapshot(
+    val level: PollenLevel,
+    val dominantType: String,
+    val treeIndex: Int,
+    val grassIndex: Int,
+    val weedIndex: Int,
+    val peakGrainsM3: Double? = null,
+    val isMeasured: Boolean = false
+) {
+    val badgeText: String
+        get() = "Pollen ${level.shortLabel}"
+
+    val summaryLine: String
+        get() {
+            val base = "Tree: ${indexLabel(treeIndex)}  |  Grass: ${indexLabel(grassIndex)}  |  Weed: ${indexLabel(weedIndex)}"
+            val pk = peakGrainsM3
+            return if (isMeasured && pk != null) {
+                String.format(Locale.US, "%s  (%.0f grains/m3)", base, pk)
+            } else {
+                base
+            }
+        }
+
+    companion object {
+        private fun grainsToIndex(grains: Double, modThreshold: Double, highThreshold: Double, veryHighThreshold: Double): Int = when {
+            grains < 1.0 -> 0
+            grains < modThreshold -> 1
+            grains < highThreshold -> 2
+            grains < veryHighThreshold -> 3
+            else -> 4
+        }
+
+        fun fromMeasuredOrEstimate(
+            alder: Double?,
+            birch: Double?,
+            grass: Double?,
+            mugwort: Double?,
+            olive: Double?,
+            ragweed: Double?,
+            latitude: Double,
+            dayOfYear: Int,
+            tempF: Double,
+            humidityPercent: Int,
+            windSpeedMph: Double,
+            precipMm: Double,
+            weatherCode: Int
+        ): PollenSnapshot {
+            val measured = listOf(alder, birch, grass, mugwort, olive, ragweed)
+            if (measured.any { it != null && !it.isNaN() }) {
+                val treeG = maxOf(alder ?: 0.0, birch ?: 0.0, olive ?: 0.0).coerceAtLeast(0.0)
+                val grassG = (grass ?: 0.0).coerceAtLeast(0.0)
+                val weedG = maxOf(mugwort ?: 0.0, ragweed ?: 0.0).coerceAtLeast(0.0)
+                val tIdx = grainsToIndex(treeG, 15.0, 70.0, 220.0)
+                val gIdx = grainsToIndex(grassG, 10.0, 35.0, 100.0)
+                val wIdx = grainsToIndex(weedG, 10.0, 40.0, 120.0)
+                val maxIdx = maxOf(1, tIdx, gIdx, wIdx)
+                val peak = maxOf(treeG, grassG, weedG)
+                val dom = when {
+                    peak < 1.0 -> "Minimal"
+                    treeG >= grassG && treeG >= weedG -> "Tree"
+                    grassG >= weedG -> "Grass"
+                    else -> "Weed"
+                }
+                return PollenSnapshot(
+                    level = if (maxOf(tIdx, gIdx, wIdx) <= 1) PollenLevel.LOW else PollenLevel.fromIndex(maxIdx),
+                    dominantType = dom,
+                    treeIndex = tIdx,
+                    grassIndex = gIdx,
+                    weedIndex = wIdx,
+                    peakGrainsM3 = peak,
+                    isMeasured = true
+                )
+            }
+
+            // Seasonal & meteorological pollen dispersal model outside CAMS European coverage
+            val adjDoy = if (latitude < -10.0) ((dayOfYear + 182) % 365) + 1 else dayOfYear.coerceIn(1, 366)
+            val subtropicalBoost = if (abs(latitude) < 34.0) 0.55 else 0.0
+            fun bell(center: Double, halfWidth: Double): Double {
+                val d = abs(adjDoy - center)
+                return if (d >= halfWidth) 0.0 else cos((d / halfWidth) * (PI / 2.0)).pow(1.4)
+            }
+            var treeScore = bell(102.0, 58.0) * 3.1 + subtropicalBoost
+            var grassScore = bell(158.0, 56.0) * 2.9 + subtropicalBoost * 0.8
+            var weedScore = bell(244.0, 52.0) * 2.8 + subtropicalBoost * 0.6
+
+            val weatherMult = when {
+                tempF < 37.0 -> 0.12
+                precipMm >= 0.35 || WmoWeatherCodes.isPrecipitationCode(weatherCode) -> 0.32
+                tempF in 56.0..86.0 && humidityPercent < 62 && windSpeedMph >= 7.0 -> 1.25
+                tempF in 48.0..90.0 -> 1.0
+                else -> 0.65
+            }
+            treeScore *= weatherMult
+            grassScore *= weatherMult
+            weedScore *= weatherMult
+
+            val tIdx = treeScore.roundToInt().coerceIn(0, 4)
+            val gIdx = grassScore.roundToInt().coerceIn(0, 4)
+            val wIdx = weedScore.roundToInt().coerceIn(0, 4)
+            val peakIdx = maxOf(tIdx, gIdx, wIdx)
+            val dom = when {
+                peakIdx == 0 -> "Minimal"
+                treeScore >= grassScore && treeScore >= weedScore -> "Tree"
+                grassScore >= weedScore -> "Grass"
+                else -> "Weed"
+            }
+            return PollenSnapshot(
+                level = PollenLevel.fromIndex(peakIdx.coerceAtLeast(1)),
+                dominantType = dom,
+                treeIndex = tIdx,
+                grassIndex = gIdx,
+                weedIndex = wIdx,
+                peakGrainsM3 = null,
+                isMeasured = false
+            )
+        }
+
+        fun indexLabel(idx: Int): String = when (idx) {
+            0 -> "None"
+            1 -> "Low"
+            2 -> "Moderate"
+            3 -> "High"
+            else -> "Very High"
+        }
+    }
+}
+
+data class DaylightProgress(
+    val fraction: Float,
+    val isDaytime: Boolean,
+    val daylightDurationLabel: String,
+    val statusLabel: String
+)
+
+data class MoonPhaseInfo(
+    val phaseFraction: Double,
+    val illuminationPercent: Int,
+    val phaseName: String
+) {
+    val shortPhaseName: String
+        get() = when (phaseName) {
+            "New Moon" -> "New"
+            "Waxing Crescent", "Waxing Gibbous" -> "Waxing"
+            "First Quarter" -> "1st Qtr"
+            "Full Moon" -> "Full"
+            "Waning Gibbous", "Waning Crescent" -> "Waning"
+            "Last Quarter" -> "Last Qtr"
+            else -> phaseName
+        }
+
+    val compactMetricLabel: String
+        get() = "$shortPhaseName · $illuminationPercent%"
+}
+
+object AstronomyHelper {
+    private const val SYNODIC_MONTH_SEC = 29.530588853 * 86400.0
+    private const val REF_NEW_MOON_SEC = 947182440.0 // 2000-01-06T18:14:00Z
+
+    fun moonPhase(nowEpochMs: Long): MoonPhaseInfo {
+        val nowSec = nowEpochMs / 1000.0
+        val elapsed = (((nowSec - REF_NEW_MOON_SEC) % SYNODIC_MONTH_SEC) + SYNODIC_MONTH_SEC) % SYNODIC_MONTH_SEC
+        val frac = (elapsed / SYNODIC_MONTH_SEC).coerceIn(0.0, 1.0)
+        val illum = (((1.0 - cos(2.0 * PI * frac)) * 0.5) * 100.0).roundToInt().coerceIn(0, 100)
+        val name = when {
+            frac < 0.03 || frac >= 0.97 -> "New Moon"
+            frac < 0.22 -> "Waxing Crescent"
+            frac < 0.28 -> "First Quarter"
+            frac < 0.47 -> "Waxing Gibbous"
+            frac < 0.53 -> "Full Moon"
+            frac < 0.72 -> "Waning Gibbous"
+            frac < 0.78 -> "Last Quarter"
+            else -> "Waning Crescent"
+        }
+        return MoonPhaseInfo(frac, illum, name)
+    }
+
+    private fun parseMinutesOfDay(iso: String): Int? {
+        val tPart = iso.substringAfter('T', iso)
+        if (tPart.length < 5) return null
+        val h = tPart.substring(0, 2).toIntOrNull() ?: return null
+        val m = tPart.substring(3, 5).toIntOrNull() ?: return null
+        return (h.coerceIn(0, 23) * 60) + m.coerceIn(0, 59)
+    }
+
+    private fun fmtSpan(mins: Int): String {
+        val safe = mins.coerceAtLeast(0)
+        val h = safe / 60
+        val m = safe % 60
+        return if (h > 0) "${h}h ${m}m" else "${m}m"
+    }
+
+    fun daylightProgress(
+        sunriseIso: String,
+        sunsetIso: String,
+        timezoneId: String,
+        utcOffsetSeconds: Int?,
+        nowEpochMs: Long
+    ): DaylightProgress {
+        val zone = try {
+            when {
+                timezoneId.isNotBlank() -> ZoneId.of(timezoneId)
+                utcOffsetSeconds != null -> java.time.ZoneOffset.ofTotalSeconds(utcOffsetSeconds.coerceIn(-64800, 64800))
+                else -> ZoneId.systemDefault()
+            }
+        } catch (_: Exception) {
+            ZoneId.systemDefault()
+        }
+        return daylightProgress(sunriseIso, sunsetIso, zone, nowEpochMs)
+    }
+
+    fun daylightProgress(sunriseIso: String, sunsetIso: String, zone: ZoneId, nowEpochMs: Long): DaylightProgress {
+        val srMins = parseMinutesOfDay(sunriseIso) ?: 420
+        val ssMins = parseMinutesOfDay(sunsetIso) ?: 1050
+        val span = (ssMins - srMins).coerceAtLeast(1)
+        val durLabel = "${fmtSpan(span)} daylight"
+        val zdt = Instant.ofEpochMilli(nowEpochMs).atZone(zone)
+        val curMins = zdt.hour * 60 + zdt.minute
+        return when {
+            curMins in srMins..ssMins -> {
+                val frac = ((curMins - srMins).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                val rem = ssMins - curMins
+                DaylightProgress(frac, true, durLabel, "Sunset in ${fmtSpan(rem)}")
+            }
+            curMins < srMins -> {
+                DaylightProgress(0f, false, durLabel, "Sunrise in ${fmtSpan(srMins - curMins)}")
+            }
+            else -> {
+                val untilNextSr = (1440 - curMins) + srMins
+                DaylightProgress(1f, false, durLabel, "Sunrise in ${fmtSpan(untilNextSr)}")
+            }
+        }
+    }
+
+    /** Estimates local sunrise and sunset minutes-of-day (0..1439) from coordinates, day-of-year, and UTC offset. */
+    fun estimateSunriseSunsetMinutes(
+        latitude: Double,
+        longitude: Double,
+        dayOfYear: Int,
+        utcOffsetSeconds: Int
+    ): Pair<Int, Int> {
+        val latRad = Math.toRadians(latitude.coerceIn(-66.0, 66.0))
+        val declDeg = -23.44 * cos((2.0 * PI / 365.0) * (dayOfYear + 10))
+        val declRad = Math.toRadians(declDeg)
+        val tzMeridian = (utcOffsetSeconds / 3600.0) * 15.0
+        val solarNoonMins = 720.0 - 4.0 * (longitude - tzMeridian)
+        val cosOmega = (-tan(latRad) * tan(declRad)).coerceIn(-0.98, 0.98)
+        val halfDayMins = Math.toDegrees(acos(cosOmega)) * 4.0
+        val sr = (solarNoonMins - halfDayMins).roundToInt().coerceIn(60, 660)
+        val ss = (solarNoonMins + halfDayMins).roundToInt().coerceIn(sr + 120, 1380)
+        return sr to ss
+    }
+
+    /** Physics-based clear-sky + cloud-attenuated global horizontal irradiance (W/m²) at a given local minute-of-day. */
+    fun estimateSolarIrradianceWm2(
+        latitude: Double,
+        longitude: Double,
+        dayOfYear: Int,
+        utcOffsetSeconds: Int,
+        localMinutesOfDay: Double,
+        cloudCoverPercent: Int
+    ): Double {
+        val latRad = Math.toRadians(latitude.coerceIn(-75.0, 75.0))
+        val declDeg = -23.44 * cos((2.0 * PI / 365.0) * (dayOfYear + 10))
+        val declRad = Math.toRadians(declDeg)
+        val tzMeridian = (utcOffsetSeconds / 3600.0) * 15.0
+        val solarNoonMins = 720.0 - 4.0 * (longitude - tzMeridian)
+        val hourAngleRad = Math.toRadians((localMinutesOfDay - solarNoonMins) / 4.0)
+        val sinElev = sin(latRad) * sin(declRad) + cos(latRad) * cos(declRad) * cos(hourAngleRad)
+        if (sinElev <= 0.015) return 0.0
+        val clearSkyWm2 = 1098.0 * sinElev * exp(-0.059 / sinElev)
+        val cloudFrac = (cloudCoverPercent.coerceIn(0, 100) / 100.0)
+        val cloudTransmittance = (1.0 - 0.72 * cloudFrac.pow(3.2)).coerceIn(0.18, 1.0)
+        return (clearSkyWm2 * cloudTransmittance).coerceAtLeast(0.0)
+    }
+}
+
+data class RegionalWeatherCell(
+    val row: Int,
+    val col: Int,
+    val latitude: Double,
+    val longitude: Double,
+    val cloudCoverPercent: Int,
+    val precipitationMm: Double,
+    val windSpeedMph: Double = 0.0,
+    val windDirectionDeg: Int = 0
+)
+
+data class MapTileBytes(
+    val dx: Int,
+    val dy: Int,
+    val bytes: ByteArray
+)
+
+data class PositionedTileBytes(
+    val zoom: Int,
+    val tileX: Int,
+    val tileY: Int,
+    val bytes: ByteArray
+)
+
+data class RadarTimelineFrame(
+    val epochSec: Long,
+    val baseUrl: String,
+    val isNowcast: Boolean = false
+)
+
+data class PrecipitationMapData(
+    val centerLat: Double,
+    val centerLon: Double,
+    val cityLat: Double = centerLat,
+    val cityLon: Double = centerLon,
+    val zoom: Int = 7,
+    val displayZoom: Double = HallstatDefaults.DEFAULT_MAP_ZOOM,
+    val radarZoom: Int = 7,
+    val startTileX: Int = 0,
+    val startTileY: Int = 0,
+    val cityPixelX: Float = 256f,
+    val cityPixelY: Float = 256f,
+    val gridSize: Int = 5,
+    val cells: List<RegionalWeatherCell> = emptyList(),
+    val baseTiles: List<PositionedTileBytes> = emptyList(),
+    val labelTiles: List<PositionedTileBytes> = emptyList(),
+    val radarFrames: List<RadarTimelineFrame> = emptyList(),
+    val radarTilesByEpoch: Map<Long, List<PositionedTileBytes>> = emptyMap(),
+    val radarTimestampSec: Long? = null,
+    val isDarkStyle: Boolean = true,
+    val fetchedEpochMs: Long = System.currentTimeMillis()
+)
+
+object WebMercatorProjection {
+    fun lonToTileX(lon: Double, zoom: Int): Double {
+        val n = (1 shl zoom).toDouble()
+        val wrapped = (((lon + 180.0) % 360.0) + 360.0) % 360.0
+        return (wrapped / 360.0) * n
+    }
+
+    fun latToTileY(lat: Double, zoom: Int): Double {
+        val n = (1 shl zoom).toDouble()
+        val clamped = lat.coerceIn(-85.0, 85.0)
+        val rad = Math.toRadians(clamped)
+        return (1.0 - ln(tan(rad) + 1.0 / cos(rad)) / Math.PI) / 2.0 * n
+    }
+
+    fun lonToWorldPx(lon: Double, displayZoom: Double): Double {
+        val world = 256.0 * 2.0.pow(displayZoom)
+        val wrapped = (((lon + 180.0) % 360.0) + 360.0) % 360.0
+        return (wrapped / 360.0) * world
+    }
+
+    fun latToWorldPx(lat: Double, displayZoom: Double): Double {
+        val world = 256.0 * 2.0.pow(displayZoom)
+        val clamped = lat.coerceIn(-85.0, 85.0)
+        val rad = Math.toRadians(clamped)
+        return ((1.0 - ln(tan(rad) + 1.0 / cos(rad)) / Math.PI) * 0.5) * world
+    }
+
+    fun worldPxToLon(wx: Double, displayZoom: Double): Double {
+        val world = 256.0 * 2.0.pow(displayZoom)
+        val norm = (((wx / world) % 1.0) + 1.0) % 1.0
+        return norm * 360.0 - 180.0
+    }
+
+    fun worldPxToLat(wy: Double, displayZoom: Double): Double {
+        val world = 256.0 * 2.0.pow(displayZoom)
+        val norm = (wy / world).coerceIn(0.01, 0.99)
+        val n = Math.PI - 2.0 * Math.PI * norm
+        val sinhN = 0.5 * (exp(n) - exp(-n))
+        return Math.toDegrees(atan(sinhN)).coerceIn(-84.0, 84.0)
+    }
+
+    fun wrapTileX(tileX: Int, zoom: Int): Int {
+        val n = 1 shl zoom
+        return ((tileX % n) + n) % n
+    }
+
+    fun clampTileY(tileY: Int, zoom: Int): Int {
+        val n = 1 shl zoom
+        return tileY.coerceIn(0, n - 1)
+    }
+}
+
 data class LocationWeather(
     val locationId: String,
     val tempF: Double,
@@ -215,8 +696,126 @@ data class LocationWeather(
     val sunriseIso: String = "",
     val sunsetIso: String = "",
     val timezoneId: String = "",
-    val utcOffsetSeconds: Int? = null
+    val utcOffsetSeconds: Int? = null,
+    val currentPrecipMm: Double = 0.0,
+    val cloudCoverPercent: Int = 0,
+    val todayPrecipSumMm: Double = 0.0,
+    val todayPrecipProbMax: Int = 0,
+    val todayTimeline: List<HourlyForecastItem> = emptyList(),
+    val windDirectionDeg: Int = 0,
+    val windGustsMph: Double = 0.0,
+    val visibilityMeters: Double = 16093.0,
+    val sunshineDurationSec: Double = 0.0,
+    val latitude: Double = 37.77,
+    val pollen: PollenSnapshot? = null
 ) {
+    fun peakSolarWm2(): Double {
+        val timeline = todayTimeline.ifEmpty { hourlyRestOfDay }
+        return timeline.maxOfOrNull { it.shortwaveRadiationWm2 } ?: 0.0
+    }
+
+    fun sunshineHours(): Double = (sunshineDurationSec / 3600.0).coerceIn(0.0, 24.0)
+
+    fun solarOutlookSummary(use24Hour: Boolean): String {
+        val timeline = todayTimeline.ifEmpty { hourlyRestOfDay }
+        val peakItem = timeline.maxByOrNull { it.shortwaveRadiationWm2 }
+        val peakW = (peakItem?.shortwaveRadiationWm2 ?: 0.0).roundToInt()
+        val sunHrs = sunshineHours()
+        val rating = when {
+            peakW >= 550 || sunHrs >= 7.5 -> "Strong Solar"
+            peakW >= 260 || sunHrs >= 3.8 -> "Moderate Solar"
+            else -> "Cloud-Limited Solar"
+        }
+        val activeHours = timeline.filter { it.shortwaveRadiationWm2 >= max(140.0, peakW * 0.42) }
+        val windowClause = if (activeHours.size >= 2) {
+            "${activeHours.first().formattedClockHour(use24Hour)} to ${activeHours.last().formattedClockHour(use24Hour)}"
+        } else if (peakItem != null && peakW > 40) {
+            "Peak ${peakItem.formattedClockHour(use24Hour)}"
+        } else {
+            "Low irradiance"
+        }
+        val hrsClause = if (sunHrs > 0.05) String.format(Locale.US, "%.1fh sun • ", sunHrs) else ""
+        val peakClause = if (peakW > 0) "Peak $peakW W/m² ($windowClause)" else windowClause
+        return "$rating • $hrsClause$peakClause"
+    }
+    val willRainToday: Boolean
+        get() {
+            if (isError) return false
+            if (WmoWeatherCodes.isPrecipitationCode(weatherCode)) return true
+            if (currentPrecipMm >= 0.05 || todayPrecipSumMm >= 0.10) return true
+            if (todayPrecipProbMax >= 35) return true
+            if (todayTimeline.any {
+                    it.precipitationMm >= 0.05 ||
+                        it.precipProbPercent >= 30 ||
+                        (!it.isPast && WmoWeatherCodes.isPrecipitationCode(it.weatherCode))
+                }
+            ) {
+                return true
+            }
+            return hourlyRestOfDay.take(12).any {
+                it.precipitationMm >= 0.05 ||
+                    it.precipProbPercent >= 35 ||
+                    WmoWeatherCodes.isPrecipitationCode(it.weatherCode)
+            }
+        }
+
+    fun effectiveTodayPrecipMm(): Double {
+        val timelineSum = todayTimeline.sumOf { it.precipitationMm }
+        return kotlin.math.max(todayPrecipSumMm, timelineSum)
+    }
+
+    fun maxTodayPrecipProb(): Int {
+        val timelineMax = todayTimeline.maxOfOrNull { it.precipProbPercent } ?: 0
+        val hourlyMax = hourlyRestOfDay.take(12).maxOfOrNull { it.precipProbPercent } ?: 0
+        return maxOf(todayPrecipProbMax, timelineMax, hourlyMax, precipProbPercent)
+    }
+
+    fun precipitationWindowSummary(tempUnit: TempUnit, use24Hour: Boolean): String {
+        val timeline = todayTimeline.ifEmpty { hourlyRestOfDay.take(18) }
+        if (timeline.isEmpty()) {
+            return "${conditionLabel} • ${maxTodayPrecipProb()}% precip chance"
+        }
+        val peakItem = timeline.maxByOrNull { it.precipitationMm * 100.0 + it.precipProbPercent.toDouble() }
+        val peakMm = peakItem?.precipitationMm ?: 0.0
+        val nowItem = timeline.firstOrNull { it.isNow }
+        val rainingRightNow = currentPrecipMm >= 0.05 ||
+            WmoWeatherCodes.isPrecipitationCode(weatherCode) ||
+            (nowItem != null && (nowItem.precipitationMm >= 0.05 || WmoWeatherCodes.isPrecipitationCode(nowItem.weatherCode)))
+
+        val upcomingWet = timeline.filter {
+            !it.isPast && (it.precipitationMm >= 0.05 || it.precipProbPercent >= 30 || WmoWeatherCodes.isPrecipitationCode(it.weatherCode))
+        }
+
+        return when {
+            rainingRightNow -> {
+                val peakClause = if (peakItem != null && peakMm >= 0.05) {
+                    "Peak ${tempUnit.formatPrecipRate(peakMm)} around ${peakItem.formattedClockHour(use24Hour)}"
+                } else {
+                    "Up to ${maxTodayPrecipProb()}% chance today"
+                }
+                "Active precipitation now • $peakClause"
+            }
+            upcomingWet.isNotEmpty() -> {
+                val firstH = upcomingWet.first().formattedClockHour(use24Hour)
+                val lastH = upcomingWet.last().formattedClockHour(use24Hour)
+                val windowText = if (firstH == lastH) "Expected around $firstH" else "Expected $firstH to $lastH"
+                val peakClause = if (peakItem != null && peakMm >= 0.05) {
+                    "Peak ${tempUnit.formatPrecipRate(peakMm)}"
+                } else {
+                    "${maxTodayPrecipProb()}% chance"
+                }
+                "$windowText • $peakClause"
+            }
+            else -> {
+                val total = effectiveTodayPrecipMm()
+                if (total >= 0.05) {
+                    "Earlier precipitation tapering off • ${tempUnit.formatPrecip(total)} today"
+                } else {
+                    "Scattered rain chance (${maxTodayPrecipProb()}% peak)"
+                }
+            }
+        }
+    }
     fun formattedSunrise(use24Hour: Boolean): String = formatClockFromIso(sunriseIso, sunrise, use24Hour)
     fun formattedSunset(use24Hour: Boolean): String = formatClockFromIso(sunsetIso, sunset, use24Hour)
 
@@ -450,6 +1049,8 @@ object HallstatDefaults {
             longitude = 13.6493
         )
     )
+
+    const val DEFAULT_MAP_ZOOM = 7.3
 }
 
 object HallstatPrivacy {
@@ -516,5 +1117,16 @@ object WmoWeatherCodes {
         val directions = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
         val index = ((normalized + 22.5) / 45.0).toInt() % 8
         return directions[index]
+    }
+
+    fun isPrecipitationCode(code: Int): Boolean {
+        return code in 51..67 || code in 71..77 || code in 80..86 || code in 95..99
+    }
+
+    /** Converts meteorological 'blowing FROM' degrees into screen-space unit flow vector (x right, y down). */
+    fun windFlowVector(fromDegrees: Int): Pair<Float, Float> {
+        val toDeg = ((fromDegrees % 360) + 360 + 180) % 360
+        val rad = Math.toRadians(toDeg.toDouble())
+        return sin(rad).toFloat() to (-cos(rad)).toFloat()
     }
 }

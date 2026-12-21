@@ -16,7 +16,10 @@ let package = Package(
     targets: [
         .target(
             name: "HallstatKit",
-            path: "Sources/HallstatKit"
+            path: "Sources/HallstatKit",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .testTarget(
             name: "HallstatKitTests",

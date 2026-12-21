@@ -34,8 +34,12 @@ public enum HallstatWeatherParser {
         let humidity = (current["relative_humidity_2m"] as? Int) ?? Int((current["relative_humidity_2m"] as? Double) ?? 50)
         let weatherCode = (current["weather_code"] as? Int) ?? 2
         let windMph = (current["wind_speed_10m"] as? Double) ?? 0.0
+        let windGustsMph = max(windMph, (current["wind_gusts_10m"] as? Double) ?? Double((current["wind_gusts_10m"] as? Int) ?? 0))
+        let visibilityMeters = max(0.0, (current["visibility"] as? Double) ?? Double((current["visibility"] as? Int) ?? 16093))
         let windDeg = (current["wind_direction_10m"] as? Int) ?? Int((current["wind_direction_10m"] as? Double) ?? 0)
         let curTimeIso = (current["time"] as? String) ?? ""
+        let curPrecipMm = max(0.0, (current["precipitation"] as? Double) ?? 0.0)
+        let curCloudCover = min(100, max(0, (current["cloud_cover"] as? Int) ?? Int((current["cloud_cover"] as? Double) ?? 0)))
 
         let daily = root["daily"] as? [String: Any]
         let dailyTimes = (daily?["time"] as? [String]) ?? []
@@ -43,6 +47,10 @@ public enum HallstatWeatherParser {
         let dailyMax = (daily?["temperature_2m_max"] as? [Double]) ?? []
         let dailyMin = (daily?["temperature_2m_min"] as? [Double]) ?? []
         let dailyPrecip = (daily?["precipitation_probability_max"] as? [Int]) ?? []
+        let dailyPrecipSum = (daily?["precipitation_sum"] as? [Double]) ?? []
+        let dailySunshine: [Double] = ((daily?["sunshine_duration"] as? [Any]) ?? []).map {
+            ($0 as? Double) ?? Double(($0 as? Int) ?? 0)
+        }
         let dailyUv = (daily?["uv_index_max"] as? [Double]) ?? []
         let dailySunrise = (daily?["sunrise"] as? [String]) ?? []
         let dailySunset = (daily?["sunset"] as? [String]) ?? []
@@ -52,11 +60,55 @@ public enum HallstatWeatherParser {
         let hourlyTemps = (hourly?["temperature_2m"] as? [Double]) ?? []
         let hourlyCodes = (hourly?["weather_code"] as? [Int]) ?? []
         let hourlyPrecip = (hourly?["precipitation_probability"] as? [Int]) ?? []
+        let hourlyPrecipMm: [Double] = ((hourly?["precipitation"] as? [Any]) ?? []).map {
+            ($0 as? Double) ?? Double(($0 as? Int) ?? 0)
+        }
+        let hourlyCloud: [Int] = ((hourly?["cloud_cover"] as? [Any]) ?? []).map {
+            ($0 as? Int) ?? Int(($0 as? Double) ?? 0)
+        }
+        let hourlySolar: [Double] = ((hourly?["shortwave_radiation"] as? [Any]) ?? []).map {
+            ($0 as? Double) ?? Double(($0 as? Int) ?? 0)
+        }
 
         let hourPrefix = String(curTimeIso.prefix(13))
         var startIdx = 0
         if !hourPrefix.isEmpty, let foundIdx = hourlyTimes.firstIndex(where: { $0.hasPrefix(hourPrefix) }) {
             startIdx = foundIdx
+        }
+
+        let todayPrefix = dailyTimes.first.flatMap { $0.count >= 10 ? $0 : nil } ?? String(curTimeIso.prefix(10))
+        var todayTimelineItems: [HourlyForecastItem] = []
+        for i in 0..<hourlyTimes.count {
+            let iso = hourlyTimes[i]
+            if !todayPrefix.isEmpty {
+                if !iso.hasPrefix(todayPrefix) {
+                    if !todayTimelineItems.isEmpty { break } else { continue }
+                }
+            } else if todayTimelineItems.count >= 24 {
+                break
+            }
+            let code = i < hourlyCodes.count ? hourlyCodes[i] : weatherCode
+            let temp = i < hourlyTemps.count ? hourlyTemps[i] : tempF
+            let precip = i < hourlyPrecip.count ? hourlyPrecip[i] : 0
+            let mm = i < hourlyPrecipMm.count ? max(0.0, hourlyPrecipMm[i]) : 0.0
+            let cloud = i < hourlyCloud.count ? min(100, max(0, hourlyCloud[i])) : curCloudCover
+            let solarWm2 = i < hourlySolar.count ? max(0.0, hourlySolar[i]) : 0.0
+            let isNow = (i == startIdx)
+            todayTimelineItems.append(
+                HourlyForecastItem(
+                    timeLabel: isNow ? "Now" : formatHour(iso),
+                    tempF: temp,
+                    weatherCode: code,
+                    condition: WmoWeatherCodes.shortLabel(for: code),
+                    precipProbPercent: precip,
+                    isNow: isNow,
+                    isoTimestamp: iso,
+                    precipitationMm: mm,
+                    cloudCoverPercent: cloud,
+                    isPast: i < startIdx,
+                    shortwaveRadiationWm2: solarWm2
+                )
+            )
         }
 
         let endIdx = min(startIdx + 18, hourlyTimes.count)
@@ -66,6 +118,9 @@ public enum HallstatWeatherParser {
                 let code = i < hourlyCodes.count ? hourlyCodes[i] : weatherCode
                 let temp = i < hourlyTemps.count ? hourlyTemps[i] : tempF
                 let precip = i < hourlyPrecip.count ? hourlyPrecip[i] : 0
+                let mm = i < hourlyPrecipMm.count ? max(0.0, hourlyPrecipMm[i]) : 0.0
+                let cloud = i < hourlyCloud.count ? min(100, max(0, hourlyCloud[i])) : curCloudCover
+                let solarWm2 = i < hourlySolar.count ? max(0.0, hourlySolar[i]) : 0.0
                 let isNow = (i == startIdx)
                 hourlyItems.append(
                     HourlyForecastItem(
@@ -75,7 +130,11 @@ public enum HallstatWeatherParser {
                         condition: WmoWeatherCodes.shortLabel(for: code),
                         precipProbPercent: precip,
                         isNow: isNow,
-                        isoTimestamp: hourlyTimes[i]
+                        isoTimestamp: hourlyTimes[i],
+                        precipitationMm: mm,
+                        cloudCoverPercent: cloud,
+                        isPast: false,
+                        shortwaveRadiationWm2: solarWm2
                     )
                 )
             }
@@ -129,8 +188,158 @@ public enum HallstatWeatherParser {
             airQuality: nil,
             updatedAt: Date(),
             timezoneId: timezoneId,
-            utcOffsetSeconds: utcOffsetSeconds
+            utcOffsetSeconds: utcOffsetSeconds,
+            currentPrecipMm: curPrecipMm,
+            cloudCoverPercent: curCloudCover,
+            todayPrecipSumMm: max(0.0, dailyPrecipSum.first ?? 0.0),
+            todayPrecipProbMax: dailyPrecip.first ?? 0,
+            todayTimeline: todayTimelineItems,
+            windDirectionDeg: ((windDeg % 360) + 360) % 360,
+            windGustsMph: windGustsMph,
+            visibilityMeters: visibilityMeters,
+            sunshineDurationSec: max(0.0, dailySunshine.first ?? 0.0)
         )
+    }
+
+    public struct GridCoordSpec: Equatable {
+        public let row: Int
+        public let col: Int
+        public let latitude: Double
+        public let longitude: Double
+    }
+
+    public static func buildRegionalGridCoords(
+        centerLat: Double,
+        centerLon: Double,
+        gridSize: Int = 5,
+        approximatePrivacy: Bool = true,
+        stepScale: Double = 1.0
+    ) -> [GridCoordSpec] {
+        let half = gridSize / 2
+        let latStep = 1.0 * stepScale
+        let lonStep = 1.25 * stepScale
+        var out: [GridCoordSpec] = []
+        out.reserveCapacity(gridSize * gridSize)
+        for r in 0..<gridSize {
+            let lat = min(84.0, max(-84.0, centerLat + Double(half - r) * latStep))
+            for c in 0..<gridSize {
+                var lon = centerLon + Double(c - half) * lonStep
+                if lon > 180.0 { lon -= 360.0 }
+                if lon < -180.0 { lon += 360.0 }
+                out.append(
+                    GridCoordSpec(
+                        row: r,
+                        col: c,
+                        latitude: HallstatPrivacy.roundCoord(lat, approximate: approximatePrivacy),
+                        longitude: HallstatPrivacy.roundCoord(lon, approximate: approximatePrivacy)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    public static func synthesizeRegionalCells(
+        coords: [GridCoordSpec],
+        weather: LocationWeather?
+    ) -> [RegionalWeatherCell] {
+        guard let weather else { return [] }
+        let baseCloud = min(100, max(0, weather.cloudCoverPercent))
+        let basePrecip = max(0.0, weather.currentPrecipMm)
+        let baseWind = max(0.0, weather.windSpeedMph)
+        let baseDir = ((weather.windDirectionDeg % 360) + 360) % 360
+        return coords.map { spec in
+            let dRow = spec.row - 2
+            let dCol = spec.col - 2
+            let cloudAdj = min(100, max(0, baseCloud + dRow * 3 - dCol * 2))
+            let windAdj = max(0.0, baseWind * (1.0 + Double(dCol - dRow) * 0.04))
+            let dirAdj = (((baseDir + dRow * 4 - dCol * 3) % 360) + 360) % 360
+            return RegionalWeatherCell(
+                row: spec.row,
+                col: spec.col,
+                latitude: spec.latitude,
+                longitude: spec.longitude,
+                cloudCoverPercent: cloudAdj,
+                precipitationMm: basePrecip,
+                windSpeedMph: windAdj,
+                windDirectionDeg: dirAdj
+            )
+        }
+    }
+
+    public static func parseRegionalGrid(data: Data, coords: [GridCoordSpec]) -> [RegionalWeatherCell] {
+        guard let parsed = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        let items: [[String: Any]]
+        if let arr = parsed as? [[String: Any]] {
+            items = arr
+        } else if let single = parsed as? [String: Any] {
+            items = [single]
+        } else {
+            return []
+        }
+        let count = min(items.count, coords.count)
+        var cells: [RegionalWeatherCell] = []
+        cells.reserveCapacity(count)
+        for i in 0..<count {
+            guard let cur = items[i]["current"] as? [String: Any] else { continue }
+            let cloud = (cur["cloud_cover"] as? Int) ?? Int((cur["cloud_cover"] as? Double) ?? 0)
+            let precip = (cur["precipitation"] as? Double) ?? Double((cur["precipitation"] as? Int) ?? 0)
+            let windSpd = (cur["wind_speed_10m"] as? Double) ?? Double((cur["wind_speed_10m"] as? Int) ?? 0)
+            let windDir = (cur["wind_direction_10m"] as? Int) ?? Int((cur["wind_direction_10m"] as? Double) ?? 0)
+            let spec = coords[i]
+            cells.append(
+                RegionalWeatherCell(
+                    row: spec.row,
+                    col: spec.col,
+                    latitude: spec.latitude,
+                    longitude: spec.longitude,
+                    cloudCoverPercent: min(100, max(0, cloud)),
+                    precipitationMm: max(0.0, precip),
+                    windSpeedMph: max(0.0, windSpd),
+                    windDirectionDeg: ((windDir % 360) + 360) % 360
+                )
+            )
+        }
+        return cells
+    }
+
+    public static func parseRainViewerTimelineFrames(data: Data) -> [RadarTimelineFrame] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let radar = root["radar"] as? [String: Any] else {
+            return []
+        }
+        let rawHost = ((root["host"] as? String) ?? "https://tilecache.rainviewer.com")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard rawHost.hasPrefix("https://") else { return [] }
+
+        var frames: [RadarTimelineFrame] = []
+        if let past = radar["past"] as? [[String: Any]] {
+            for item in past {
+                guard let path = item["path"] as? String, !path.isEmpty else { continue }
+                let t = (item["time"] as? Int) ?? Int((item["time"] as? Double) ?? 0)
+                if t > 0 {
+                    frames.append(RadarTimelineFrame(epochSec: t, baseUrl: "\(rawHost)\(path)", isNowcast: false))
+                }
+            }
+        }
+        if let nowcast = radar["nowcast"] as? [[String: Any]] {
+            for item in nowcast.prefix(2) {
+                guard let path = item["path"] as? String, !path.isEmpty else { continue }
+                let t = (item["time"] as? Int) ?? Int((item["time"] as? Double) ?? 0)
+                if t > 0 {
+                    frames.append(RadarTimelineFrame(epochSec: t, baseUrl: "\(rawHost)\(path)", isNowcast: true))
+                }
+            }
+        }
+        return frames
+    }
+
+    public static func parseRainViewerRadarFrame(data: Data) -> (baseUrl: String, epochSec: Int)? {
+        let frames = parseRainViewerTimelineFrames(data: data)
+        guard let latestPast = frames.last(where: { !$0.isNowcast }) ?? frames.last else {
+            return nil
+        }
+        return (latestPast.baseUrl, latestPast.epochSec)
     }
 
     public static func parseNwsAlerts(data: Data) -> [WeatherHazard] {
@@ -180,6 +389,483 @@ public enum HallstatWeatherParser {
         return AirQualitySnapshot(usAqi: aqi, pm25: pm25, pm10: pm10, categoryLabel: cat)
     }
 
+    public static func parsePollenFromAirQualityOrEstimate(
+        data: Data?,
+        latitude: Double,
+        weather: LocationWeather,
+        now: Date = Date()
+    ) -> PollenSnapshot {
+        var cur: [String: Any]? = nil
+        if let data,
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            cur = root["current"] as? [String: Any]
+        }
+        func readNullable(_ key: String) -> Double? {
+            guard let raw = cur?[key], !(raw is NSNull) else { return nil }
+            if let d = raw as? Double, !d.isNaN { return d }
+            if let i = raw as? Int { return Double(i) }
+            return nil
+        }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = weather.resolvedTimeZone()
+        let doy = cal.ordinality(of: .day, in: .year, for: now) ?? 120
+        return PollenSnapshot.fromMeasuredOrEstimate(
+            alder: readNullable("alder_pollen"),
+            birch: readNullable("birch_pollen"),
+            grass: readNullable("grass_pollen"),
+            mugwort: readNullable("mugwort_pollen"),
+            olive: readNullable("olive_pollen"),
+            ragweed: readNullable("ragweed_pollen"),
+            latitude: latitude,
+            dayOfYear: doy,
+            tempF: weather.tempF,
+            humidityPercent: weather.humidityPercent,
+            windSpeedMph: weather.windSpeedMph,
+            precipMm: weather.currentPrecipMm,
+            weatherCode: weather.weatherCode
+        )
+    }
+
+    public static func parseTimezoneFromAirQuality(data: Data?) -> (timezoneId: String, utcOffsetSeconds: Int?) {
+        guard let data,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return ("", nil)
+        }
+        let tz = (root["timezone"] as? String) ?? ""
+        let off = (root["utc_offset_seconds"] as? Int)
+            ?? (root["utc_offset_seconds"] as? Double).map { Int($0.rounded()) }
+        return (tz, off)
+    }
+
+    public static func metSymbolToWmoCode(_ symbol: String) -> Int {
+        let base = symbol.lowercased().split(separator: "_").first.map(String.init) ?? symbol.lowercased()
+        if base.contains("thunder") { return 95 }
+        switch base {
+        case "clearsky": return 0
+        case "fair": return 1
+        case "partlycloudy": return 2
+        case "cloudy": return 3
+        case "fog": return 45
+        case "heavysnow", "heavysnowshowers": return 75
+        case "lightsnow", "lightsnowshowers": return 71
+        case "heavyrain": return 65
+        case "heavyrainshowers": return 82
+        case "lightrainshowers", "rainshowers": return 80
+        case "lightrain": return 61
+        default:
+            if base.contains("sleet") { return 67 }
+            if base.contains("snow") { return 73 }
+            if base.contains("rain") { return 63 }
+            return 2
+        }
+    }
+
+    public static func parseMetNorway(
+        locationId: String,
+        data: Data,
+        latitude: Double,
+        longitude: Double,
+        timezoneIdHint: String = "",
+        utcOffsetHint: Int? = nil,
+        now: Date = Date()
+    ) -> LocationWeather? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let props = root["properties"] as? [String: Any],
+              let timeseries = props["timeseries"] as? [[String: Any]],
+              !timeseries.isEmpty else {
+            return nil
+        }
+
+        let estOffsetSec = utcOffsetHint ?? (min(14, max(-12, Int((longitude / 15.0).rounded()))) * 3600)
+        let tz: TimeZone = (!timezoneIdHint.isEmpty ? TimeZone(identifier: timezoneIdHint) : nil)
+            ?? TimeZone(secondsFromGMT: min(64800, max(-64800, estOffsetSec)))
+            ?? .gmt
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let resolvedOffsetSec = utcOffsetHint ?? tz.secondsFromGMT(for: now)
+
+        let localDateFmt = DateFormatter()
+        localDateFmt.locale = Locale(identifier: "en_US_POSIX")
+        localDateFmt.timeZone = tz
+        localDateFmt.dateFormat = "yyyy-MM-dd"
+
+        let todayDateStr = localDateFmt.string(from: now)
+        let dayOfYear = cal.ordinality(of: .day, in: .year, for: now) ?? 355
+        let curHour = cal.component(.hour, from: now)
+
+        let (srMins, ssMins) = AstronomyHelper.estimateSunriseSunsetMinutes(
+            latitude: latitude,
+            longitude: longitude,
+            dayOfYear: dayOfYear,
+            utcOffsetSeconds: resolvedOffsetSec
+        )
+        let sunriseIso = String(format: "%@T%02d:%02d", todayDateStr, srMins / 60, srMins % 60)
+        let sunsetIso = String(format: "%@T%02d:%02d", todayDateStr, ssMins / 60, ssMins % 60)
+
+        let isoBasic = ISO8601DateFormatter()
+        isoBasic.formatOptions = [.withInternetDateTime]
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        func readNum(_ dict: [String: Any]?, _ key: String) -> Double? {
+            guard let raw = dict?[key], !(raw is NSNull) else { return nil }
+            if let d = raw as? Double, !d.isNaN { return d }
+            if let i = raw as? Int { return Double(i) }
+            return nil
+        }
+
+        struct MetPoint {
+            let date: Date
+            let dateStr: String
+            let hour: Int
+            let dayOfYear: Int
+            let tempF: Double
+            let feelsF: Double
+            let humidity: Int
+            let windMph: Double
+            let windGustMph: Double
+            let windDeg: Int
+            let cloudPct: Int
+            let fogPct: Double
+            let uvClear: Double
+            let precipMm: Double
+            let precipProb: Int
+            let wmoCode: Int
+            let min6hF: Double?
+            let max6hF: Double?
+        }
+
+        var points: [MetPoint] = []
+        points.reserveCapacity(timeseries.count)
+        for entry in timeseries {
+            guard let timeStr = entry["time"] as? String,
+                  let dt = isoBasic.date(from: timeStr) ?? isoFrac.date(from: timeStr),
+                  let dataObj = entry["data"] as? [String: Any],
+                  let instant = dataObj["instant"] as? [String: Any],
+                  let details = instant["details"] as? [String: Any] else {
+                continue
+            }
+
+            let tempC = readNum(details, "air_temperature") ?? 15.0
+            let tempF = tempC * 9.0 / 5.0 + 32.0
+            let feelsF = readNum(details, "apparent_air_temperature").map { $0 * 9.0 / 5.0 + 32.0 } ?? tempF
+            let hum = min(100, max(0, Int((readNum(details, "relative_humidity") ?? 55.0).rounded())))
+            let windMs = max(0.0, readNum(details, "wind_speed") ?? 0.0)
+            let windMph = windMs * 2.23694
+            let gustMph: Double = {
+                if let gMs = readNum(details, "wind_speed_of_gust"), gMs > 0 {
+                    return max(windMph, gMs * 2.23694)
+                }
+                return windMph * 1.42
+            }()
+            let windDeg = ((Int((readNum(details, "wind_from_direction") ?? 0.0).rounded()) % 360) + 360) % 360
+            let cloudPct = min(100, max(0, Int((readNum(details, "cloud_area_fraction") ?? 25.0).rounded())))
+            let fogPct = min(100.0, max(0.0, readNum(details, "fog_area_fraction") ?? 0.0))
+            let uvClear = max(0.0, readNum(details, "ultraviolet_index_clear_sky") ?? 0.0)
+
+            let n1 = dataObj["next_1_hours"] as? [String: Any]
+            let n6 = dataObj["next_6_hours"] as? [String: Any]
+            let n12 = dataObj["next_12_hours"] as? [String: Any]
+            let sym = ((n1?["summary"] as? [String: Any])?["symbol_code"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                ?? ((n6?["summary"] as? [String: Any])?["symbol_code"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                ?? ((n12?["summary"] as? [String: Any])?["symbol_code"] as? String)
+                ?? "partlycloudy_day"
+            let wmoCode = metSymbolToWmoCode(sym)
+
+            let n1Det = n1?["details"] as? [String: Any]
+            let n6Det = n6?["details"] as? [String: Any]
+            let precipMm: Double = {
+                if let p1 = readNum(n1Det, "precipitation_amount") { return max(0.0, p1) }
+                if let p6 = readNum(n6Det, "precipitation_amount") { return max(0.0, p6 / 6.0) }
+                return 0.0
+            }()
+            let explicitProb = readNum(n1Det, "probability_of_precipitation")
+                ?? readNum(n6Det, "probability_of_precipitation")
+            let precipProb: Int = {
+                if let ep = explicitProb { return min(100, max(0, Int(ep.rounded()))) }
+                if precipMm >= 2.5 { return 90 }
+                if precipMm >= 0.8 { return 75 }
+                if precipMm >= 0.15 { return 55 }
+                if precipMm > 0.01 || WmoWeatherCodes.isPrecipitationCode(wmoCode) { return 38 }
+                return 0
+            }()
+            let min6hF = readNum(n6Det, "air_temperature_min").map { $0 * 9.0 / 5.0 + 32.0 }
+            let max6hF = readNum(n6Det, "air_temperature_max").map { $0 * 9.0 / 5.0 + 32.0 }
+
+            points.append(
+                MetPoint(
+                    date: dt,
+                    dateStr: localDateFmt.string(from: dt),
+                    hour: cal.component(.hour, from: dt),
+                    dayOfYear: cal.ordinality(of: .day, in: .year, for: dt) ?? dayOfYear,
+                    tempF: tempF,
+                    feelsF: feelsF,
+                    humidity: hum,
+                    windMph: windMph,
+                    windGustMph: gustMph,
+                    windDeg: windDeg,
+                    cloudPct: cloudPct,
+                    fogPct: fogPct,
+                    uvClear: uvClear,
+                    precipMm: precipMm,
+                    precipProb: precipProb,
+                    wmoCode: wmoCode,
+                    min6hF: min6hF,
+                    max6hF: max6hF
+                )
+            )
+        }
+
+        guard !points.isEmpty else { return nil }
+        let threshold = now.addingTimeInterval(-3500.0)
+        let startIdx = points.firstIndex(where: { $0.date >= threshold }) ?? 0
+        let cur = points[startIdx]
+
+        var hourlyItems: [HourlyForecastItem] = []
+        for i in startIdx..<min(startIdx + 18, points.count) {
+            let p = points[i]
+            let isoLocal = String(format: "%@T%02d:00", p.dateStr, p.hour)
+            let solWm2 = AstronomyHelper.estimateSolarIrradianceWm2(
+                latitude: latitude,
+                longitude: longitude,
+                dayOfYear: p.dayOfYear,
+                utcOffsetSeconds: resolvedOffsetSec,
+                localMinutesOfDay: Double(p.hour) * 60.0 - 30.0,
+                cloudCoverPercent: p.cloudPct
+            )
+            let isNow = (i == startIdx)
+            hourlyItems.append(
+                HourlyForecastItem(
+                    timeLabel: isNow ? "Now" : formatHour(isoLocal),
+                    tempF: p.tempF,
+                    weatherCode: p.wmoCode,
+                    condition: WmoWeatherCodes.shortLabel(for: p.wmoCode),
+                    precipProbPercent: p.precipProb,
+                    isNow: isNow,
+                    isoTimestamp: isoLocal,
+                    precipitationMm: p.precipMm,
+                    cloudCoverPercent: p.cloudPct,
+                    isPast: false,
+                    shortwaveRadiationWm2: solWm2
+                )
+            )
+        }
+
+        var todayByHour: [Int: MetPoint] = [:]
+        for p in points where p.dateStr == todayDateStr {
+            todayByHour[p.hour] = p
+        }
+        var todayTimeline: [HourlyForecastItem] = []
+        todayTimeline.reserveCapacity(24)
+        var sunshineSec = 0.0
+        for hr in 0...23 {
+            let p = todayByHour[hr]
+            let cloud = p?.cloudPct ?? cur.cloudPct
+            let code = p?.wmoCode ?? cur.wmoCode
+            let tF = p?.tempF ?? cur.tempF
+            let mm = p?.precipMm ?? 0.0
+            let prob = p?.precipProb ?? 0
+            let isoLocal = String(format: "%@T%02d:00", todayDateStr, hr)
+            let solWm2 = AstronomyHelper.estimateSolarIrradianceWm2(
+                latitude: latitude,
+                longitude: longitude,
+                dayOfYear: dayOfYear,
+                utcOffsetSeconds: resolvedOffsetSec,
+                localMinutesOfDay: Double(hr) * 60.0 - 30.0,
+                cloudCoverPercent: cloud
+            )
+            if solWm2 >= 120.0 {
+                sunshineSec += 3600.0 * min(1.0, max(0.15, 1.0 - (Double(cloud) / 100.0) * 0.78))
+            }
+            let isNow = (hr == curHour)
+            todayTimeline.append(
+                HourlyForecastItem(
+                    timeLabel: isNow ? "Now" : formatHour(isoLocal),
+                    tempF: tF,
+                    weatherCode: code,
+                    condition: WmoWeatherCodes.shortLabel(for: code),
+                    precipProbPercent: prob,
+                    isNow: isNow,
+                    isoTimestamp: isoLocal,
+                    precipitationMm: mm,
+                    cloudCoverPercent: cloud,
+                    isPast: hr < curHour,
+                    shortwaveRadiationWm2: solWm2
+                )
+            )
+        }
+
+        let todayPts = points.filter { $0.dateStr == todayDateStr }
+        let effTodayPts = todayPts.isEmpty ? [cur] : todayPts
+        let todayHigh = max(
+            effTodayPts.map(\.tempF).max() ?? cur.tempF,
+            effTodayPts.compactMap(\.max6hF).max() ?? cur.tempF
+        )
+        let todayLow = min(
+            effTodayPts.map(\.tempF).min() ?? cur.tempF,
+            effTodayPts.compactMap(\.min6hF).min() ?? cur.tempF
+        )
+        let todayUv = effTodayPts.map { pt -> Double in
+            let cf = Double(pt.cloudPct) / 100.0
+            return max(0.0, pt.uvClear * (1.0 - 0.65 * cf * cf))
+        }.max() ?? 0.0
+        let todayPrecipSum = todayTimeline.reduce(0.0) { $0 + $1.precipitationMm }
+        let todayPrecipProbMax = todayTimeline.map(\.precipProbPercent).max() ?? cur.precipProb
+
+        let visibilityMeters: Double = {
+            if cur.fogPct >= 50.0 { return 1200.0 }
+            if cur.fogPct >= 20.0 { return 4800.0 }
+            if cur.precipMm >= 4.0 { return 6400.0 }
+            if cur.precipMm >= 0.8 { return 11200.0 }
+            return 16093.0
+        }()
+
+        let futureGrouped = Dictionary(grouping: points.filter { $0.dateStr > todayDateStr }, by: \.dateStr)
+        let futureDates = futureGrouped.keys.sorted().prefix(6)
+        var dailyItems: [DailyForecastItem] = []
+        for dStr in futureDates {
+            guard let dayPts = futureGrouped[dStr], !dayPts.isEmpty else { continue }
+            let rawHi = dayPts.map(\.tempF).max() ?? cur.tempF
+            let rawLo = dayPts.map(\.tempF).min() ?? cur.tempF
+            let hi = max(rawHi, dayPts.compactMap(\.max6hF).max() ?? rawHi)
+            let lo = min(rawLo, dayPts.compactMap(\.min6hF).min() ?? rawLo)
+            let middayPt = dayPts.min(by: { abs($0.hour - 13) < abs($1.hour - 13) }) ?? dayPts[0]
+            let wetPt = dayPts
+                .filter { WmoWeatherCodes.isPrecipitationCode($0.wmoCode) }
+                .max(by: { $0.wmoCode < $1.wmoCode })
+            let domCode = wetPt?.wmoCode ?? middayPt.wmoCode
+            let maxProb = dayPts.map(\.precipProb).max() ?? 0
+            dailyItems.append(
+                DailyForecastItem(
+                    dayLabel: formatDay(dStr),
+                    dateLabel: dStr,
+                    weatherCode: domCode,
+                    condition: WmoWeatherCodes.shortLabel(for: domCode),
+                    lowF: lo,
+                    highF: hi,
+                    precipProbPercent: maxProb
+                )
+            )
+        }
+
+        return LocationWeather(
+            locationId: locationId,
+            tempF: cur.tempF,
+            feelsLikeF: cur.feelsF,
+            highF: todayHigh,
+            lowF: todayLow,
+            humidityPercent: cur.humidity,
+            windSpeedMph: cur.windMph,
+            windCardinal: WmoWeatherCodes.cardinal(from: cur.windDeg),
+            uvIndex: todayUv,
+            weatherCode: cur.wmoCode,
+            conditionLabel: WmoWeatherCodes.label(for: cur.wmoCode),
+            sunrise: formatTime(sunriseIso),
+            sunset: formatTime(sunsetIso),
+            sunriseIso: sunriseIso,
+            sunsetIso: sunsetIso,
+            hourlyRestOfDay: hourlyItems,
+            dailyForecast: dailyItems,
+            hazards: [],
+            airQuality: nil,
+            updatedAt: now,
+            timezoneId: timezoneIdHint,
+            utcOffsetSeconds: resolvedOffsetSec,
+            currentPrecipMm: cur.precipMm,
+            cloudCoverPercent: cur.cloudPct,
+            todayPrecipSumMm: todayPrecipSum,
+            todayPrecipProbMax: todayPrecipProbMax,
+            todayTimeline: todayTimeline,
+            windDirectionDeg: cur.windDeg,
+            windGustsMph: cur.windGustMph,
+            visibilityMeters: visibilityMeters,
+            sunshineDurationSec: sunshineSec,
+            latitude: latitude,
+            pollen: nil,
+            isOfflineFallback: false
+        )
+    }
+
+    public static func buildAstronomicalOfflineFallback(
+        locationId: String,
+        latitude: Double,
+        longitude: Double,
+        now: Date = Date()
+    ) -> LocationWeather {
+        let estOffsetSec = min(14, max(-12, Int((longitude / 15.0).rounded()))) * 3600
+        let tz = TimeZone(secondsFromGMT: estOffsetSec) ?? .gmt
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let localDateFmt = DateFormatter()
+        localDateFmt.locale = Locale(identifier: "en_US_POSIX")
+        localDateFmt.timeZone = tz
+        localDateFmt.dateFormat = "yyyy-MM-dd"
+        let dateStr = localDateFmt.string(from: now)
+        let doy = cal.ordinality(of: .day, in: .year, for: now) ?? 355
+        let curHr = cal.component(.hour, from: now)
+        let (srMins, ssMins) = AstronomyHelper.estimateSunriseSunsetMinutes(
+            latitude: latitude,
+            longitude: longitude,
+            dayOfYear: doy,
+            utcOffsetSeconds: estOffsetSec
+        )
+        let srIso = String(format: "%@T%02d:%02d", dateStr, srMins / 60, srMins % 60)
+        let ssIso = String(format: "%@T%02d:%02d", dateStr, ssMins / 60, ssMins % 60)
+        let timeline: [HourlyForecastItem] = (0...23).map { hr in
+            let iso = String(format: "%@T%02d:00", dateStr, hr)
+            let wm2 = AstronomyHelper.estimateSolarIrradianceWm2(
+                latitude: latitude,
+                longitude: longitude,
+                dayOfYear: doy,
+                utcOffsetSeconds: estOffsetSec,
+                localMinutesOfDay: Double(hr) * 60.0 - 30.0,
+                cloudCoverPercent: 25
+            )
+            return HourlyForecastItem(
+                timeLabel: hr == curHr ? "Now" : formatHour(iso),
+                tempF: 62.0,
+                weatherCode: 2,
+                condition: "Cloudy",
+                precipProbPercent: 0,
+                isNow: hr == curHr,
+                isoTimestamp: iso,
+                precipitationMm: 0.0,
+                cloudCoverPercent: 25,
+                isPast: hr < curHr,
+                shortwaveRadiationWm2: wm2
+            )
+        }
+        return LocationWeather(
+            locationId: locationId,
+            tempF: 62.0,
+            feelsLikeF: 61.0,
+            highF: 67.0,
+            lowF: 48.0,
+            humidityPercent: 58,
+            windSpeedMph: 7.0,
+            windCardinal: "NW",
+            uvIndex: 3.0,
+            weatherCode: 2,
+            conditionLabel: "Offline",
+            sunrise: formatTime(srIso),
+            sunset: formatTime(ssIso),
+            sunriseIso: srIso,
+            sunsetIso: ssIso,
+            hourlyRestOfDay: [],
+            dailyForecast: [],
+            hazards: [],
+            airQuality: nil,
+            updatedAt: now,
+            timezoneId: "",
+            utcOffsetSeconds: estOffsetSec,
+            todayTimeline: timeline,
+            sunshineDurationSec: Double(max(0, ssMins - srMins)) * 45.0,
+            latitude: latitude,
+            pollen: nil,
+            isOfflineFallback: true
+        )
+    }
+
     private static func formatHour(_ iso: String) -> String {
         let parts = iso.split(separator: "T")
         guard parts.count == 2, let hour = Int(parts[1].prefix(2)) else { return iso }
@@ -202,6 +888,7 @@ public enum HallstatWeatherParser {
     private static let dayInputFormatter: DateFormatter = {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(secondsFromGMT: 0)
         fmt.dateFormat = "yyyy-MM-dd"
         return fmt
     }()
@@ -209,6 +896,7 @@ public enum HallstatWeatherParser {
     private static let dayOutputFormatter: DateFormatter = {
         let out = DateFormatter()
         out.locale = Locale(identifier: "en_US")
+        out.timeZone = TimeZone(secondsFromGMT: 0)
         out.dateFormat = "EEE"
         return out
     }()
@@ -634,6 +1322,27 @@ public final class HallstatNetworkClient {
     private let ipCacheLock = NSLock()
     private var ipLocationCache: IpLocationCacheEntry?
 
+    private struct RadarTimelineCacheEntry {
+        let frames: [RadarTimelineFrame]
+        let fetchedAt: Date
+    }
+    private struct MapSnapshotCacheEntry {
+        let data: PrecipitationMapData
+        let fetchedAt: Date
+    }
+    private let mapCacheLock = NSLock()
+    private var radarTimelineCache: RadarTimelineCacheEntry?
+    private var tileDataCache: [String: Data] = [:]
+    private var mapSnapshotCache: [String: MapSnapshotCacheEntry] = [:]
+    private static let mapCacheTtl: TimeInterval = 600
+    private static let maxTileBytes = 256 * 1024
+
+    private let weatherStateLock = NSLock()
+    private var openMeteoCooldownUntil: Date = .distantPast
+    private var lastGoodWeatherByGrid: [String: LocationWeather] = [:]
+    private static let openMeteoCooldownSec: TimeInterval = 15 * 60
+    private static let userAgentHeader = "HallstatApple/1.0-rc.3 (https://medusko.com; support@medusko.com)"
+
     private static func privateConfiguration(_ base: URLSessionConfiguration, timeout: TimeInterval) -> URLSessionConfiguration {
         base.timeoutIntervalForRequest = timeout
         base.timeoutIntervalForResource = max(timeout * 2.0, 10.0)
@@ -733,49 +1442,441 @@ public final class HallstatNetworkClient {
         return HallstatWeatherParser.parseGeocoding(data: data)
     }
 
+    private func readOpenMeteoCooldown() -> Date {
+        weatherStateLock.lock()
+        defer { weatherStateLock.unlock() }
+        return openMeteoCooldownUntil
+    }
+
+    private func markOpenMeteoRateLimited() {
+        weatherStateLock.lock()
+        defer { weatherStateLock.unlock() }
+        openMeteoCooldownUntil = Date().addingTimeInterval(Self.openMeteoCooldownSec)
+    }
+
+    private func readLastGoodWeather(gridKey: String, locationId: String) -> LocationWeather? {
+        weatherStateLock.lock()
+        defer { weatherStateLock.unlock() }
+        guard let cached = lastGoodWeatherByGrid[gridKey] else { return nil }
+        if cached.locationId == locationId { return cached }
+        return LocationWeather(
+            locationId: locationId,
+            tempF: cached.tempF,
+            feelsLikeF: cached.feelsLikeF,
+            highF: cached.highF,
+            lowF: cached.lowF,
+            humidityPercent: cached.humidityPercent,
+            windSpeedMph: cached.windSpeedMph,
+            windCardinal: cached.windCardinal,
+            uvIndex: cached.uvIndex,
+            weatherCode: cached.weatherCode,
+            conditionLabel: cached.conditionLabel,
+            sunrise: cached.sunrise,
+            sunset: cached.sunset,
+            sunriseIso: cached.sunriseIso,
+            sunsetIso: cached.sunsetIso,
+            hourlyRestOfDay: cached.hourlyRestOfDay,
+            dailyForecast: cached.dailyForecast,
+            hazards: cached.hazards,
+            airQuality: cached.airQuality,
+            updatedAt: cached.updatedAt,
+            timezoneId: cached.timezoneId,
+            utcOffsetSeconds: cached.utcOffsetSeconds,
+            currentPrecipMm: cached.currentPrecipMm,
+            cloudCoverPercent: cached.cloudCoverPercent,
+            todayPrecipSumMm: cached.todayPrecipSumMm,
+            todayPrecipProbMax: cached.todayPrecipProbMax,
+            todayTimeline: cached.todayTimeline,
+            windDirectionDeg: cached.windDirectionDeg,
+            windGustsMph: cached.windGustsMph,
+            visibilityMeters: cached.visibilityMeters,
+            sunshineDurationSec: cached.sunshineDurationSec,
+            latitude: cached.latitude,
+            pollen: cached.pollen,
+            isOfflineFallback: false
+        )
+    }
+
+    private func writeLastGoodWeather(gridKey: String, weather: LocationWeather) {
+        weatherStateLock.lock()
+        defer { weatherStateLock.unlock() }
+        lastGoodWeatherByGrid[gridKey] = weather
+    }
+
+    private func fetchMetNorwayWeather(
+        locationId: String,
+        latStr: String,
+        lonStr: String,
+        latitude: Double,
+        longitude: Double,
+        timezoneIdHint: String,
+        utcOffsetHint: Int?
+    ) async -> LocationWeather? {
+        guard let url = URL(string: "https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=\(latStr)&lon=\(lonStr)") else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.setValue(Self.userAgentHeader, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await wanSession.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            return nil
+        }
+        return HallstatWeatherParser.parseMetNorway(
+            locationId: locationId,
+            data: data,
+            latitude: latitude,
+            longitude: longitude,
+            timezoneIdHint: timezoneIdHint,
+            utcOffsetHint: utcOffsetHint
+        )
+    }
+
     public func fetchWeather(for slot: LocationSlot, approximatePrivacy: Bool = true) async -> LocationWeather? {
         let latStr = HallstatPrivacy.formatCoord(slot.latitude, approximate: approximatePrivacy)
         let lonStr = HallstatPrivacy.formatCoord(slot.longitude, approximate: approximatePrivacy)
         let safeLat = HallstatPrivacy.roundCoord(slot.latitude, approximate: approximatePrivacy)
         let safeLon = HallstatPrivacy.roundCoord(slot.longitude, approximate: approximatePrivacy)
+        let gridKey = HallstatPrivacy.gridKey(lat: safeLat, lon: safeLon, approximate: approximatePrivacy)
         let inUs = safeLat >= 18 && safeLat <= 72 && safeLon >= -172 && safeLon <= -64
 
-        guard let forecastUrl = URL(
-            string: "https://api.open-meteo.com/v1/forecast?latitude=\(latStr)&longitude=\(lonStr)&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=8"
-        ) else {
-            return nil
-        }
+        let forecastUrl = URL(
+            string: "https://api.open-meteo.com/v1/forecast?latitude=\(latStr)&longitude=\(lonStr)&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,precipitation,cloud_cover&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,cloud_cover,shortwave_radiation&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,precipitation_sum,sunshine_duration&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=mm&timezone=auto&forecast_days=8"
+        )
 
-        async let forecastPair = try? wanSession.data(from: forecastUrl)
+        let skipOpenMeteo = Date() < readOpenMeteoCooldown()
+        async let forecastPair: (Data, URLResponse)? = {
+            guard !skipOpenMeteo, let forecastUrl else { return nil }
+            var req = URLRequest(url: forecastUrl)
+            req.setValue(Self.userAgentHeader, forHTTPHeaderField: "User-Agent")
+            return try? await wanSession.data(for: req)
+        }()
         async let alertsResult: [WeatherHazard] = {
             guard inUs, let alertUrl = URL(string: "https://api.weather.gov/alerts/active?point=\(latStr),\(lonStr)") else {
                 return []
             }
             var req = URLRequest(url: alertUrl)
-            req.setValue("HallstatApple/1.0-beta.3 (https://medusko.com; support@medusko.com)", forHTTPHeaderField: "User-Agent")
+            req.setValue(Self.userAgentHeader, forHTTPHeaderField: "User-Agent")
             guard let (aData, aResp) = try? await wanSession.data(for: req),
                   (aResp as? HTTPURLResponse)?.statusCode == 200 else {
                 return []
             }
             return HallstatWeatherParser.parseNwsAlerts(data: aData)
         }()
-        async let aqiResult: AirQualitySnapshot? = {
-            guard let aqiUrl = URL(string: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=\(latStr)&longitude=\(lonStr)&current=us_aqi,pm2_5,pm10"),
+        async let rawAqiData: Data? = {
+            guard let aqiUrl = URL(string: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=\(latStr)&longitude=\(lonStr)&current=us_aqi,pm2_5,pm10,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen&timezone=auto"),
                   let (qData, qResp) = try? await wanSession.data(from: aqiUrl),
                   (qResp as? HTTPURLResponse)?.statusCode == 200 else {
                 return nil
             }
-            return HallstatWeatherParser.parseAirQuality(data: qData)
+            return qData
         }()
 
-        guard let (data, resp) = await forecastPair,
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              var parsed = HallstatWeatherParser.parseOpenMeteo(locationId: slot.id, data: data) else {
+        let aqiData = await rawAqiData
+        let (aqiTzId, aqiUtcOffset) = HallstatWeatherParser.parseTimezoneFromAirQuality(data: aqiData)
+
+        var baseWeather: LocationWeather? = nil
+        if let (data, resp) = await forecastPair {
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 429 {
+                markOpenMeteoRateLimited()
+            } else if status == 200 {
+                baseWeather = HallstatWeatherParser.parseOpenMeteo(locationId: slot.id, data: data)
+            }
+        }
+
+        if baseWeather == nil {
+            baseWeather = await fetchMetNorwayWeather(
+                locationId: slot.id,
+                latStr: latStr,
+                lonStr: lonStr,
+                latitude: safeLat,
+                longitude: safeLon,
+                timezoneIdHint: aqiTzId,
+                utcOffsetHint: aqiUtcOffset
+            )
+        }
+
+        guard var parsed = baseWeather else {
+            return readLastGoodWeather(gridKey: gridKey, locationId: slot.id)
+                ?? HallstatWeatherParser.buildAstronomicalOfflineFallback(
+                    locationId: slot.id,
+                    latitude: safeLat,
+                    longitude: safeLon
+                )
+        }
+
+        parsed.latitude = safeLat
+        parsed.hazards.append(contentsOf: await alertsResult)
+        if let aqiData, let aqi = HallstatWeatherParser.parseAirQuality(data: aqiData) {
+            parsed.airQuality = aqi
+            if aqi.usAqi > 100 && !parsed.hazards.contains(where: { $0.event.localizedCaseInsensitiveContains("Air Quality") }) {
+                parsed.hazards.append(
+                    WeatherHazard(
+                        id: "aqi_\(slot.id)",
+                        event: "Air Quality Advisory",
+                        severity: aqi.usAqi >= 151 ? .severe : .advisory,
+                        headline: "US AQI \(aqi.usAqi) (\(aqi.categoryLabel))",
+                        description: String(format: "Current fine particulate level (PM2.5) is %.1f ug/m3.", aqi.pm25),
+                        instruction: "Reduce prolonged or heavy outdoor exertion if sensitive to air pollution.",
+                        expires: "Current reading",
+                        source: "Air Quality Feed"
+                    )
+                )
+            }
+        }
+        parsed.pollen = HallstatWeatherParser.parsePollenFromAirQualityOrEstimate(
+            data: aqiData,
+            latitude: safeLat,
+            weather: parsed
+        )
+        writeLastGoodWeather(gridKey: gridKey, weather: parsed)
+        return parsed
+    }
+
+    public func fetchPrecipitationMapData(
+        for slot: LocationSlot,
+        isDarkStyle: Bool,
+        approximatePrivacy: Bool = true,
+        force: Bool = false,
+        centerLatOverride: Double? = nil,
+        centerLonOverride: Double? = nil,
+        displayZoom: Double = HallstatDefaults.defaultMapZoom,
+        activeWeather: LocationWeather? = nil
+    ) async -> PrecipitationMapData {
+        let cityLat = HallstatPrivacy.roundCoord(slot.latitude, approximate: approximatePrivacy)
+        let cityLon = HallstatPrivacy.roundCoord(slot.longitude, approximate: approximatePrivacy)
+        let viewLat = min(83.0, max(-83.0, HallstatPrivacy.roundCoord(centerLatOverride ?? slot.latitude, approximate: approximatePrivacy)))
+        let viewLon = min(180.0, max(-180.0, HallstatPrivacy.roundCoord(centerLonOverride ?? slot.longitude, approximate: approximatePrivacy)))
+        let clampedZoom = min(10.0, max(4.0, displayZoom))
+        let baseZoom = min(10, max(4, Int(floor(clampedZoom))))
+        let radarZoom = min(7, baseZoom)
+        let zoomBucket = Int((clampedZoom * 10.0).rounded())
+        let snapKey = "\(HallstatPrivacy.gridKey(lat: viewLat, lon: viewLon, approximate: approximatePrivacy))_\(zoomBucket)_\(isDarkStyle ? "dark" : "light")"
+
+        if !force, let cached = readCachedMapSnapshot(key: snapKey) {
+            return cached
+        }
+
+        let gridSize = 5
+        let stepScale = min(3.0, max(0.20, 64.0 / Double(1 << baseZoom)))
+        let gridCoords = HallstatWeatherParser.buildRegionalGridCoords(
+            centerLat: viewLat,
+            centerLon: viewLon,
+            gridSize: gridSize,
+            approximatePrivacy: approximatePrivacy,
+            stepScale: stepScale
+        )
+        let refWeather = activeWeather
+            ?? readLastGoodWeather(
+                gridKey: HallstatPrivacy.gridKey(lat: cityLat, lon: cityLon, approximate: approximatePrivacy),
+                locationId: slot.id
+            )
+        let synthesizedCells = HallstatWeatherParser.synthesizeRegionalCells(coords: gridCoords, weather: refWeather)
+
+        async let radarTimeline = fetchRadarTimelineFrames(force: force)
+
+        let centerBaseTx = Int(floor(WebMercatorProjection.lonToTileX(viewLon, zoom: baseZoom)))
+        let centerBaseTy = Int(floor(WebMercatorProjection.latToTileY(viewLat, zoom: baseZoom)))
+        var baseOffsets: [(Int, Int)] = []
+        for dy in -1...1 {
+            for dx in -1...1 {
+                baseOffsets.append((dx, dy))
+            }
+        }
+
+        let baseTiles: [PositionedTileData] = await withTaskGroup(of: PositionedTileData?.self) { group in
+            for (dx, dy) in baseOffsets {
+                let tx = WebMercatorProjection.wrapTileX(centerBaseTx + dx, zoom: baseZoom)
+                let ty = WebMercatorProjection.clampTileY(centerBaseTy + dy, zoom: baseZoom)
+                group.addTask {
+                    if isDarkStyle {
+                        let primaryUrl = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/\(baseZoom)/\(ty)/\(tx)"
+                        let fallbackUrl = "https://tile.openstreetmap.org/\(baseZoom)/\(tx)/\(ty).png"
+                        if let d = await self.fetchCachedTileData(cacheKey: "esri_dark:\(baseZoom):\(tx):\(ty)", urlStr: primaryUrl) {
+                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: d)
+                        }
+                        if let fb = await self.fetchCachedTileData(cacheKey: "osm:\(baseZoom):\(tx):\(ty)", urlStr: fallbackUrl) {
+                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: fb)
+                        }
+                        return nil
+                    } else {
+                        let primaryUrl = "https://tile.openstreetmap.org/\(baseZoom)/\(tx)/\(ty).png"
+                        let fallbackUrl = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/\(baseZoom)/\(ty)/\(tx)"
+                        if let d = await self.fetchCachedTileData(cacheKey: "osm:\(baseZoom):\(tx):\(ty)", urlStr: primaryUrl) {
+                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: d)
+                        }
+                        if let fb = await self.fetchCachedTileData(cacheKey: "esri_light:\(baseZoom):\(tx):\(ty)", urlStr: fallbackUrl) {
+                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: fb)
+                        }
+                        return nil
+                    }
+                }
+            }
+            var collected: [PositionedTileData] = []
+            for await item in group {
+                if let item { collected.append(item) }
+            }
+            return collected
+        }
+
+        let labelTiles: [PositionedTileData]
+        if isDarkStyle {
+            labelTiles = await withTaskGroup(of: PositionedTileData?.self) { group in
+                for (dx, dy) in baseOffsets {
+                    let tx = WebMercatorProjection.wrapTileX(centerBaseTx + dx, zoom: baseZoom)
+                    let ty = WebMercatorProjection.clampTileY(centerBaseTy + dy, zoom: baseZoom)
+                    let urlStr = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/\(baseZoom)/\(ty)/\(tx)"
+                    group.addTask {
+                        guard let d = await self.fetchCachedTileData(cacheKey: "esri_ref:\(baseZoom):\(tx):\(ty)", urlStr: urlStr) else { return nil }
+                        return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: d)
+                    }
+                }
+                var collected: [PositionedTileData] = []
+                for await item in group {
+                    if let item { collected.append(item) }
+                }
+                return collected
+            }
+        } else {
+            labelTiles = []
+        }
+
+        let allFrames = await radarTimeline
+        let selectedFrames = Array(allFrames.suffix(8))
+        let centerRadTx = Int(floor(WebMercatorProjection.lonToTileX(viewLon, zoom: radarZoom)))
+        let centerRadTy = Int(floor(WebMercatorProjection.latToTileY(viewLat, zoom: radarZoom)))
+        let radRadius = 1
+        var radOffsets: [(Int, Int)] = []
+        for dy in -radRadius...radRadius {
+            for dx in -radRadius...radRadius {
+                radOffsets.append((dx, dy))
+            }
+        }
+
+        var radarByEpoch: [Int: [PositionedTileData]] = [:]
+        if !selectedFrames.isEmpty {
+            let pairs = await withTaskGroup(of: (Int, PositionedTileData)?.self) { group in
+                for frame in selectedFrames {
+                    for (dx, dy) in radOffsets {
+                        let tx = WebMercatorProjection.wrapTileX(centerRadTx + dx, zoom: radarZoom)
+                        let ty = WebMercatorProjection.clampTileY(centerRadTy + dy, zoom: radarZoom)
+                        let key = "radar:\(frame.epochSec):\(radarZoom):\(tx):\(ty)"
+                        let urlStr = "\(frame.baseUrl)/256/\(radarZoom)/\(tx)/\(ty)/2/1_1.png"
+                        group.addTask {
+                            guard let d = await self.fetchCachedTileData(cacheKey: key, urlStr: urlStr) else { return nil }
+                            return (frame.epochSec, PositionedTileData(zoom: radarZoom, tileX: centerRadTx + dx, tileY: ty, data: d))
+                        }
+                    }
+                }
+                var out: [(Int, PositionedTileData)] = []
+                for await item in group {
+                    if let item { out.append(item) }
+                }
+                return out
+            }
+            for (epoch, tile) in pairs {
+                radarByEpoch[epoch, default: []].append(tile)
+            }
+        }
+
+        let latestPast = selectedFrames.last(where: { !$0.isNowcast }) ?? selectedFrames.last
+        let snap = PrecipitationMapData(
+            centerLat: viewLat,
+            centerLon: viewLon,
+            cityLat: cityLat,
+            cityLon: cityLon,
+            zoom: baseZoom,
+            displayZoom: clampedZoom,
+            radarZoom: radarZoom,
+            gridSize: gridSize,
+            cells: synthesizedCells,
+            baseTiles: baseTiles,
+            labelTiles: labelTiles,
+            radarFrames: selectedFrames,
+            radarTilesByEpoch: radarByEpoch,
+            radarTimestampSec: latestPast?.epochSec,
+            isDarkStyle: isDarkStyle,
+            fetchedAt: Date()
+        )
+        writeCachedMapSnapshot(key: snapKey, data: snap)
+        return snap
+    }
+
+    private func readCachedMapSnapshot(key: String) -> PrecipitationMapData? {
+        mapCacheLock.lock()
+        defer { mapCacheLock.unlock() }
+        guard let entry = mapSnapshotCache[key],
+              Date().timeIntervalSince(entry.fetchedAt) < Self.mapCacheTtl else {
             return nil
         }
-        parsed.hazards.append(contentsOf: await alertsResult)
-        parsed.airQuality = await aqiResult
-        return parsed
+        return entry.data
+    }
+
+    private func writeCachedMapSnapshot(key: String, data: PrecipitationMapData) {
+        mapCacheLock.lock()
+        defer { mapCacheLock.unlock() }
+        if mapSnapshotCache.count > 24 { mapSnapshotCache.removeAll() }
+        mapSnapshotCache[key] = MapSnapshotCacheEntry(data: data, fetchedAt: data.fetchedAt)
+    }
+
+    private func readRadarTimelineCache() -> RadarTimelineCacheEntry? {
+        mapCacheLock.lock()
+        defer { mapCacheLock.unlock() }
+        return radarTimelineCache
+    }
+
+    private func writeRadarTimelineCache(_ entry: RadarTimelineCacheEntry) {
+        mapCacheLock.lock()
+        defer { mapCacheLock.unlock() }
+        radarTimelineCache = entry
+    }
+
+    private func readTileDataCache(key: String) -> Data? {
+        mapCacheLock.lock()
+        defer { mapCacheLock.unlock() }
+        return tileDataCache[key]
+    }
+
+    private func writeTileDataCache(key: String, data: Data) {
+        mapCacheLock.lock()
+        defer { mapCacheLock.unlock() }
+        if tileDataCache.count > 360 { tileDataCache.removeAll() }
+        tileDataCache[key] = data
+    }
+
+    private func fetchRadarTimelineFrames(force: Bool) async -> [RadarTimelineFrame] {
+        let cached = readRadarTimelineCache()
+        if !force, let cached, Date().timeIntervalSince(cached.fetchedAt) < Self.mapCacheTtl {
+            return cached.frames
+        }
+        guard let url = URL(string: "https://api.rainviewer.com/public/weather-maps.json"),
+              let (data, resp) = try? await wanSession.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            return cached?.frames ?? []
+        }
+        let frames = HallstatWeatherParser.parseRainViewerTimelineFrames(data: data)
+        guard !frames.isEmpty else { return cached?.frames ?? [] }
+        writeRadarTimelineCache(RadarTimelineCacheEntry(frames: frames, fetchedAt: Date()))
+        return frames
+    }
+
+    private func fetchCachedTileData(cacheKey: String, urlStr: String) async -> Data? {
+        if let existing = readTileDataCache(key: cacheKey) {
+            return existing
+        }
+
+        guard let url = URL(string: urlStr) else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("HallstatApple/1.0-beta.3 (https://medusko.com; support@medusko.com)", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await wanSession.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              !data.isEmpty,
+              data.count <= Self.maxTileBytes else {
+            return nil
+        }
+        writeTileDataCache(key: cacheKey, data: data)
+        return data
     }
 
     /// Fetches Powerwall telemetry.

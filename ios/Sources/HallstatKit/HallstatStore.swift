@@ -71,8 +71,13 @@ public final class HallstatStore {
     }
 
     public static func snapFontScale(_ percent: Int) -> Int {
-        let snapped = ((percent + 12) / 25) * 25
+        let snapped = ((percent + 2) / 5) * 5
         return min(200, max(100, snapped))
+    }
+
+    public var appFont: AppFont {
+        get { AppFont(rawValue: defaults.string(forKey: "app_font") ?? "") ?? .sans }
+        set { defaults.set(newValue.rawValue, forKey: "app_font") }
     }
 
     public var allowIpFallback: Bool {
@@ -90,6 +95,30 @@ public final class HallstatStore {
             return defaults.bool(forKey: "approx_location_privacy")
         }
         set { defaults.set(newValue, forKey: "approx_location_privacy") }
+    }
+
+    public var showMapClouds: Bool {
+        get {
+            if defaults.object(forKey: "show_map_clouds") == nil { return true }
+            return defaults.bool(forKey: "show_map_clouds")
+        }
+        set { defaults.set(newValue, forKey: "show_map_clouds") }
+    }
+
+    public var showMapWind: Bool {
+        get {
+            if defaults.object(forKey: "show_map_wind") == nil { return false }
+            return defaults.bool(forKey: "show_map_wind")
+        }
+        set { defaults.set(newValue, forKey: "show_map_wind") }
+    }
+
+    public var showRadarLoop: Bool {
+        get {
+            if defaults.object(forKey: "show_radar_loop") == nil { return true }
+            return defaults.bool(forKey: "show_radar_loop")
+        }
+        set { defaults.set(newValue, forKey: "show_radar_loop") }
     }
 
     public var idleReturnSeconds: Int {

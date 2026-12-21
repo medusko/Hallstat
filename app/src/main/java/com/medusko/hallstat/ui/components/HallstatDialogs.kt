@@ -68,6 +68,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.medusko.hallstat.BuildConfig
+import com.medusko.hallstat.data.HallstatPreferences
+import com.medusko.hallstat.model.AppFont
 import com.medusko.hallstat.model.DiscoveredTeslaDevice
 import com.medusko.hallstat.model.GeocodedCity
 import com.medusko.hallstat.model.HallstatDefaults
@@ -87,6 +89,7 @@ import com.medusko.hallstat.ui.HallstatUiState
 import com.medusko.hallstat.ui.theme.AlertRed
 import com.medusko.hallstat.ui.theme.BatteryEmerald
 import com.medusko.hallstat.ui.theme.SolarAmber
+import com.medusko.hallstat.ui.theme.appFontFamily
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -115,9 +118,13 @@ fun HallstatSettingsDialog(
     onSetUse24HourTime: (Boolean) -> Unit,
     onSetHideCurrentLocation: (Boolean) -> Unit,
     onSetFontScalePercent: (Int) -> Unit,
+    onSetAppFont: (AppFont) -> Unit,
     onSetIdleReturnSeconds: (Int) -> Unit,
     onSetAllowIpFallback: (Boolean) -> Unit,
     onSetApproximateLocationPrivacy: (Boolean) -> Unit,
+    onSetShowMapClouds: (Boolean) -> Unit,
+    onSetShowMapWind: (Boolean) -> Unit,
+    onSetShowRadarLoop: (Boolean) -> Unit,
     onClearCredentials: () -> Unit
 ) {
     // Tab order: 0 = Locations, 1 = Display & Feeds (middle), 2 = Powerwall & EV (last)
@@ -244,7 +251,7 @@ fun HallstatSettingsDialog(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -253,38 +260,51 @@ fun HallstatSettingsDialog(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Text Scaling",
+                                                text = "Text Scaling & Font",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = "Adjust dashboard font size from 100% to 200% in 25% steps",
+                                                text = "Fine-tune dashboard font size from 100% to 200% in 5% steps",
                                                 fontSize = 9.5.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            Text(
-                                                text = "${state.fontScalePercent}%",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Black,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
+                                            SelectableChip("-5%", false) {
+                                                onSetFontScalePercent(HallstatPreferences.snapFontScale(state.fontScalePercent - 5))
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = "${state.fontScalePercent}%",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                            SelectableChip("+5%", false) {
+                                                onSetFontScalePercent(HallstatPreferences.snapFontScale(state.fontScalePercent + 5))
+                                            }
                                         }
                                     }
                                     Slider(
                                         value = state.fontScalePercent.toFloat(),
                                         onValueChange = { raw ->
-                                            val snapped = ((raw / 25f).roundToInt() * 25).coerceIn(100, 200)
-                                            onSetFontScalePercent(snapped)
+                                            val snapped = HallstatPreferences.snapFontScale(raw.roundToInt())
+                                            if (snapped != state.fontScalePercent) {
+                                                onSetFontScalePercent(snapped)
+                                            }
                                         },
                                         valueRange = 100f..200f,
-                                        steps = 3,
+                                        steps = 19,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     FlowRow(
@@ -294,6 +314,47 @@ fun HallstatSettingsDialog(
                                         listOf(100, 125, 150, 175, 200).forEach { pct ->
                                             SelectableChip("$pct%", state.fontScalePercent == pct) {
                                                 onSetFontScalePercent(pct)
+                                            }
+                                        }
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 3.dp)
+                                            .height(1.dp)
+                                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                                    )
+
+                                    Text(
+                                        text = "Dashboard Font",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        AppFont.entries.forEach { fontOption ->
+                                            val selected = state.appFont == fontOption
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                                ),
+                                                modifier = Modifier.clickable { onSetAppFont(fontOption) }
+                                            ) {
+                                                Text(
+                                                    text = fontOption.label,
+                                                    fontFamily = appFontFamily(fontOption),
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                                )
                                             }
                                         }
                                     }
@@ -347,6 +408,45 @@ fun HallstatSettingsDialog(
                                 }
                                 SelectableChip("Sunset", t.showSunset) {
                                     onSetMetricToggles(t.copy(showSunset = !t.showSunset))
+                                }
+                                SelectableChip("Wind Gusts", t.showWindGusts) {
+                                    onSetMetricToggles(t.copy(showWindGusts = !t.showWindGusts))
+                                }
+                                SelectableChip("Visibility", t.showVisibility) {
+                                    onSetMetricToggles(t.copy(showVisibility = !t.showVisibility))
+                                }
+                                SelectableChip("Moon Phase", t.showMoonPhase) {
+                                    onSetMetricToggles(t.copy(showMoonPhase = !t.showMoonPhase))
+                                }
+                                SelectableChip("Pollen Badge", t.showPollen) {
+                                    onSetMetricToggles(t.copy(showPollen = !t.showPollen))
+                                }
+                                SelectableChip("Solar Outlook", t.showSolarOutlook) {
+                                    onSetMetricToggles(t.copy(showSolarOutlook = !t.showSolarOutlook))
+                                }
+                                SelectableChip("Daylight Arc", t.showSunArcMoon) {
+                                    onSetMetricToggles(t.copy(showSunArcMoon = !t.showSunArcMoon))
+                                }
+                            }
+
+                            Text(
+                                text = "Precipitation Map Overlays (Clouds, Wind & Radar Scrubber)",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SelectableChip("Cloud Coverage", state.showMapClouds) {
+                                    onSetShowMapClouds(!state.showMapClouds)
+                                }
+                                SelectableChip("Wind Overlay", state.showMapWind) {
+                                    onSetShowMapWind(!state.showMapWind)
+                                }
+                                SelectableChip("Radar Loop Scrubber", state.showRadarLoop) {
+                                    onSetShowRadarLoop(!state.showRadarLoop)
                                 }
                             }
 
@@ -1317,6 +1417,53 @@ fun LocationHazardsDialog(
                                     fontSize = 21.sp,
                                     fontWeight = FontWeight.Black,
                                     color = aqiColor
+                                )
+                            }
+                        }
+                    }
+
+                    // Pollen Dispersal & Allergen Breakdown Card
+                    val pollen = weather?.pollen
+                    if (pollen != null) {
+                        val pollenColor = Color(pollen.level.darkHex)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = pollenColor.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, pollenColor.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (pollen.isMeasured) "POLLEN & ALLERGENS (CAMS)" else "POLLEN & ALLERGENS (SEASONAL EST.)",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 0.7.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "${pollen.level.label} (Primary: ${pollen.dominantType})",
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = pollen.summaryLine,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = pollen.badgeText,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = pollenColor
                                 )
                             }
                         }

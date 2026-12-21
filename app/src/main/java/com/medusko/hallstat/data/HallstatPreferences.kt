@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.medusko.hallstat.model.AppFont
 import com.medusko.hallstat.model.HallstatDefaults
 import com.medusko.hallstat.model.LocationSlot
 import com.medusko.hallstat.model.PowerwallConfig
@@ -123,6 +124,16 @@ class HallstatPreferences(context: Context) {
             prefs.edit().putInt(KEY_FONT_SCALE_PERCENT, snapFontScale(value)).apply()
         }
 
+    var appFont: AppFont
+        get() {
+            val raw = prefs.getString(KEY_APP_FONT, AppFont.SANS.name)
+            return AppFont.entries.firstOrNull { it.name == raw || it.id.equals(raw, ignoreCase = true) }
+                ?: AppFont.SANS
+        }
+        set(value) {
+            prefs.edit().putString(KEY_APP_FONT, value.name).apply()
+        }
+
     var refreshInterval: RefreshInterval
         get() {
             val raw = prefs.getString(KEY_REFRESH_INTERVAL, RefreshInterval.ONE_MINUTE.name)
@@ -160,23 +171,60 @@ class HallstatPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_APPROX_LOCATION_PRIVACY, value).apply()
         }
 
+    var showMapClouds: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_MAP_CLOUDS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_MAP_CLOUDS, value).apply()
+        }
+
+    var showMapWind: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_MAP_WIND, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_MAP_WIND, value).apply()
+        }
+
+    var showRadarLoop: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_RADAR_LOOP, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_RADAR_LOOP, value).apply()
+        }
+
     var metricToggles: WeatherMetricToggles
-        get() = WeatherMetricToggles(
-            showSunrise = prefs.getBoolean(KEY_METRIC_SUNRISE, true),
-            showFeelsLike = prefs.getBoolean(KEY_METRIC_FEELS, true),
-            showWind = prefs.getBoolean(KEY_METRIC_WIND, true),
-            showHumidity = prefs.getBoolean(KEY_METRIC_HUMIDITY, true),
-            showUv = prefs.getBoolean(KEY_METRIC_UV, true),
-            showSunset = prefs.getBoolean(KEY_METRIC_SUNSET, true)
-        )
+        get() {
+            val sunArcDefault = prefs.getBoolean(KEY_METRIC_SUN_MOON, true)
+            return WeatherMetricToggles(
+                showSunrise = prefs.getBoolean(KEY_METRIC_SUNRISE, true),
+                showFeelsLike = prefs.getBoolean(KEY_METRIC_FEELS, true),
+                showWind = prefs.getBoolean(KEY_METRIC_WIND, true),
+                showWindGusts = prefs.getBoolean(KEY_METRIC_GUSTS, true),
+                showHumidity = prefs.getBoolean(KEY_METRIC_HUMIDITY, true),
+                showUv = prefs.getBoolean(KEY_METRIC_UV, true),
+                showVisibility = prefs.getBoolean(KEY_METRIC_VISIBILITY, true),
+                showSunset = prefs.getBoolean(KEY_METRIC_SUNSET, true),
+                showMoonPhase = if (prefs.contains(KEY_METRIC_MOON_PHASE)) {
+                    prefs.getBoolean(KEY_METRIC_MOON_PHASE, true)
+                } else {
+                    sunArcDefault
+                },
+                showPollen = prefs.getBoolean(KEY_METRIC_POLLEN, true),
+                showSolarOutlook = prefs.getBoolean(KEY_METRIC_SOLAR_OUTLOOK, true),
+                showSunArcMoon = sunArcDefault
+            )
+        }
         set(value) {
             prefs.edit()
                 .putBoolean(KEY_METRIC_SUNRISE, value.showSunrise)
                 .putBoolean(KEY_METRIC_FEELS, value.showFeelsLike)
                 .putBoolean(KEY_METRIC_WIND, value.showWind)
+                .putBoolean(KEY_METRIC_GUSTS, value.showWindGusts)
                 .putBoolean(KEY_METRIC_HUMIDITY, value.showHumidity)
                 .putBoolean(KEY_METRIC_UV, value.showUv)
+                .putBoolean(KEY_METRIC_VISIBILITY, value.showVisibility)
                 .putBoolean(KEY_METRIC_SUNSET, value.showSunset)
+                .putBoolean(KEY_METRIC_MOON_PHASE, value.showMoonPhase)
+                .putBoolean(KEY_METRIC_POLLEN, value.showPollen)
+                .putBoolean(KEY_METRIC_SOLAR_OUTLOOK, value.showSolarOutlook)
+                .putBoolean(KEY_METRIC_SUN_MOON, value.showSunArcMoon)
                 .apply()
         }
 
@@ -389,17 +437,27 @@ class HallstatPreferences(context: Context) {
         private const val KEY_USE_24_HOUR_TIME = "use_24_hour_time"
         private const val KEY_HIDE_CURRENT_LOCATION = "hide_current_location"
         private const val KEY_FONT_SCALE_PERCENT = "font_scale_percent"
+        private const val KEY_APP_FONT = "app_font"
         private const val KEY_REFRESH_INTERVAL = "refresh_interval"
         private const val KEY_WEATHER_PROVIDER = "weather_provider"
         private const val KEY_IDLE_RETURN_SECONDS = "idle_return_seconds"
         private const val KEY_ALLOW_IP_FALLBACK = "allow_ip_fallback"
         private const val KEY_APPROX_LOCATION_PRIVACY = "approx_location_privacy"
+        private const val KEY_SHOW_MAP_CLOUDS = "show_map_clouds"
+        private const val KEY_SHOW_MAP_WIND = "show_map_wind"
+        private const val KEY_SHOW_RADAR_LOOP = "show_radar_loop"
         private const val KEY_METRIC_SUNRISE = "metric_sunrise"
         private const val KEY_METRIC_FEELS = "metric_feels"
         private const val KEY_METRIC_WIND = "metric_wind"
+        private const val KEY_METRIC_GUSTS = "metric_gusts"
         private const val KEY_METRIC_HUMIDITY = "metric_humidity"
         private const val KEY_METRIC_UV = "metric_uv"
+        private const val KEY_METRIC_VISIBILITY = "metric_visibility"
         private const val KEY_METRIC_SUNSET = "metric_sunset"
+        private const val KEY_METRIC_MOON_PHASE = "metric_moon_phase"
+        private const val KEY_METRIC_POLLEN = "metric_pollen"
+        private const val KEY_METRIC_SOLAR_OUTLOOK = "metric_solar_outlook"
+        private const val KEY_METRIC_SUN_MOON = "metric_sun_moon"
         private const val KEY_ORDERED_LOCATIONS = "ordered_locations"
         private const val KEY_PW_MODE = "pw_mode"
         private const val KEY_PW_HOST = "pw_host"
@@ -425,7 +483,7 @@ class HallstatPreferences(context: Context) {
             .lowercase(Locale.US)
 
         fun snapFontScale(percent: Int): Int {
-            val snapped = ((percent + 12) / 25) * 25
+            val snapped = ((percent + 2) / 5) * 5
             return snapped.coerceIn(100, 200)
         }
     }

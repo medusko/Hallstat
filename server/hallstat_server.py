@@ -109,10 +109,11 @@ RFC1918_NETWORKS = (
 )
 # Keep in sync with the CSP meta tag in docs/index.html.
 CSP_HEADER = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; "
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
+    "img-src 'self' data: https://services.arcgisonline.com https://tile.openstreetmap.org https://tilecache.rainviewer.com; "
     "connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com "
-    "https://geocoding-api.open-meteo.com https://api.weather.gov https://api.bigdatacloud.net "
+    "https://geocoding-api.open-meteo.com https://api.met.no https://api.weather.gov https://api.rainviewer.com "
+    "https://services.arcgisonline.com https://tile.openstreetmap.org https://tilecache.rainviewer.com https://api.bigdatacloud.net "
     "https://get.geojs.io https://*.local http:; "
     "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'"
 )

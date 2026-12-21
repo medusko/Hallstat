@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-layout="landscape" data-fullscreen="false">
+<html lang="en" data-theme="dark" data-layout="landscape" data-fullscreen="false" data-font="sans">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <!-- Keep connect-src in sync with CSP_HEADER in server/hallstat_server.py. http: stays open for LAN proxies and Wall Connectors; https is limited to the weather/geocoding APIs and .local hosts. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.open-meteo.com https://air-quality-api.open-meteo.com https://geocoding-api.open-meteo.com https://api.weather.gov https://api.bigdatacloud.net https://get.geojs.io https://*.local http:; object-src 'none'; base-uri 'self'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://services.arcgisonline.com https://tile.openstreetmap.org https://tilecache.rainviewer.com; connect-src 'self' https://api.open-meteo.com https://api.met.no https://air-quality-api.open-meteo.com https://geocoding-api.open-meteo.com https://api.weather.gov https://api.rainviewer.com https://services.arcgisonline.com https://tile.openstreetmap.org https://tilecache.rainviewer.com https://api.bigdatacloud.net https://get.geojs.io https://*.local http:; object-src 'none'; base-uri 'self'; form-action 'none';">
   <title>Hallstat | Medusko Hallway Weather &amp; Powerwall Dashboard</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -75,65 +75,156 @@
       <button id="drwPowerwall" class="drawer-item" type="button">Powerwall &amp; EV</button>
     </aside>
 
-    <!-- Three-Pillar Grid -->
-    <main class="pillars">
-      <!-- LEFT PILLAR: Locations (Moves below Next Days as compact widgets in Portrait) -->
-      <section class="pillar pillar-left" aria-label="Locations selector">
-        <div class="pillar-header">
-          <span class="section-label">LOCATIONS</span>
+    <!-- Left-Edge Cities Pull-Out Tab (>) + Slide-Out Cities Side Drawer -->
+    <button id="citiesPullTab" class="cities-pull-tab" type="button" title="Open cities drawer" aria-label="Open cities drawer">
+      <svg class="cities-pin-ico" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+      <svg class="cities-arrow-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      <span id="citiesTabHazardDot" class="cities-tab-hazard hidden"></span>
+    </button>
+    <div id="citiesDrawerBackdrop" class="cities-drawer-backdrop hidden"></div>
+    <aside id="citiesDrawer" class="cities-side-drawer" aria-label="Cities selector">
+      <div class="cities-drawer-head">
+        <span class="cities-drawer-title">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          <span>CITIES</span>
+        </span>
+        <div class="cities-drawer-actions">
           <button id="btnEditLocations" class="header-pill-btn" type="button">Edit</button>
-        </div>
-        <div id="locationsList" class="locations-list"></div>
-      </section>
-
-      <!-- CENTER PILLAR: Weather Hero + Hourly + Next Days -->
-      <section class="pillar pillar-center surface-card" aria-label="Weather forecast">
-        <div class="center-scroll">
-          <!-- Embedded Clock shown only in Full Screen Mode -->
-          <div id="embeddedClockRow" class="embedded-clock-row hidden">
-            <span id="fsClockTime" class="clock-time">--:--</span>
-            <span id="fsClockDate" class="clock-date">---</span>
-          </div>
-
-          <button id="heroHazardTrigger" class="weather-hero" type="button" title="Tap to view hazards and air quality">
-            <div class="hero-left">
-              <div class="hero-title-row">
-                <h1 id="heroCity" class="hero-city">Detecting...</h1>
-                <span id="heroHazardBadge" class="hazard-pill hidden"></span>
-              </div>
-              <div class="hero-subtitle-row">
-                <span id="heroSubtitle" class="hero-subtitle">Current Location</span>
-                <span id="heroAqiBadge" class="aqi-pill hidden"></span>
-              </div>
-              <div id="heroRemoteTime" class="hero-remote-time hidden"></div>
-            </div>
-            <div class="hero-right">
-              <span id="heroIcon" class="hero-icon"></span>
-              <div class="hero-temp-stack">
-                <div id="heroTemp" class="hero-temp">--°</div>
-                <div id="heroCondition" class="hero-condition">Loading</div>
-              </div>
-            </div>
+          <button id="btnCloseCitiesDrawer" class="pill-btn sm" type="button" title="Collapse cities drawer" aria-label="Collapse cities drawer">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
           </button>
-
-          <div id="metricsStrip" class="metrics-strip"></div>
-
-          <div class="forecast-section">
-            <div class="section-label">REST OF DAY</div>
-            <div id="hourlyRow" class="hourly-row"></div>
-          </div>
-
-          <div class="forecast-section">
-            <div class="section-label">NEXT DAYS</div>
-            <div id="dailyList" class="daily-list"></div>
-          </div>
         </div>
-        <div id="weatherRefreshedNote" class="weather-refreshed-note"></div>
-      </section>
+      </div>
+      <div id="locationsList" class="locations-list"></div>
+    </aside>
 
-      <!-- RIGHT PILLAR: Powerwall + Wall Connector (Enlarged Right-Aligned Numbers) -->
-      <section class="pillar pillar-right" aria-label="Tesla Powerwall telemetry">
-        <div class="pillar-header">
+    <!-- Main Dashboard Grid: Expanded Left-of-Powerwall Weather Workspace (78%) + Powerwall (22%) -->
+    <main class="pillars">
+      <div id="weatherWorkspace" class="weather-workspace" data-raining="false">
+        <!-- Forecast Pillar: Weather Hero + Metrics + Hourly + Next Days -->
+        <section class="pillar pillar-center surface-card" aria-label="Weather forecast">
+          <div class="center-scroll">
+            <!-- Embedded Clock shown only in Full Screen Mode -->
+            <div id="embeddedClockRow" class="embedded-clock-row hidden">
+              <span id="fsClockTime" class="clock-time">--:--</span>
+              <span id="fsClockDate" class="clock-date">---</span>
+            </div>
+
+            <button id="heroHazardTrigger" class="weather-hero" type="button" title="Tap to view hazards and air quality">
+              <div class="hero-left">
+                <div class="hero-title-row">
+                  <h1 id="heroCity" class="hero-city">Detecting...</h1>
+                  <span id="heroHazardBadge" class="hazard-pill hidden"></span>
+                </div>
+                <div class="hero-subtitle-row">
+                  <span id="heroSubtitle" class="hero-subtitle">Current Location</span>
+                  <span id="heroAqiBadge" class="aqi-pill hidden"></span>
+                  <span id="heroPollenBadge" class="aqi-pill hidden"></span>
+                </div>
+                <div id="heroRemoteTime" class="hero-remote-time hidden"></div>
+              </div>
+              <div class="hero-right">
+                <span id="heroIcon" class="hero-icon"></span>
+                <div class="hero-temp-stack">
+                  <div id="heroTemp" class="hero-temp">--°</div>
+                  <div id="heroCondition" class="hero-condition">Loading</div>
+                </div>
+              </div>
+            </button>
+
+            <div id="metricsStrip" class="metrics-strip"></div>
+
+            <div class="forecast-section">
+              <div class="section-label">REST OF DAY</div>
+              <div id="hourlyRow" class="hourly-row"></div>
+            </div>
+
+            <div class="forecast-section">
+              <div class="section-label">NEXT DAYS</div>
+              <div id="dailyList" class="daily-list"></div>
+            </div>
+          </div>
+          <div id="weatherRefreshedNote" class="weather-refreshed-note"></div>
+        </section>
+
+        <!-- Conditional Rain Column: Current-Day Precipitation Timeline & Cloud/Rain Weather Map -->
+        <section id="rainColumn" class="rain-column hidden" aria-label="Precipitation timeline and weather map">
+          <div class="surface-card rain-timeline-card">
+            <div class="rain-card-head">
+              <span class="rain-card-title">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+                <span>PRECIPITATION TIMELINE</span>
+              </span>
+              <div class="rain-card-badges">
+                <span id="rainTotalBadge" class="rain-pill accent">0.00 in today</span>
+                <span id="rainProbBadge" class="rain-pill muted">0% max</span>
+              </div>
+            </div>
+            <div id="rainSummaryText" class="rain-summary-text">Checking precipitation forecast...</div>
+            <div class="rain-chart-box">
+              <div id="rainTimelineSvgWrap" class="rain-svg-wrap"></div>
+              <div id="rainTimelineTicks" class="rain-ticks-row"></div>
+            </div>
+          </div>
+
+          <div class="surface-card rain-map-card">
+            <div class="rain-card-head">
+              <span class="rain-card-title map-title">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="3" x2="12" y2="12"/></svg>
+                <span>PRECIPITATION MAP</span>
+              </span>
+              <div class="rain-card-badges">
+                <span id="mapRadarBadge" class="rain-pill house">Live Radar</span>
+              </div>
+            </div>
+            <div class="rain-map-viewport">
+              <canvas id="precipMapCanvas"></canvas>
+              <span id="mapCityBadge" class="map-city-badge"></span>
+              <div class="map-layer-toggles">
+                <button id="btnMapClouds" class="map-layer-pill active" type="button" title="Toggle cloud coverage overlay">
+                  <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 10.6 3.7 3.7 0 0 0 7 18z"/></svg>
+                  <span id="mapCloudsText">Clouds 0%</span>
+                </button>
+                <button id="btnMapWind" class="map-layer-pill wind-pill" type="button" title="Toggle wind streamlines overlay">
+                  <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/></svg>
+                  <span id="mapWindText">Wind</span>
+                </button>
+              </div>
+              <div class="map-zoom-controls">
+                <button id="btnMapRecenter" class="map-zoom-btn hidden" type="button" title="Recenter map" aria-label="Recenter map">&#8982;</button>
+                <button id="btnMapZoomOut" class="map-zoom-btn" type="button" title="Zoom out" aria-label="Zoom out">&minus;</button>
+                <button id="btnMapZoomIn" class="map-zoom-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+              </div>
+            </div>
+            <div id="radarLoopBar" class="radar-loop-bar hidden">
+              <button id="btnRadarPlay" class="radar-play-btn" type="button" title="Play or pause radar loop" aria-label="Play or pause radar loop">&#9654;</button>
+              <div id="radarScrubTrack" class="radar-scrub-track"></div>
+              <span id="radarFrameCounter" class="radar-frame-counter">1/1</span>
+            </div>
+            <div class="rain-map-footer">
+              <div class="rain-map-legend">
+                <span id="lgCloudsItem"><i class="lg-dot clouds"></i>Clouds</span>
+                <span id="lgWindItem" class="hidden"><i class="lg-dot wind"></i>Wind</span>
+                <span><i class="lg-dot light"></i>Light</span>
+                <span><i class="lg-dot mod"></i>Mod</span>
+                <span><i class="lg-dot heavy"></i>Heavy</span>
+              </div>
+              <span class="rain-map-attr">OSM · Esri · RainViewer</span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT PILLAR: Solar Outlook (with Daylight Arc) + Powerwall + Wall Connector -->
+      <section class="pillar pillar-right" aria-label="Solar outlook and Tesla Powerwall telemetry">
+        <div id="solarOutlookSection" class="solar-outlook-section hidden">
+          <div class="pillar-header solar-pillar-header">
+            <span id="solarSectionLabel" class="section-label">SOLAR OUTLOOK</span>
+          </div>
+          <div id="solarOutlookCard" class="surface-card solar-outlook-card"></div>
+        </div>
+
+        <div id="pwSectionHeader" class="pillar-header">
           <span class="section-label">POWERWALL</span>
           <button id="btnPowerwallSetup" class="header-pill-btn" type="button">Setup</button>
         </div>
@@ -245,12 +336,29 @@
         <div id="tab-display" class="tab-panel">
           <div class="surface-subcard">
             <div class="field-row" style="align-items:center;justify-content:space-between;">
-              <label for="fontScaleRange" style="font-size:12px;font-weight:800;color:var(--text);">Text Scaling (100% to 200%)</label>
-              <strong id="fontScaleVal" style="color:var(--accent);font-size:12px;">100%</strong>
+              <label for="fontScaleRange" style="font-size:12px;font-weight:800;color:var(--text);">Text Scaling (100% to 200% in 5% steps)</label>
+              <div class="font-scale-stepper">
+                <button id="btnFontMinus" class="font-step-btn" type="button" aria-label="Decrease font scale by 5%">-5%</button>
+                <strong id="fontScaleVal" class="font-scale-readout">100%</strong>
+                <button id="btnFontPlus" class="font-step-btn" type="button" aria-label="Increase font scale by 5%">+5%</button>
+              </div>
             </div>
-            <input id="fontScaleRange" type="range" min="100" max="200" step="25" value="100" style="width:100%;">
-            <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text-muted);font-weight:700;">
-              <span>100%</span><span>125%</span><span>150%</span><span>175%</span><span>200%</span>
+            <input id="fontScaleRange" type="range" min="100" max="200" step="5" value="100" style="width:100%;">
+            <div class="font-preset-row">
+              <button class="font-preset-chip active" data-scale="100" type="button">100%</button>
+              <button class="font-preset-chip" data-scale="125" type="button">125%</button>
+              <button class="font-preset-chip" data-scale="150" type="button">150%</button>
+              <button class="font-preset-chip" data-scale="175" type="button">175%</button>
+              <button class="font-preset-chip" data-scale="200" type="button">200%</button>
+            </div>
+            <div class="font-picker-divider"></div>
+            <label style="font-size:11.5px;font-weight:800;color:var(--text);">Dashboard Font</label>
+            <div id="fontFamilyGroup" class="font-family-grid" role="radiogroup" aria-label="Dashboard Font">
+              <button class="font-choice-chip active" data-font-choice="sans" type="button">Sans</button>
+              <button class="font-choice-chip" data-font-choice="poppins" type="button">Poppins</button>
+              <button class="font-choice-chip" data-font-choice="courier" type="button">Courier</button>
+              <button class="font-choice-chip" data-font-choice="mono" type="button">Mono</button>
+              <button class="font-choice-chip" data-font-choice="serif" type="button">Serif</button>
             </div>
           </div>
 
@@ -279,9 +387,24 @@
               <label class="chip-check"><input id="chkSunrise" type="checkbox" checked>Sunrise</label>
               <label class="chip-check"><input id="chkFeels" type="checkbox" checked>Feels Like</label>
               <label class="chip-check"><input id="chkWind" type="checkbox" checked>Wind</label>
+              <label class="chip-check"><input id="chkGusts" type="checkbox" checked>Wind Gusts</label>
               <label class="chip-check"><input id="chkHumidity" type="checkbox" checked>Humidity</label>
+              <label class="chip-check"><input id="chkVisibility" type="checkbox" checked>Visibility</label>
               <label class="chip-check"><input id="chkUv" type="checkbox" checked>UV Index</label>
               <label class="chip-check"><input id="chkSunset" type="checkbox" checked>Sunset</label>
+              <label class="chip-check"><input id="chkMoonPhase" type="checkbox" checked>Moon Phase</label>
+              <label class="chip-check"><input id="chkPollen" type="checkbox" checked>Pollen Badge</label>
+              <label class="chip-check"><input id="chkSolarOutlook" type="checkbox" checked>Solar Outlook</label>
+              <label class="chip-check"><input id="chkSunMoon" type="checkbox" checked>Daylight Arc</label>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label>Precipitation Map Overlays</label>
+            <div class="metric-checkbox-grid">
+              <label class="chip-check"><input id="chkMapClouds" type="checkbox" checked>Cloud Coverage</label>
+              <label class="chip-check"><input id="chkMapWind" type="checkbox">Wind Overlay</label>
+              <label class="chip-check"><input id="chkRadarLoop" type="checkbox" checked>Radar Loop Scrubber</label>
             </div>
           </div>
 
@@ -502,7 +625,7 @@
           <div><strong>Privacy:</strong> <a href="mailto:privacy@medusko.com">privacy@medusko.com</a></div>
           <div><strong>Social:</strong> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener noreferrer">@meduskodev</a></div>
         </div>
-        <p class="version-line">Hallstat Web v1.0.0-rc.2 (Build 5) | Medusko Software</p>
+        <p class="version-line">Hallstat Web v1.0.0-rc.3 (Build 6) | Medusko Software</p>
       </div>
     </div>
   </div>

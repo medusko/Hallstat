@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.0-rc.3] - 2026-12-21 - Cities Side Drawer, Interactive Radar Map, Combined Solar Outlook & Weather Failover
+
+### Added
+- **Slide-Out Cities Side Drawer & Expanded Workspace:** Moved saved cities into a left-edge slide-out drawer with an edge `>` pull-tab and active hazard indicator, freeing the workspace for dual-column weather and conditional rain widgets.
+- **Condensed Precipitation Timeline & Interactive Keyless Radar Map:** When rain is forecast, displays a condensed 24-hour precipitation timeline and a pan/zoom (`z7.3` default) keyless Esri/OpenStreetMap + RainViewer Doppler radar map with optional Clouds and Wind overlays and paused-by-default playback controls.
+- **Combined Solar Outlook Widget Above Powerwall:** Placed the `SOLAR OUTLOOK` card above `POWERWALL` with the live Daylight Arch and sun orb arching directly over the hourly potential solar generation bar graph (`W/m²`), plus a `Moon` lunar phase and illumination metric inside the daily weather metrics strip.
+- **Pollen Badge, Gusts, Visibility & Typography Controls:** Added measured/seasonal Pollen badges beside AQI, Wind Gusts, Visibility, 5% fine-grained font scaling, and a 5-family Font Picker (`Sans`, `Poppins`, `Courier`, `Mono`, `Serif`), with individual metric toggles in Settings.
+- **Automatic MET Norway Weather Failover:** Added automatic failover to keyless MET Norway Locationforecast 2.0 (`api.met.no`) with 15-minute Open-Meteo rate-limit cooldown, astronomical solar irradiance (`W/m²`) synthesis, last-good caching, and zero-burn regional map cell synthesis.
+
+### Changed
+- **Refined Architectural Smart Home & EV Power Flow Visual:** Routed direct Grid-to-House power conduits straight into the home without passing through the Powerwall, upgraded the architectural home/solar/tower vector artwork, and rendered a side-profile car silhouette inside the garage bay.
+
 ## [1.0.0-rc.2] - 2026-12-20 - Hallway Layout Expansion, Energy Flow Graphic, OLED Black & 20-City Support
 
 ### Added

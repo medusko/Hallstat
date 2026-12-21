@@ -1,7 +1,63 @@
 import SwiftUI
+import CoreText
 #if os(iOS)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
+
+public enum HallstatFontRegistry {
+    private static let registered: Bool = {
+        let fontNames = [
+            "Poppins-Regular",
+            "Poppins-SemiBold",
+            "Poppins-Bold",
+            "Poppins-Black"
+        ]
+        for name in fontNames {
+            if let url = Bundle.module.url(forResource: name, withExtension: "ttf") {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
+        return true
+    }()
+
+    public static func ensureRegistered() {
+        _ = registered
+    }
+}
+
+public extension AppFont {
+    func font(size: CGFloat, weight: Font.Weight = .regular, tabularDigits: Bool = false) -> Font {
+        HallstatFontRegistry.ensureRegistered()
+        let base: Font
+        switch self {
+        case .sans:
+            base = .system(size: size, weight: weight, design: .default)
+        case .poppins:
+            let psName: String
+            switch weight {
+            case .black, .heavy:
+                psName = "Poppins-Black"
+            case .bold:
+                psName = "Poppins-Bold"
+            case .semibold, .medium:
+                psName = "Poppins-SemiBold"
+            default:
+                psName = "Poppins-Regular"
+            }
+            base = .custom(psName, fixedSize: size)
+        case .courier:
+            let isBold = (weight == .semibold || weight == .bold || weight == .heavy || weight == .black)
+            base = .custom(isBold ? "CourierNewPS-BoldMT" : "CourierNewPSMT", fixedSize: size)
+        case .mono:
+            base = .system(size: size, weight: weight, design: .monospaced)
+        case .serif:
+            base = .system(size: size, weight: weight, design: .serif)
+        }
+        return tabularDigits ? base.monospacedDigit() : base
+    }
+}
 
 public struct HallstatPalette {
     public let isDark: Bool
@@ -161,6 +217,10 @@ public struct HallstatRootView: View {
         return base * min(fontScale, maxScale)
     }
 
+    private func uiFont(_ size: CGFloat, weight: Font.Weight = .regular, tabular: Bool = false) -> Font {
+        viewModel.appFont.font(size: size, weight: weight, tabularDigits: tabular)
+    }
+
     private func syncSafeAreaEdges() {
         #if os(iOS)
         guard isPhoneIdiom else {
@@ -195,6 +255,7 @@ public struct HallstatRootView: View {
         case .system: viewModel.themeMode = .black
         }
         viewModel.persistDisplayPrefs()
+        viewModel.refreshActiveMapIfNeeded(force: false, systemIsDark: systemScheme == .dark)
     }
 
     private var themeToggleIcon: String {
@@ -239,19 +300,28 @@ public struct HallstatRootView: View {
                         }
 
                         if isPortrait {
-                            portraitBody(
-                                leadPad: leadPad,
-                                trailPad: trailPad,
-                                bottomPad: max(bottomPad, 10)
-                            )
+                            ZStack(alignment: .leading) {
+                                HStack(spacing: 0) {
+                                    citiesDrawerPullTab
+                                    portraitBody(
+                                        leadPad: 4,
+                                        trailPad: trailPad,
+                                        bottomPad: max(bottomPad, 10)
+                                    )
+                                }
+                                citiesDrawerOverlay(maxHeight: geo.size.height)
+                            }
                         } else {
-                            landscapeBody(
-                                usableWidth: usableWidth,
-                                topPad: 6,
-                                leadPad: leadPad,
-                                trailPad: trailPad,
-                                bottomPad: bottomPad
-                            )
+                            ZStack(alignment: .leading) {
+                                landscapeBody(
+                                    usableWidth: usableWidth,
+                                    topPad: 6,
+                                    leadPad: max(0, leadPad - 6),
+                                    trailPad: trailPad,
+                                    bottomPad: bottomPad
+                                )
+                                citiesDrawerOverlay(maxHeight: geo.size.height)
+                            }
                         }
                     }
 
@@ -361,7 +431,7 @@ public struct HallstatRootView: View {
             HStack(spacing: compact ? 5 : 8) {
                 HStack(spacing: compact ? 5 : 8) {
                     Text("Hallstat")
-                        .font(.system(size: compact ? 16 : 19, weight: .black))
+                        .font(uiFont(compact ? 16 : 19, weight: .black))
                         .foregroundColor(palette.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -376,7 +446,7 @@ public struct HallstatRootView: View {
                         HStack(spacing: 3.5) {
                             Circle().fill(modeColor).frame(width: 5.5, height: 5.5)
                             Text(viewModel.powerwallStats.errorMessage != nil ? "OFFLINE" : viewModel.powerwallConfig.mode.badgeLabel)
-                                .font(.system(size: compact ? 8.5 : 9.5, weight: .bold))
+                                .font(uiFont(compact ? 8.5 : 9.5, weight: .bold))
                                 .foregroundColor(modeColor)
                                 .lineLimit(1)
                         }
@@ -396,6 +466,7 @@ public struct HallstatRootView: View {
                         timeSize: compact ? 18.7 : 23.1,
                         dateSize: compact ? 13.2 : 15.4,
                         palette: palette,
+                        appFont: viewModel.appFont,
                         spacing: compact ? 6 : 8
                     )
                     .lineLimit(1)
@@ -436,7 +507,8 @@ public struct HallstatRootView: View {
                     use24Hour: viewModel.use24HourTime,
                     timeSize: 22.0,
                     dateSize: 14.85,
-                    palette: palette
+                    palette: palette,
+                    appFont: viewModel.appFont
                 )
             }
         }
@@ -450,7 +522,7 @@ public struct HallstatRootView: View {
     private func topPill(label: String, size: CGFloat, compact: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: compact ? 10.5 : 11.5, weight: .heavy))
+                .font(uiFont(compact ? 10.5 : 11.5, weight: .heavy))
                 .foregroundColor(palette.accent)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -480,7 +552,7 @@ public struct HallstatRootView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("CONTROLS")
-                    .font(.system(size: 10, weight: .black))
+                    .font(uiFont(10, weight: .black))
                     .foregroundColor(palette.accent)
                 Spacer()
                 Button { viewModel.showDrawer = false } label: {
@@ -548,7 +620,7 @@ public struct HallstatRootView: View {
                     .foregroundColor(palette.accent)
                     .frame(width: 16)
                 Text(label)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(uiFont(12, weight: .semibold))
                     .foregroundColor(palette.textPrimary)
                 Spacer()
             }
@@ -568,15 +640,12 @@ public struct HallstatRootView: View {
         trailPad: CGFloat,
         bottomPad: CGFloat
     ) -> some View {
-        // Trim another ~5% off the side pillars so Center Weather gets ~60% on iPad (~53.6% on iPhone).
         let colSpacing: CGFloat = isPhoneIdiom ? 7 : 10
-        let sideFraction: CGFloat = isPhoneIdiom ? 0.232 : 0.198
-        let sideW = max(isPhoneIdiom ? 152 : 172, (usableWidth - colSpacing * 2) * sideFraction)
+        let sideFraction: CGFloat = isPhoneIdiom ? 0.24 : 0.215
+        let sideW = max(isPhoneIdiom ? 154 : 182, (usableWidth - colSpacing * 2 - 22) * sideFraction)
         return HStack(alignment: .top, spacing: colSpacing) {
-            locationsPillar
-                .frame(width: sideW)
-                .frame(maxHeight: .infinity, alignment: .top)
-            centerWeatherPillar(isPortrait: false)
+            citiesDrawerPullTab
+            weatherWorkspacePillar(colSpacing: colSpacing)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             powerwallPillar(isPortrait: false)
                 .frame(width: sideW)
@@ -595,8 +664,12 @@ public struct HallstatRootView: View {
     ) -> some View {
         ScrollView {
             VStack(spacing: 10) {
-                centerWeatherPillar(isPortrait: true)
-                compactLocationsStrip
+                centerWeatherPillar(isPortrait: true, twoColumnDaily: false)
+                if let w = viewModel.activeWeather, w.willRainToday {
+                    precipitationTimelineCard(w)
+                    precipitationWeatherMapCard(w)
+                        .frame(height: isPhoneIdiom ? 216 : 264)
+                }
                 powerwallPillar(isPortrait: true)
             }
             .padding(.top, 8)
@@ -606,7 +679,134 @@ public struct HallstatRootView: View {
         }
     }
 
-    // MARK: - Left Pillar: Locations
+    // MARK: - Left Side Drawer: Cities
+
+    private var citiesDrawerPullTab: some View {
+        let hasAnyHazard = viewModel.locations.contains { loc in
+            viewModel.weatherById[loc.id]?.hazards.isEmpty == false
+        }
+        return Button {
+            withAnimation(.easeOut(duration: 0.2)) {
+                viewModel.showDrawer = false
+                viewModel.showLocationsDrawer = true
+            }
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(palette.accent)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .black))
+                    .foregroundColor(palette.textPrimary)
+                if hasAnyHazard {
+                    Circle()
+                        .fill(palette.solar)
+                        .frame(width: 5.5, height: 5.5)
+                }
+            }
+            .frame(width: 21, height: isPhoneIdiom ? 78 : 94)
+            .background(
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 0,
+                    bottomLeadingRadius: 0,
+                    bottomTrailingRadius: 11,
+                    topTrailingRadius: 11
+                )
+                .fill(palette.surface)
+            )
+            .overlay(
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 0,
+                    bottomLeadingRadius: 0,
+                    bottomTrailingRadius: 11,
+                    topTrailingRadius: 11
+                )
+                .strokeBorder(palette.border, lineWidth: palette.cardBorderWidth)
+            )
+        }
+        .frame(maxHeight: .infinity, alignment: .center)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14)
+                .onEnded { val in
+                    if val.translation.width > 16 {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            viewModel.showDrawer = false
+                            viewModel.showLocationsDrawer = true
+                        }
+                    }
+                }
+        )
+    }
+
+    @ViewBuilder
+    private func citiesDrawerOverlay(maxHeight: CGFloat) -> some View {
+        if viewModel.showLocationsDrawer {
+            ZStack(alignment: .leading) {
+                Color.black.opacity(0.48)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            viewModel.showLocationsDrawer = false
+                        }
+                    }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(palette.accent)
+                        Text("CITIES")
+                            .font(uiFont(10.5, weight: .black))
+                            .tracking(0.8)
+                            .foregroundColor(palette.accent)
+                        Spacer()
+                        headerPill("Edit") {
+                            viewModel.showLocationsDrawer = false
+                            viewModel.settingsTab = 0
+                            viewModel.showSettings = true
+                        }
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                viewModel.showLocationsDrawer = false
+                            }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 12, weight: .black))
+                                .foregroundColor(palette.textPrimary)
+                                .frame(width: 26, height: 26)
+                                .background(RoundedRectangle(cornerRadius: 7).fill(palette.surfaceVariant))
+                                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.border, lineWidth: 1))
+                        }
+                    }
+
+                    locationsPillarContent
+                }
+                .padding(10)
+                .frame(width: (isPhoneIdiom ? 248 : 284) * min(fontScale, 1.22))
+                .frame(maxHeight: maxHeight)
+                .background(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 16,
+                        topTrailingRadius: 16
+                    )
+                    .fill(palette.surface)
+                )
+                .overlay(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 16,
+                        topTrailingRadius: 16
+                    )
+                    .strokeBorder(palette.border, lineWidth: palette.cardBorderWidth)
+                )
+                .transition(.move(edge: .leading))
+            }
+            .zIndex(50)
+        }
+    }
 
     private var pillarHeaderHeight: CGFloat {
         viewModel.isFullScreenMode ? (isPhoneIdiom ? 24 : 28) : (isPhoneIdiom ? 20 : 24)
@@ -614,117 +814,39 @@ public struct HallstatRootView: View {
 
     private func sectionHeaderTitle(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: fs(8.5, pad: 9.5, maxScale: 1.25), weight: .semibold))
+            .font(uiFont(fs(8.5, pad: 9.5, maxScale: 1.25), weight: .semibold))
             .tracking(0.6)
             .foregroundColor(palette.sectionHeader)
             .lineLimit(1)
     }
 
-    private var locationsPillar: some View {
-        VStack(alignment: .leading, spacing: isPhoneIdiom ? 5 : 7) {
-            HStack {
-                sectionHeaderTitle("LOCATIONS")
-                Spacer()
-                if !viewModel.isFullScreenMode {
-                    headerPill("Edit") {
-                        viewModel.settingsTab = 0
-                        viewModel.showSettings = true
-                    }
-                }
-            }
-            .frame(minHeight: pillarHeaderHeight)
+    private var locationsPillarContent: some View {
+        GeometryReader { colGeo in
+            let spacing: CGFloat = isPhoneIdiom ? 5 : 8
+            let count = max(1, viewModel.locations.count)
+            let visibleSlots = min(5, count)
+            let naturalH = (colGeo.size.height - spacing * CGFloat(visibleSlots - 1)) / CGFloat(visibleSlots)
+            let minCardH: CGFloat = (isPhoneIdiom ? 50 : 72) * min(fontScale, 1.65)
+            let maxCardH: CGFloat = isPhoneIdiom ? 92 * fontScale : 132 * fontScale
+            let targetH = min(maxCardH, max(minCardH, naturalH))
+            let totalNeeded = targetH * CGFloat(count) + spacing * CGFloat(count - 1)
+            let needsScroll = totalNeeded > colGeo.size.height + 1
 
-            GeometryReader { colGeo in
-                let spacing: CGFloat = isPhoneIdiom ? 5 : 8
-                let count = max(1, viewModel.locations.count)
-                let visibleSlots = min(5, count)
-                let naturalH = (colGeo.size.height - spacing * CGFloat(visibleSlots - 1)) / CGFloat(visibleSlots)
-                let minCardH: CGFloat = (isPhoneIdiom ? 50 : 78) * min(fontScale, 1.8)
-                let maxCardH: CGFloat = isPhoneIdiom ? 130 * fontScale : 245 * fontScale
-                let targetH = min(maxCardH, max(minCardH, naturalH))
-                let totalNeeded = targetH * CGFloat(count) + spacing * CGFloat(count - 1)
-                let needsScroll = totalNeeded > colGeo.size.height + 1
-
-                if needsScroll {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: spacing) {
-                            ForEach(viewModel.locations) { slot in
-                                locationCard(slot, height: targetH)
-                            }
-                        }
-                    }
-                } else {
+            if needsScroll {
+                ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: spacing) {
                         ForEach(viewModel.locations) { slot in
                             locationCard(slot, height: targetH)
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-            }
-        }
-    }
-
-    private var compactLocationsStrip: some View {
-        VStack(spacing: 6) {
-            HStack {
-                sectionHeaderTitle("LOCATIONS")
-                Spacer()
-                if !viewModel.isFullScreenMode {
-                    headerPill("Edit") {
-                        viewModel.settingsTab = 0
-                        viewModel.showSettings = true
-                    }
-                }
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
+            } else {
+                VStack(spacing: spacing) {
                     ForEach(viewModel.locations) { slot in
-                        let w = viewModel.weatherById[slot.id]
-                        let selected = slot.id == viewModel.selectedLocationId
-                        Button {
-                            viewModel.onLocationTapped(slot.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 4) {
-                                    Text(slot.name)
-                                        .font(.system(size: fs(10.5, pad: 13), weight: .bold))
-                                        .foregroundColor(palette.textPrimary)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                        .minimumScaleFactor(0.75)
-                                    if w?.hazards.isEmpty == false {
-                                        Circle().fill(palette.solar).frame(width: 6, height: 6)
-                                    }
-                                }
-                                HStack {
-                                    HallstatWeatherIcon(
-                                        code: w?.weatherCode ?? 2,
-                                        size: fs(13, pad: 16),
-                                        palette: palette
-                                    )
-                                    Spacer(minLength: 4)
-                                    Text(w.map { viewModel.tempUnit.formatTemp($0.tempF) } ?? "--")
-                                        .font(.system(size: fs(14, pad: 18), weight: .black))
-                                        .foregroundColor(palette.textPrimary)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.7)
-                                }
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .frame(
-                                width: (isPhoneIdiom ? 116 : 148) * min(fontScale, 1.75),
-                                height: (isPhoneIdiom ? 64 : 78) * min(fontScale, 1.75)
-                            )
-                            .background(RoundedRectangle(cornerRadius: 10).fill(selected ? palette.accent.opacity(0.15) : palette.surface))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .strokeBorder(selected ? palette.accent : palette.border, lineWidth: selected ? 1.6 : palette.cardBorderWidth)
-                            )
-                        }
+                        locationCard(slot, height: targetH)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
     }
@@ -743,7 +865,7 @@ public struct HallstatRootView: View {
                 VStack(alignment: .leading, spacing: isPhoneIdiom ? 2 : 5) {
                     HStack(spacing: 4) {
                         Text(tagLabel)
-                            .font(.system(size: fs(7.5, pad: 10.5), weight: .bold))
+                            .font(uiFont(fs(7.5, pad: 10.5), weight: .bold))
                             .foregroundColor(selected || slot.isCurrentLocation ? palette.accent : palette.textSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
@@ -752,7 +874,7 @@ public struct HallstatRootView: View {
                         }
                     }
                     Text(slot.name)
-                        .font(.system(size: fs(11.5, pad: 14.5), weight: .black))
+                        .font(uiFont(fs(11.5, pad: 14.5), weight: .black))
                         .foregroundColor(palette.textPrimary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -769,13 +891,13 @@ public struct HallstatRootView: View {
                                 palette: palette
                             )
                             Text(viewModel.tempUnit.formatTemp(w.tempF))
-                                .font(.system(size: fs(14.5, pad: 19), weight: .black))
+                                .font(uiFont(fs(14.5, pad: 19), weight: .black, tabular: true))
                                 .foregroundColor(palette.textPrimary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.65)
                         }
                         Text("H:\(viewModel.tempUnit.formatTemp(w.highF)) L:\(viewModel.tempUnit.formatTemp(w.lowF))")
-                            .font(.system(size: fs(7.5, pad: 10), weight: .semibold))
+                            .font(uiFont(fs(7.5, pad: 10), weight: .semibold, tabular: true))
                             .foregroundColor(palette.textSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
@@ -793,9 +915,45 @@ public struct HallstatRootView: View {
         }
     }
 
-    // MARK: - Center Pillar: Weather
+    // MARK: - Left-of-Powerwall Weather Workspace (Forecast + Rain Timeline + Cloud/Rain Map)
 
-    private func centerWeatherPillar(isPortrait: Bool) -> some View {
+    @ViewBuilder
+    private func weatherWorkspacePillar(colSpacing: CGFloat) -> some View {
+        if let w = viewModel.activeWeather, w.willRainToday {
+            GeometryReader { wsGeo in
+                let leftW = max(200, (wsGeo.size.width - colSpacing) * 0.53)
+                let wideEnoughForFullTwoCol = leftW >= 680 * min(fontScale, 1.25)
+                HStack(alignment: .top, spacing: colSpacing) {
+                    centerWeatherPillar(
+                        isPortrait: false,
+                        twoColumnDaily: wideEnoughForFullTwoCol,
+                        compactDaily: false
+                    )
+                    .frame(width: leftW)
+                    .frame(maxHeight: .infinity, alignment: .top)
+
+                    VStack(spacing: colSpacing) {
+                        precipitationTimelineCard(w)
+                        precipitationWeatherMapCard(w)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
+            }
+        } else {
+            GeometryReader { dryGeo in
+                let canTwoCol = dryGeo.size.width >= 610 * min(fontScale, 1.30)
+                centerWeatherPillar(
+                    isPortrait: false,
+                    twoColumnDaily: canTwoCol,
+                    compactDaily: false
+                )
+                .frame(width: dryGeo.size.width, height: dryGeo.size.height, alignment: .top)
+            }
+        }
+    }
+
+    private func centerWeatherPillar(isPortrait: Bool, twoColumnDaily: Bool, compactDaily: Bool = false) -> some View {
         VStack(spacing: 0) {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: isPhoneIdiom ? 6 : 8.5) {
@@ -805,6 +963,7 @@ public struct HallstatRootView: View {
                             timeSize: fs(19.8, pad: 28.6),
                             dateSize: fs(12.65, pad: 17.6),
                             palette: palette,
+                            appFont: viewModel.appFont,
                             spacing: 9
                         )
                         .frame(maxWidth: .infinity)
@@ -821,14 +980,14 @@ public struct HallstatRootView: View {
                                 VStack(alignment: .leading, spacing: isPhoneIdiom ? 2 : 4) {
                                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                                         Text(loc.name)
-                                            .font(.system(size: fs(17.5, pad: 26), weight: .black))
+                                            .font(uiFont(fs(17.5, pad: 26), weight: .black))
                                             .foregroundColor(palette.textPrimary)
                                             .lineLimit(2)
                                             .multilineTextAlignment(.leading)
                                             .minimumScaleFactor(0.72)
                                         if !w.hazards.isEmpty {
                                             Text("\(w.hazards.count) \(w.hazards.count == 1 ? "Hazard" : "Hazards")")
-                                                .font(.system(size: fs(8, pad: 11), weight: .bold))
+                                                .font(uiFont(fs(8, pad: 11), weight: .bold))
                                                 .foregroundColor(palette.solar)
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.75)
@@ -838,16 +997,19 @@ public struct HallstatRootView: View {
                                                 .overlay(Capsule().strokeBorder(palette.solar.opacity(0.45), lineWidth: 1))
                                         }
                                     }
-                                    HStack(spacing: 6) {
-                                        Text("\(loc.isCurrentLocation ? "Current Location" : loc.region) | H:\(viewModel.tempUnit.formatTemp(w.highF)) L:\(viewModel.tempUnit.formatTemp(w.lowF))")
-                                            .font(.system(size: fs(9.5, pad: 13), weight: .medium))
+                                    HStack(spacing: 5) {
+                                        let locSub = loc.isCurrentLocation
+                                            ? ((w.airQuality != nil && viewModel.metricToggles.showPollen && w.pollen != nil) ? "Current" : "Current Location")
+                                            : loc.region
+                                        Text("\(locSub) | H:\(viewModel.tempUnit.formatTemp(w.highF)) L:\(viewModel.tempUnit.formatTemp(w.lowF))")
+                                            .font(uiFont(fs(9.5, pad: 13), weight: .medium))
                                             .foregroundColor(palette.textSecondary)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.72)
                                         if let aqi = w.airQuality {
                                             let aqiCol = Color(hex: aqi.severity.darkHex)
                                             Text("AQI \(aqi.usAqi)")
-                                                .font(.system(size: fs(8, pad: 10.5), weight: .heavy))
+                                                .font(uiFont(fs(8, pad: 10.5), weight: .heavy, tabular: true))
                                                 .foregroundColor(aqiCol)
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.75)
@@ -856,12 +1018,24 @@ public struct HallstatRootView: View {
                                                 .background(Capsule().fill(aqiCol.opacity(0.16)))
                                                 .overlay(Capsule().strokeBorder(aqiCol.opacity(0.55), lineWidth: 1))
                                         }
+                                        if viewModel.metricToggles.showPollen, let pollen = w.pollen {
+                                            let pCol = Color(hex: palette.isDark ? pollen.level.darkHex : pollen.level.lightHex)
+                                            Text(pollen.badgeText)
+                                                .font(uiFont(fs(8, pad: 10.5), weight: .heavy, tabular: true))
+                                                .foregroundColor(pCol)
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.75)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1.5)
+                                                .background(Capsule().fill(pCol.opacity(0.16)))
+                                                .overlay(Capsule().strokeBorder(pCol.opacity(0.55), lineWidth: 1))
+                                        }
                                     }
                                     if !loc.isCurrentLocation {
                                         TimelineView(.everyMinute) { ctx in
                                             if !w.isSameTimeZone(as: refWeather, at: ctx.date) {
                                                 Text(w.formattedCurrentTimeWithUtc(at: ctx.date, use24Hour: viewModel.use24HourTime))
-                                                    .font(.system(size: fs(9, pad: 12), weight: .semibold))
+                                                    .font(uiFont(fs(9, pad: 12), weight: .semibold, tabular: true))
                                                     .foregroundColor(palette.accent)
                                                     .lineLimit(1)
                                                     .minimumScaleFactor(0.75)
@@ -878,12 +1052,12 @@ public struct HallstatRootView: View {
                                 )
                                 VStack(alignment: .trailing, spacing: 1) {
                                     Text(viewModel.tempUnit.formatTemp(w.tempF))
-                                        .font(.system(size: fs(27, pad: 42), weight: .black))
+                                        .font(uiFont(fs(27, pad: 42), weight: .black, tabular: true))
                                         .foregroundColor(palette.textPrimary)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.65)
                                     Text(w.conditionLabel)
-                                        .font(.system(size: fs(9, pad: 12), weight: .semibold))
+                                        .font(uiFont(fs(9, pad: 12), weight: .semibold))
                                         .foregroundColor(palette.textSecondary)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.75)
@@ -893,13 +1067,13 @@ public struct HallstatRootView: View {
                         }
                     }
 
-                    if viewModel.metricToggles.anyEnabled {
+                    if viewModel.metricToggles.hasStripMetrics {
                         metricsGrid(w, isPortrait: isPortrait)
                     }
 
                     VStack(alignment: .leading, spacing: isPhoneIdiom ? 4 : 6) {
                         Text("REST OF DAY")
-                            .font(.system(size: fs(8.5, pad: 10, maxScale: 1.4), weight: .bold))
+                            .font(uiFont(fs(8.5, pad: 10, maxScale: 1.4), weight: .bold))
                             .tracking(0.5)
                             .foregroundColor(palette.sectionHeader)
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -907,7 +1081,7 @@ public struct HallstatRootView: View {
                                 ForEach(w.hourlyRestOfDay) { hr in
                                     VStack(spacing: isPhoneIdiom ? 1.5 : 3.5) {
                                         Text(hr.formattedTime(use24Hour: viewModel.use24HourTime))
-                                            .font(.system(size: fs(8, pad: 10.5), weight: hr.isNow ? .black : .semibold))
+                                            .font(uiFont(fs(8, pad: 10.5), weight: hr.isNow ? .black : .semibold, tabular: true))
                                             .foregroundColor(hr.isNow ? palette.accent : palette.textSecondary)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.75)
@@ -916,13 +1090,14 @@ public struct HallstatRootView: View {
                                             size: fs(13, pad: 18),
                                             palette: palette
                                         )
+                                        .frame(height: fs(15, pad: 20, maxScale: 1.45))
                                         Text(viewModel.tempUnit.formatTemp(hr.tempF))
-                                            .font(.system(size: fs(11.5, pad: 15.5), weight: .black))
+                                            .font(uiFont(fs(11.5, pad: 15.5), weight: .black, tabular: true))
                                             .foregroundColor(palette.textPrimary)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.75)
                                         Text(hr.precipProbPercent > 0 ? "\(hr.precipProbPercent)%" : hr.condition)
-                                            .font(.system(size: fs(7.5, pad: 9.5), weight: .semibold))
+                                            .font(uiFont(fs(7.5, pad: 9.5), weight: .semibold, tabular: true))
                                             .foregroundColor(hr.precipProbPercent >= 25 ? palette.accent : palette.textSecondary)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.7)
@@ -942,7 +1117,7 @@ public struct HallstatRootView: View {
 
                     VStack(alignment: .leading, spacing: isPhoneIdiom ? 4 : 6) {
                         Text("NEXT DAYS")
-                            .font(.system(size: fs(8.5, pad: 10, maxScale: 1.4), weight: .bold))
+                            .font(uiFont(fs(8.5, pad: 10, maxScale: 1.4), weight: .bold))
                             .tracking(0.5)
                             .foregroundColor(palette.sectionHeader)
                         if isPortrait {
@@ -950,12 +1125,26 @@ public struct HallstatRootView: View {
                                 dailyRows(w.dailyForecast)
                             }
                             .frame(height: (isPhoneIdiom ? 122 : 165) * min(fontScale, 1.65))
+                        } else if twoColumnDaily && w.dailyForecast.count >= 4 {
+                            let half = (w.dailyForecast.count + 1) / 2
+                            let leftDays = Array(w.dailyForecast.prefix(half))
+                            let rightDays = Array(w.dailyForecast.dropFirst(half))
+                            let minAll = w.dailyForecast.map(\.lowF).min() ?? 40
+                            let maxAll = w.dailyForecast.map(\.highF).max() ?? 80
+                            let span = max(1, maxAll - minAll)
+                            HStack(alignment: .top, spacing: compactDaily ? 5 : (isPhoneIdiom ? 6 : 9)) {
+                                dailyRowsSubset(leftDays, minAll: minAll, span: span, compact: compactDaily)
+                                    .frame(maxWidth: .infinity, alignment: .top)
+                                dailyRowsSubset(rightDays, minAll: minAll, span: span, compact: compactDaily)
+                                    .frame(maxWidth: .infinity, alignment: .top)
+                            }
                         } else {
                             dailyRows(w.dailyForecast)
                         }
                     }
                 } else {
                     ProgressView("Fetching live forecast...")
+                        .font(uiFont(13, weight: .medium))
                         .frame(maxWidth: .infinity, minHeight: 160)
                 }
             }
@@ -968,7 +1157,7 @@ public struct HallstatRootView: View {
                 TimelineView(.everyMinute) { ctx in
                     let stale = w.isRefreshStale(at: ctx.date)
                     Text(w.formattedLastRefreshed(at: ctx.date, use24Hour: viewModel.use24HourTime))
-                        .font(.system(size: fs(8.5, pad: 10.5, maxScale: 1.35), weight: stale ? .semibold : .light))
+                        .font(uiFont(fs(8.5, pad: 10.5, maxScale: 1.35), weight: stale ? .semibold : .light, tabular: true))
                         .foregroundColor(stale ? palette.danger : palette.textSecondary.opacity(0.85))
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
@@ -987,28 +1176,32 @@ public struct HallstatRootView: View {
         let t = viewModel.metricToggles
         let sr = w.formattedSunrise(use24Hour: viewModel.use24HourTime)
         let ss = w.formattedSunset(use24Hour: viewModel.use24HourTime)
+        let moon = AstronomyHelper.moonPhase()
 
         if isPortrait {
             return AnyView(
                 HStack(alignment: .top, spacing: 8) {
-                    if t.showSunrise || t.showSunset {
+                    if t.showSunrise || t.showSunset || t.showUv {
                         VStack(alignment: .leading, spacing: 6) {
                             if t.showSunrise { metricCell("Sunrise", sr, centered: false) }
                             if t.showSunset { metricCell("Sunset", ss, centered: false) }
+                            if t.showUv { metricCell("UV", "\(Int(w.uvIndex.rounded()))", centered: false) }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if t.showFeelsLike || t.showHumidity {
+                    if t.showFeelsLike || t.showHumidity || t.showVisibility {
                         VStack(alignment: .leading, spacing: 6) {
                             if t.showFeelsLike { metricCell("Feels", viewModel.tempUnit.formatTemp(w.feelsLikeF), centered: false) }
                             if t.showHumidity { metricCell("Humid", "\(w.humidityPercent)%", centered: false) }
+                            if t.showVisibility { metricCell("Visib", viewModel.tempUnit.formatVisibility(w.visibilityMeters), centered: false) }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if t.showWind || t.showUv {
+                    if t.showWind || t.showWindGusts || t.showMoonPhase {
                         VStack(alignment: .leading, spacing: 6) {
                             if t.showWind { metricCell("Wind", "\(viewModel.tempUnit.formatWind(w.windSpeedMph)) \(w.windCardinal)", centered: false) }
-                            if t.showUv { metricCell("UV", "\(Int(w.uvIndex.rounded()))", centered: false) }
+                            if t.showWindGusts { metricCell("Gusts", viewModel.tempUnit.formatWind(w.windGustsMph), centered: false) }
+                            if t.showMoonPhase { metricCell("Moon", moon.compactMetricLabel, centered: false, moonPhase: moon) }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -1020,20 +1213,23 @@ public struct HallstatRootView: View {
             )
         }
 
-        var items: [(String, String)] = []
-        if t.showSunrise { items.append(("Sunrise", sr)) }
-        if t.showFeelsLike { items.append(("Feels", viewModel.tempUnit.formatTemp(w.feelsLikeF))) }
-        if t.showWind { items.append(("Wind", "\(viewModel.tempUnit.formatWind(w.windSpeedMph)) \(w.windCardinal)")) }
-        if t.showHumidity { items.append(("Humid", "\(w.humidityPercent)%")) }
-        if t.showUv { items.append(("UV", "\(Int(w.uvIndex.rounded()))")) }
-        if t.showSunset { items.append(("Sunset", ss)) }
+        var items: [(String, String, MoonPhaseInfo?)] = []
+        if t.showSunrise { items.append(("Sunrise", sr, nil)) }
+        if t.showFeelsLike { items.append(("Feels", viewModel.tempUnit.formatTemp(w.feelsLikeF), nil)) }
+        if t.showWind { items.append(("Wind", "\(viewModel.tempUnit.formatWind(w.windSpeedMph)) \(w.windCardinal)", nil)) }
+        if t.showWindGusts { items.append(("Gusts", viewModel.tempUnit.formatWind(w.windGustsMph), nil)) }
+        if t.showHumidity { items.append(("Humid", "\(w.humidityPercent)%", nil)) }
+        if t.showVisibility { items.append(("Visib", viewModel.tempUnit.formatVisibility(w.visibilityMeters), nil)) }
+        if t.showUv { items.append(("UV", "\(Int(w.uvIndex.rounded()))", nil)) }
+        if t.showSunset { items.append(("Sunset", ss, nil)) }
+        if t.showMoonPhase { items.append(("Moon", moon.compactMetricLabel, moon)) }
 
         let centerCells = !isPhoneIdiom
-        if fontScale <= (isPhoneIdiom ? 1.25 : 1.5) || items.count <= 3 {
+        if (fontScale <= (isPhoneIdiom ? 1.15 : 1.4) && items.count <= 6) || items.count <= 3 {
             return AnyView(
                 HStack(alignment: .center, spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.element.0) { idx, pair in
-                        metricCell(pair.0, pair.1, centered: centerCells)
+                    ForEach(Array(items.enumerated()), id: \.element.0) { idx, item in
+                        metricCell(item.0, item.1, centered: centerCells, moonPhase: item.2)
                         if idx < items.count - 1 {
                             Spacer(minLength: 4)
                         }
@@ -1045,12 +1241,12 @@ public struct HallstatRootView: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.border.opacity(0.65), lineWidth: 1))
             )
         } else {
-            let colCount = min(3, max(1, items.count))
-            let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: colCount)
+            let colCount = min(5, max(2, (items.count + 1) / 2))
+            let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: colCount)
             return AnyView(
-                LazyVGrid(columns: cols, alignment: centerCells ? .center : .leading, spacing: 8) {
-                    ForEach(items, id: \.0) { pair in
-                        metricCell(pair.0, pair.1, centered: centerCells)
+                LazyVGrid(columns: cols, alignment: centerCells ? .center : .leading, spacing: 7) {
+                    ForEach(items, id: \.0) { item in
+                        metricCell(item.0, item.1, centered: centerCells, moonPhase: item.2)
                     }
                 }
                 .padding(.horizontal, isPhoneIdiom ? 8 : 14)
@@ -1061,18 +1257,52 @@ public struct HallstatRootView: View {
         }
     }
 
-    private func metricCell(_ label: String, _ value: String, centered: Bool) -> some View {
-        VStack(alignment: centered ? .center : .leading, spacing: 1.5) {
-            Text(label)
-                .font(.system(size: fs(8, pad: 10.5), weight: .bold))
-                .foregroundColor(palette.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            Text(value)
-                .font(.system(size: fs(10, pad: 14.5), weight: .heavy))
-                .foregroundColor(palette.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+    private func metricCell(_ label: String, _ value: String, centered: Bool, moonPhase: MoonPhaseInfo? = nil) -> some View {
+        HStack(spacing: 4) {
+            if let moon = moonPhase {
+                Canvas { ctx, size in
+                    let r = min(size.width, size.height) * 0.44
+                    let c = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+                    let darkSide = palette.isDark ? Color(hex: 0x1E293B) : Color(hex: 0xCBD5E1)
+                    let litSide = palette.isDark ? Color(hex: 0xF8FAFC) : Color(hex: 0xF59E0B)
+                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(darkSide))
+
+                    let phase = moon.phaseFraction
+                    let waxing = phase <= 0.5
+                    let k = cos(phase * 2.0 * .pi)
+                    var moonPath = Path()
+                    let steps = 18
+                    for i in 0...steps {
+                        let theta = -.pi / 2.0 + (.pi * Double(i) / Double(steps))
+                        let dy = CGFloat(sin(theta)) * r
+                        let dxOuter = CGFloat(cos(theta)) * r * (waxing ? 1 : -1)
+                        let pt = CGPoint(x: c.x + dxOuter, y: c.y + dy)
+                        if i == 0 { moonPath.move(to: pt) } else { moonPath.addLine(to: pt) }
+                    }
+                    for i in stride(from: steps, through: 0, by: -1) {
+                        let theta = -.pi / 2.0 + (.pi * Double(i) / Double(steps))
+                        let dy = CGFloat(sin(theta)) * r
+                        let dxTerm = CGFloat(cos(theta) * k) * r * (waxing ? 1 : -1)
+                        moonPath.addLine(to: CGPoint(x: c.x + dxTerm, y: c.y + dy))
+                    }
+                    moonPath.closeSubpath()
+                    ctx.fill(moonPath, with: .color(litSide))
+                    ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(palette.border), lineWidth: 1)
+                }
+                .frame(width: 12, height: 12)
+            }
+            VStack(alignment: centered ? .center : .leading, spacing: 1.5) {
+                Text(label)
+                    .font(uiFont(fs(8, pad: 10.5), weight: .bold))
+                    .foregroundColor(palette.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(value)
+                    .font(uiFont(fs(10, pad: 14.5), weight: .heavy, tabular: true))
+                    .foregroundColor(palette.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
         }
     }
 
@@ -1080,60 +1310,92 @@ public struct HallstatRootView: View {
         let minAll = days.map(\.lowF).min() ?? 40
         let maxAll = days.map(\.highF).max() ?? 80
         let span = max(1, maxAll - minAll)
-        return VStack(spacing: isPhoneIdiom ? 4 : 5.5) {
+        return dailyRowsSubset(days, minAll: minAll, span: span, compact: false)
+    }
+
+    private func dailyRowsSubset(_ days: [DailyForecastItem], minAll: Double, span: Double, compact: Bool = false) -> some View {
+        let slotScale = min(fontScale, compact ? 1.18 : 1.35)
+        let rowSpacing: CGFloat = compact ? 3.5 : (isPhoneIdiom ? 4 : 6)
+        let hSpacing: CGFloat = compact ? 4.5 : (isPhoneIdiom ? 6 : 9)
+        let dayW: CGFloat = (compact ? 29 : (isPhoneIdiom ? 34 : 46)) * slotScale
+        let iconSlotW: CGFloat = (compact ? 33 : (isPhoneIdiom ? 40 : 54)) * slotScale
+        let tempW: CGFloat = (compact ? 25 : (isPhoneIdiom ? 28 : 37)) * slotScale
+        let rowMinH: CGFloat = (compact ? 25 : (isPhoneIdiom ? 28 : 36)) * min(fontScale, 1.45)
+
+        return VStack(spacing: rowSpacing) {
             ForEach(days) { d in
-                HStack(spacing: isPhoneIdiom ? 6 : 10) {
+                HStack(spacing: hSpacing) {
                     Text(d.dayLabel)
-                        .font(.system(size: fs(10.5, pad: 14), weight: .bold))
+                        .font(uiFont(fs(compact ? 9.5 : 10.5, pad: 13.5), weight: .bold))
                         .foregroundColor(palette.textPrimary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(width: (isPhoneIdiom ? 34 : 50) * min(fontScale, 1.75), alignment: .leading)
-                    HallstatWeatherIcon(
-                        code: d.weatherCode,
-                        size: fs(12, pad: 17),
-                        palette: palette
-                    )
-                    .frame(width: (isPhoneIdiom ? 16 : 24) * min(fontScale, 1.65))
+                        .minimumScaleFactor(0.72)
+                        .frame(width: dayW, alignment: .leading)
+
+                    HStack(spacing: compact ? 2 : 3.5) {
+                        HallstatWeatherIcon(
+                            code: d.weatherCode,
+                            size: fs(compact ? 11 : 12, pad: 16, maxScale: 1.4),
+                            palette: palette
+                        )
+                        .frame(width: fs(compact ? 13 : 15, pad: 19, maxScale: 1.4), height: fs(compact ? 13 : 15, pad: 19, maxScale: 1.4))
+                        if d.precipProbPercent > 0 {
+                            Text("\(d.precipProbPercent)%")
+                                .font(uiFont(fs(compact ? 7.5 : 8, pad: 10.5, maxScale: 1.35), weight: .bold, tabular: true))
+                                .foregroundColor(palette.accent)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                    }
+                    .frame(width: iconSlotW, alignment: .leading)
+
                     Text(viewModel.tempUnit.formatTemp(d.lowF))
-                        .font(.system(size: fs(10, pad: 13.5), weight: .semibold))
+                        .font(uiFont(fs(compact ? 9.5 : 10, pad: 13), weight: .semibold, tabular: true))
                         .foregroundColor(palette.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                        .frame(width: (isPhoneIdiom ? 28 : 40) * min(fontScale, 1.75), alignment: .trailing)
+                        .frame(width: tempW, alignment: .trailing)
+
                     GeometryReader { barGeo in
                         let start = CGFloat(max(0, min(0.9, (d.lowF - minAll) / span)))
-                        let width = CGFloat(max(0.08, min(1.0 - Double(start), (d.highF - d.lowF) / span)))
-                        let barH: CGFloat = isPhoneIdiom ? 6 : 7.5
+                        let width = CGFloat(max(0.10, min(1.0 - Double(start), (d.highF - d.lowF) / span)))
+                        let barH: CGFloat = compact ? 5.5 : (isPhoneIdiom ? 6 : 7.5)
                         ZStack(alignment: .leading) {
                             Capsule().fill(palette.border).frame(height: barH)
                             Capsule()
                                 .fill(LinearGradient(colors: [palette.house, palette.solar], startPoint: .leading, endPoint: .trailing))
-                                .frame(width: barGeo.size.width * width, height: barH)
+                                .frame(width: max(6, barGeo.size.width * width), height: barH)
                                 .offset(x: barGeo.size.width * start)
                         }
+                        .frame(maxHeight: .infinity, alignment: .center)
                     }
-                    .frame(height: isPhoneIdiom ? 6 : 7.5)
+                    .frame(minWidth: 56, maxWidth: .infinity)
+                    .frame(height: compact ? 8 : (isPhoneIdiom ? 8 : 10))
+
                     Text(viewModel.tempUnit.formatTemp(d.highF))
-                        .font(.system(size: fs(10.5, pad: 14), weight: .black))
+                        .font(uiFont(fs(compact ? 9.5 : 10.5, pad: 13.5), weight: .black, tabular: true))
                         .foregroundColor(palette.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                        .frame(width: (isPhoneIdiom ? 28 : 40) * min(fontScale, 1.75), alignment: .trailing)
+                        .frame(width: tempW, alignment: .trailing)
                 }
-                .padding(.horizontal, isPhoneIdiom ? 8 : 12)
-                .padding(.vertical, isPhoneIdiom ? 4.5 : 6.5)
+                .padding(.horizontal, compact ? 6 : (isPhoneIdiom ? 8 : 11))
+                .padding(.vertical, compact ? 3.5 : (isPhoneIdiom ? 4.5 : 6))
+                .frame(minHeight: rowMinH)
                 .background(RoundedRectangle(cornerRadius: 9).fill(palette.surfaceVariant))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.border.opacity(0.65), lineWidth: 1))
             }
         }
     }
 
-    // MARK: - Right Pillar: Powerwall & Wall Connector
+    // MARK: - Right Pillar: Solar Outlook (with Daylight Arc) + Powerwall & Wall Connector
 
     private func powerwallPillar(isPortrait: Bool) -> some View {
         let s = viewModel.powerwallStats
         let wc = viewModel.wallConnectorStats
+        let w = viewModel.activeWeather
+        let t = viewModel.metricToggles
+        let showSolarWidget = w != nil && (t.showSolarOutlook || t.showSunArcMoon)
         let valSize: CGFloat = isPortrait
             ? fs(21, pad: 24)
             : fs(16.5, pad: 19)
@@ -1143,7 +1405,22 @@ public struct HallstatRootView: View {
         let footer = (effV != nil && effHz != nil) ? String(format: "%.0fV %.0fHz", effV!, effHz!) : s.sourceLabel
         let spacing: CGFloat = isPhoneIdiom ? 5 : 8
 
-        return VStack(alignment: .leading, spacing: spacing) {
+        @ViewBuilder
+        func solarSectionView() -> some View {
+            if showSolarWidget, let w {
+                HStack {
+                    sectionHeaderTitle(t.showSolarOutlook ? "SOLAR OUTLOOK" : "DAYLIGHT ARC")
+                    Spacer()
+                }
+                .padding(.trailing, (viewModel.isFullScreenMode && !isPortrait) ? (isPhoneIdiom ? 66 : 74) : 0)
+                .frame(minHeight: viewModel.isFullScreenMode && !isPortrait ? pillarHeaderHeight : 16)
+
+                solarOutlookCard(w)
+            }
+        }
+
+        @ViewBuilder
+        func powerwallHeaderView() -> some View {
             HStack {
                 sectionHeaderTitle("POWERWALL")
                 Spacer()
@@ -1154,10 +1431,14 @@ public struct HallstatRootView: View {
                     }
                 }
             }
-            .padding(.trailing, (viewModel.isFullScreenMode && !isPortrait) ? (isPhoneIdiom ? 66 : 74) : 0)
-            .frame(minHeight: pillarHeaderHeight)
+            .padding(.trailing, (!showSolarWidget && viewModel.isFullScreenMode && !isPortrait) ? (isPhoneIdiom ? 66 : 74) : 0)
+            .frame(minHeight: (!showSolarWidget && viewModel.isFullScreenMode && !isPortrait) ? pillarHeaderHeight : 18)
+        }
 
+        return VStack(alignment: .leading, spacing: spacing) {
             if isPortrait {
+                solarSectionView()
+                powerwallHeaderView()
                 powerwallBatteryCard(s: s, wc: wc)
                 powerwallTileRows(
                     s: s,
@@ -1172,13 +1453,18 @@ public struct HallstatRootView: View {
                 )
             } else {
                 GeometryReader { pwGeo in
-                    let estBatteryH: CGFloat = (isPhoneIdiom ? 148 : 258) * min(fontScale, 1.32)
+                    let estSolarH: CGFloat = showSolarWidget
+                        ? (isPhoneIdiom ? 98 : 110) * min(fontScale, 1.25)
+                        : 0
+                    let estBatteryH: CGFloat = (isPhoneIdiom ? 168 : 278) * min(fontScale, 1.32) + estSolarH
                     let minTileH: CGFloat = (isPhoneIdiom ? 42 : 56) * min(fontScale, 1.55)
-                    let naturalTileH = (pwGeo.size.height - estBatteryH - spacing * 3) / 3.0
+                    let naturalTileH = (pwGeo.size.height - estBatteryH - spacing * 4) / 3.0
                     let canFill = naturalTileH >= minTileH && s.errorMessage == nil
 
                     if canFill {
-                        VStack(spacing: spacing) {
+                        VStack(alignment: .leading, spacing: spacing) {
+                            solarSectionView()
+                            powerwallHeaderView()
                             powerwallBatteryCard(s: s, wc: wc)
                             powerwallTileRows(
                                 s: s,
@@ -1195,7 +1481,9 @@ public struct HallstatRootView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     } else {
                         ScrollView(.vertical, showsIndicators: false) {
-                            VStack(spacing: spacing) {
+                            VStack(alignment: .leading, spacing: spacing) {
+                                solarSectionView()
+                                powerwallHeaderView()
                                 powerwallBatteryCard(s: s, wc: wc)
                                 powerwallTileRows(
                                     s: s,
@@ -1225,7 +1513,7 @@ public struct HallstatRootView: View {
         return VStack(alignment: .leading, spacing: isPhoneIdiom ? 4.5 : 6.5) {
             HStack(alignment: .center, spacing: 4) {
                 Text(s.gridStatusLabel)
-                    .font(.system(size: fs(7.5, pad: 9, maxScale: 1.3), weight: .bold))
+                    .font(uiFont(fs(7.5, pad: 9, maxScale: 1.3), weight: .bold))
                     .foregroundColor(s.gridConnected ? palette.battery : palette.danger)
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
@@ -1236,7 +1524,7 @@ public struct HallstatRootView: View {
                 Spacer(minLength: 4)
                 if s.errorMessage == nil {
                     Text("Res \(Int(s.backupReservePercent.rounded()))%")
-                        .font(.system(size: fs(7.5, pad: 9.5, maxScale: 1.35), weight: .semibold))
+                        .font(uiFont(fs(7.5, pad: 9.5, maxScale: 1.35), weight: .semibold, tabular: true))
                         .foregroundColor(palette.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -1248,7 +1536,7 @@ public struct HallstatRootView: View {
                     .font(.system(size: fs(20, pad: 27, maxScale: 1.45)))
                     .foregroundColor(palette.battery)
                 Text("\(Int(s.batteryPercent.rounded()))%")
-                    .font(.system(size: fs(38, pad: 47, maxScale: 1.55), weight: .black))
+                    .font(uiFont(fs(38, pad: 47, maxScale: 1.55), weight: .black, tabular: true))
                     .foregroundColor(palette.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
@@ -1286,7 +1574,7 @@ public struct HallstatRootView: View {
                     .frame(width: 5.5, height: 5.5)
                     .padding(.top, 4)
                 Text(explanation)
-                    .font(.system(size: fs(8, pad: 9.8, maxScale: 1.35), weight: .semibold))
+                    .font(uiFont(fs(8, pad: 9.8, maxScale: 1.35), weight: .semibold))
                     .foregroundColor(s.errorMessage != nil ? palette.danger : palette.textPrimary)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
@@ -1354,7 +1642,7 @@ public struct HallstatRootView: View {
             VStack(alignment: .leading, spacing: 1.5) {
                 HStack(spacing: 3) {
                     Text(title)
-                        .font(.system(size: fs(isPortrait ? 9 : 8, pad: 10.5, maxScale: 1.65), weight: .black))
+                        .font(uiFont(fs(isPortrait ? 9 : 8, pad: 10.5, maxScale: 1.65), weight: .black))
                         .foregroundColor(color)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -1364,7 +1652,7 @@ public struct HallstatRootView: View {
                         .foregroundColor(color)
                 }
                 Text(sub)
-                    .font(.system(size: fs(isPortrait ? 8.5 : 7.5, pad: 10, maxScale: 1.65), weight: .semibold))
+                    .font(uiFont(fs(isPortrait ? 8.5 : 7.5, pad: 10, maxScale: 1.65), weight: .semibold))
                     .foregroundColor(palette.textSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -1374,12 +1662,12 @@ public struct HallstatRootView: View {
                 Spacer(minLength: 2)
                 HStack(alignment: .lastTextBaseline, spacing: 2) {
                     Text(val)
-                        .font(.system(size: valSize, weight: .black, design: .monospaced))
+                        .font(uiFont(valSize, weight: .black, tabular: true))
                         .foregroundColor(palette.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.42)
                     Text(unit)
-                        .font(.system(size: fs(9, pad: 10.5, maxScale: 1.5), weight: .bold))
+                        .font(uiFont(fs(9, pad: 10.5, maxScale: 1.5), weight: .bold))
                         .foregroundColor(palette.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -1391,12 +1679,12 @@ public struct HallstatRootView: View {
                 HStack(alignment: .lastTextBaseline, spacing: 2) {
                     Spacer(minLength: 0)
                     Text(val)
-                        .font(.system(size: valSize, weight: .black, design: .monospaced))
+                        .font(uiFont(valSize, weight: .black, tabular: true))
                         .foregroundColor(palette.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.42)
                     Text(unit)
-                        .font(.system(size: fs(isPortrait ? 9 : 7.5, pad: 10, maxScale: 1.5), weight: .bold))
+                        .font(uiFont(fs(isPortrait ? 9 : 7.5, pad: 10, maxScale: 1.5), weight: .bold))
                         .foregroundColor(palette.textSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -1421,7 +1709,7 @@ public struct HallstatRootView: View {
             VStack(alignment: .leading, spacing: 2.5) {
                 HStack(spacing: 3) {
                     Text("SELF")
-                        .font(.system(size: fs(isPortrait ? 9 : 8, pad: 10.5, maxScale: 1.65), weight: .black))
+                        .font(uiFont(fs(isPortrait ? 9 : 8, pad: 10.5, maxScale: 1.65), weight: .black))
                         .foregroundColor(palette.battery)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -1440,7 +1728,7 @@ public struct HallstatRootView: View {
                 }
                 .frame(height: 4.5)
                 Text(footer)
-                    .font(.system(size: fs(isPortrait ? 8 : 7.5, pad: 9.5, maxScale: 1.55), design: .monospaced))
+                    .font(uiFont(fs(isPortrait ? 8 : 7.5, pad: 9.5, maxScale: 1.55), weight: .medium, tabular: true))
                     .foregroundColor(palette.textSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -1449,7 +1737,7 @@ public struct HallstatRootView: View {
             if centerValue {
                 Spacer(minLength: 2)
                 Text("\(percent)%")
-                    .font(.system(size: valSize, weight: .black, design: .monospaced))
+                    .font(uiFont(valSize, weight: .black, tabular: true))
                     .foregroundColor(palette.battery)
                     .lineLimit(1)
                     .minimumScaleFactor(0.38)
@@ -1460,7 +1748,7 @@ public struct HallstatRootView: View {
                 HStack(alignment: .lastTextBaseline, spacing: 0) {
                     Spacer(minLength: 0)
                     Text("\(percent)%")
-                        .font(.system(size: valSize, weight: .black, design: .monospaced))
+                        .font(uiFont(valSize, weight: .black, tabular: true))
                         .foregroundColor(palette.battery)
                         .lineLimit(1)
                         .minimumScaleFactor(0.42)
@@ -1477,7 +1765,7 @@ public struct HallstatRootView: View {
     private func headerPill(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 10, weight: .bold))
+                .font(uiFont(10, weight: .bold))
                 .foregroundColor(palette.textPrimary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -1495,6 +1783,7 @@ struct HallstatClockView: View {
     let timeSize: CGFloat
     let dateSize: CGFloat
     let palette: HallstatPalette
+    var appFont: AppFont = .sans
     var spacing: CGFloat = 8
 
     private static let time12Formatter: DateFormatter = {
@@ -1519,12 +1808,12 @@ struct HallstatClockView: View {
         TimelineView(.everyMinute) { context in
             HStack(spacing: spacing) {
                 Text((use24Hour ? Self.time24Formatter : Self.time12Formatter).string(from: context.date))
-                    .font(.system(size: timeSize, weight: .black, design: .monospaced))
+                    .font(appFont.font(size: timeSize, weight: .black, tabularDigits: true))
                     .foregroundColor(palette.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Text(Self.dateFormatter.string(from: context.date))
-                    .font(.system(size: dateSize, weight: .semibold))
+                    .font(appFont.font(size: dateSize, weight: .semibold))
                     .foregroundColor(palette.textSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -1597,182 +1886,1342 @@ struct HallstatEnergyFlowGraphic: View {
                 let evCharging = showWallCharger && wallConnector.isCharging
                 let evPlugged = showWallCharger && wallConnector.vehicleConnected
 
-                let dimLine = palette.border.opacity(0.65)
+                let dimLine = palette.border.opacity(0.55)
                 let houseFill = palette.isDark ? Color(hex: 0x1A2130) : Color(hex: 0xE6DFD2)
                 let roofIdleFill = palette.isDark ? Color(hex: 0x242D40) : Color(hex: 0xD7CEBE)
+                let pwBodyFill = palette.isDark ? Color(hex: 0x263042) : Color.white
 
-                // Pulsing Sun glow in sky when solar is generating
+                // Vector Sun & Rays above Solar Array when solar is generating
                 if solarActive {
-                    let sunCenter = CGPoint(x: w * 0.67, y: h * 0.17)
-                    let glowR: CGFloat = 16 + pulse * 5
+                    let sunCenter = CGPoint(x: w * 0.72, y: h * 0.16)
+                    let glowR: CGFloat = 15 + pulse * 5
                     let sunGlow = CGRect(x: sunCenter.x - glowR, y: sunCenter.y - glowR, width: glowR * 2, height: glowR * 2)
                     ctx.fill(
                         Path(ellipseIn: sunGlow),
                         with: .radialGradient(
-                            Gradient(colors: [palette.solar.opacity(0.45 + Double(pulse) * 0.2), palette.solar.opacity(0.0)]),
+                            Gradient(colors: [palette.solar.opacity(0.44 + Double(pulse) * 0.18), palette.solar.opacity(0.0)]),
                             center: sunCenter,
                             startRadius: 2,
                             endRadius: glowR
                         )
                     )
-                    ctx.fill(Path(ellipseIn: CGRect(x: sunCenter.x - 5, y: sunCenter.y - 5, width: 10, height: 10)), with: .color(palette.solar))
+                    var rays = Path()
+                    for ray in 0..<8 {
+                        let ang = Double(ray) * (.pi / 4.0)
+                        let r0: CGFloat = 6.2
+                        let r1: CGFloat = 9.4 + pulse * 1.4
+                        rays.move(to: CGPoint(x: sunCenter.x + CGFloat(cos(ang)) * r0, y: sunCenter.y + CGFloat(sin(ang)) * r0))
+                        rays.addLine(to: CGPoint(x: sunCenter.x + CGFloat(cos(ang)) * r1, y: sunCenter.y + CGFloat(sin(ang)) * r1))
+                    }
+                    ctx.stroke(rays, with: .color(palette.solar.opacity(0.88)), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+                    ctx.fill(Path(ellipseIn: CGRect(x: sunCenter.x - 4.4, y: sunCenter.y - 4.4, width: 8.8, height: 8.8)), with: .color(palette.solar))
                 }
 
-                let groundY = h * 0.85
-                let garageL = w * 0.10
-                let houseL = w * 0.29
-                let houseR = w * 0.67
+                let groundY = h * 0.86
+                let garageL = w * 0.05
+                let houseL = w * 0.30
+                let houseR = w * 0.69
                 let eaveY = h * 0.44
-                let ridgeY = h * 0.17
+                let ridgeY = h * 0.18
 
                 var ground = Path()
-                ground.move(to: CGPoint(x: w * 0.04, y: groundY))
-                ground.addLine(to: CGPoint(x: w * 0.96, y: groundY))
-                ctx.stroke(ground, with: .color(palette.border.opacity(0.45)), lineWidth: 1)
+                ground.move(to: CGPoint(x: w * 0.03, y: groundY))
+                ground.addLine(to: CGPoint(x: w * 0.97, y: groundY))
+                ctx.stroke(ground, with: .color(palette.border.opacity(0.55)), lineWidth: 1.1)
 
-                // Attached Garage bay on left
-                let garageRect = CGRect(x: garageL, y: h * 0.52, width: houseL - garageL + 2, height: groundY - h * 0.52)
-                ctx.fill(Path(garageRect), with: .color(houseFill.opacity(0.9)))
-                ctx.stroke(Path(garageRect), with: .color(palette.border), lineWidth: 1)
+                // 1. Attached Left Garage + Wall Connector + Vector Side-Profile Generic Car
+                let garageTop = h * 0.50
+                let garageRect = CGRect(x: garageL, y: garageTop, width: houseL - garageL + 2, height: groundY - garageTop)
+                ctx.fill(Path(roundedRect: garageRect, cornerRadius: 2), with: .color(houseFill.opacity(0.92)))
+                ctx.stroke(Path(roundedRect: garageRect, cornerRadius: 2), with: .color(palette.border), lineWidth: 1.1)
 
                 var garageRoof = Path()
-                garageRoof.move(to: CGPoint(x: garageL - 3, y: h * 0.52))
+                garageRoof.move(to: CGPoint(x: garageL - 3, y: garageTop))
                 garageRoof.addLine(to: CGPoint(x: houseL + 2, y: h * 0.39))
-                garageRoof.addLine(to: CGPoint(x: houseL + 2, y: h * 0.52))
+                garageRoof.addLine(to: CGPoint(x: houseL + 2, y: garageTop))
                 garageRoof.closeSubpath()
                 ctx.fill(garageRoof, with: .color(roofIdleFill))
-                ctx.stroke(garageRoof, with: .color(palette.border), lineWidth: 1)
+                ctx.stroke(garageRoof, with: .color(palette.border), lineWidth: 1.1)
 
+                let chargerCenter = CGPoint(x: houseL - 3.5, y: garageTop + (groundY - garageTop) * 0.42)
                 if showWallCharger {
-                    let carColor = evCharging ? palette.ev : (evPlugged ? palette.solar : palette.textSecondary.opacity(0.5))
-                    let carH: CGFloat = max(8, (groundY - h * 0.52) * 0.30)
-                    let carBody = CGRect(x: garageL + 4, y: groundY - carH - 2, width: max(12, (houseL - garageL) - 8), height: carH)
-                    ctx.fill(Path(roundedRect: carBody, cornerRadius: 3), with: .color(carColor.opacity(evCharging ? (0.30 + Double(pulse) * 0.18) : 0.2)))
-                    ctx.stroke(Path(roundedRect: carBody, cornerRadius: 3), with: .color(carColor), lineWidth: 1.2)
+                    let carCol = evCharging ? palette.ev : (evPlugged ? palette.solar : palette.textSecondary.opacity(0.62))
+                    let chargerBox = CGRect(x: chargerCenter.x - 2.0, y: chargerCenter.y - 4.0, width: 4.0, height: 8.0)
+                    ctx.fill(Path(roundedRect: chargerBox, cornerRadius: 1.4), with: .color(pwBodyFill))
+                    ctx.stroke(Path(roundedRect: chargerBox, cornerRadius: 1.4), with: .color(carCol), lineWidth: 1.0)
+
+                    let carL = garageL + 3.5
+                    let carR = max(carL + 16, houseL - 6.8)
+                    let carSpan = carR - carL
+                    let wheelR = min(4.2, max(2.1, carSpan * 0.115))
+                    let wheelY = groundY - wheelR - 0.6
+                    let bodyBottom = wheelY - wheelR * 0.15
+                    let beltY = bodyBottom - (groundY - garageTop) * 0.25
+                    let roofY = beltY - (groundY - garageTop) * 0.22
+
+                    var carBody = Path()
+                    carBody.move(to: CGPoint(x: carL, y: bodyBottom))
+                    carBody.addLine(to: CGPoint(x: carL, y: beltY + 1.8))
+                    carBody.addQuadCurve(to: CGPoint(x: carL + carSpan * 0.22, y: beltY - 0.4), control: CGPoint(x: carL + carSpan * 0.04, y: beltY))
+                    carBody.addLine(to: CGPoint(x: carL + carSpan * 0.36, y: roofY))
+                    carBody.addLine(to: CGPoint(x: carL + carSpan * 0.73, y: roofY))
+                    carBody.addLine(to: CGPoint(x: carL + carSpan * 0.88, y: beltY - 0.3))
+                    carBody.addQuadCurve(to: CGPoint(x: carR, y: beltY + 2.0), control: CGPoint(x: carR, y: beltY))
+                    carBody.addLine(to: CGPoint(x: carR, y: bodyBottom))
+                    carBody.closeSubpath()
+
+                    ctx.fill(carBody, with: .color(carCol.opacity(evCharging ? (0.30 + Double(pulse) * 0.15) : 0.18)))
+                    ctx.stroke(carBody, with: .color(carCol), style: StrokeStyle(lineWidth: 1.25, lineJoin: .round))
+
+                    var cabinGlass = Path()
+                    cabinGlass.move(to: CGPoint(x: carL + carSpan * 0.27, y: beltY - 0.6))
+                    cabinGlass.addLine(to: CGPoint(x: carL + carSpan * 0.38, y: roofY + 1.4))
+                    cabinGlass.addLine(to: CGPoint(x: carL + carSpan * 0.70, y: roofY + 1.4))
+                    cabinGlass.addLine(to: CGPoint(x: carL + carSpan * 0.81, y: beltY - 0.6))
+                    cabinGlass.closeSubpath()
+                    ctx.fill(cabinGlass, with: .color((palette.isDark ? Color(hex: 0x0F172A) : Color.white).opacity(0.75)))
+
+                    var pillar = Path()
+                    pillar.move(to: CGPoint(x: carL + carSpan * 0.55, y: roofY + 1.4))
+                    pillar.addLine(to: CGPoint(x: carL + carSpan * 0.55, y: beltY - 0.6))
+                    ctx.stroke(pillar, with: .color(carCol.opacity(0.75)), lineWidth: 0.9)
+
+                    // Headlight accent
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: carL + 0.6, y: beltY + 0.8, width: 2.2, height: 2.2)),
+                        with: .color(evCharging ? .white : palette.solar.opacity(0.85))
+                    )
+
+                    // Front & Rear Wheels with Alloy Hubs
+                    let tireFill = palette.isDark ? Color(hex: 0x0B1120) : Color(hex: 0x1E293B)
+                    for wx in [carL + carSpan * 0.22, carL + carSpan * 0.78] {
+                        let wRect = CGRect(x: wx - wheelR, y: wheelY - wheelR, width: wheelR * 2, height: wheelR * 2)
+                        ctx.fill(Path(ellipseIn: wRect), with: .color(tireFill))
+                        ctx.stroke(Path(ellipseIn: wRect), with: .color(carCol), lineWidth: 1.1)
+                        let hubR = wheelR * 0.42
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: wx - hubR, y: wheelY - hubR, width: hubR * 2, height: hubR * 2)),
+                            with: .color(palette.textPrimary.opacity(0.82))
+                        )
+                    }
+
+                    if evPlugged || evCharging {
+                        let portPos = CGPoint(x: carR - 1.2, y: beltY + 1.0)
+                        var cable = Path()
+                        cable.move(to: CGPoint(x: chargerCenter.x - 1.8, y: chargerCenter.y + 2.4))
+                        cable.addQuadCurve(
+                            to: portPos,
+                            control: CGPoint(x: (chargerCenter.x + portPos.x) * 0.5, y: max(chargerCenter.y, portPos.y) + 4.8)
+                        )
+                        ctx.stroke(cable, with: .color(evCharging ? palette.ev : palette.solar), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+                    }
                 }
 
-                // Main House body
-                let houseRect = CGRect(x: houseL, y: eaveY, width: houseR - houseL, height: groundY - eaveY)
+                // 2. Modern Main House Body
+                let houseW = houseR - houseL
+                let houseRect = CGRect(x: houseL, y: eaveY, width: houseW, height: groundY - eaveY)
                 ctx.fill(Path(houseRect), with: .color(houseFill))
-                ctx.stroke(Path(houseRect), with: .color(palette.border), lineWidth: 1.15)
+                ctx.stroke(Path(houseRect), with: .color(palette.border), lineWidth: 1.2)
 
-                // Home illuminated window
-                let winW = max(11, (houseR - houseL) * 0.24)
-                let winH = max(10, (groundY - eaveY) * 0.34)
-                let winRect = CGRect(x: houseL + (houseR - houseL) * 0.18, y: eaveY + (groundY - eaveY) * 0.26, width: winW, height: winH)
-                let winCol = houseActive ? palette.house : palette.textSecondary.opacity(0.35)
-                ctx.fill(Path(roundedRect: winRect, cornerRadius: 2.5), with: .color(winCol.opacity(houseActive ? (0.28 + Double(pulse) * 0.12) : 0.12)))
-                ctx.stroke(Path(roundedRect: winRect, cornerRadius: 2.5), with: .color(winCol), lineWidth: 1.2)
-
-                // Pitched Solar Roof
-                var roof = Path()
-                let roofPeakX = (houseL + houseR) * 0.50
-                roof.move(to: CGPoint(x: houseL - 5, y: eaveY))
-                roof.addLine(to: CGPoint(x: roofPeakX, y: ridgeY))
-                roof.addLine(to: CGPoint(x: houseR + 5, y: eaveY))
-                roof.closeSubpath()
-                ctx.fill(roof, with: .color(solarActive ? palette.solar.opacity(0.20 + Double(pulse) * 0.10) : roofIdleFill))
-                ctx.stroke(roof, with: .color(solarActive ? palette.solar : palette.border), lineWidth: solarActive ? 1.5 : 1.15)
-
-                var panelLines = Path()
-                let midRoofY = (ridgeY + eaveY) * 0.52
-                panelLines.move(to: CGPoint(x: (houseL - 3 + roofPeakX) * 0.5, y: midRoofY))
-                panelLines.addLine(to: CGPoint(x: (houseR + 3 + roofPeakX) * 0.5, y: midRoofY))
-                panelLines.move(to: CGPoint(x: roofPeakX, y: ridgeY + 2))
-                panelLines.addLine(to: CGPoint(x: roofPeakX, y: eaveY))
-                ctx.stroke(panelLines, with: .color(solarActive ? palette.solar.opacity(0.78) : palette.border.opacity(0.6)), lineWidth: 0.95)
-
-                // Wall-mounted Powerwall unit on right side of house
+                // 3. Sleek Powerwall Monolith on LEFT side of House (separated from right-side Grid entry!)
                 let pwW: CGFloat = 10.5
-                let pwH: CGFloat = max(20, (groundY - eaveY) * 0.60)
-                let pwRect = CGRect(x: houseR - pwW - 6, y: groundY - pwH - 2, width: pwW, height: pwH)
-                ctx.fill(Path(roundedRect: pwRect, cornerRadius: 2.5), with: .color(palette.isDark ? Color(hex: 0x263042) : Color.white))
-                ctx.stroke(Path(roundedRect: pwRect, cornerRadius: 2.5), with: .color(palette.battery.opacity(0.9)), lineWidth: 1.2)
+                let pwH: CGFloat = max(18, (groundY - eaveY) * 0.62)
+                let pwRect = CGRect(x: houseL + 5.5, y: groundY - pwH - 2, width: pwW, height: pwH)
+                ctx.fill(Path(roundedRect: pwRect, cornerRadius: 2.5), with: .color(pwBodyFill))
+                ctx.stroke(Path(roundedRect: pwRect, cornerRadius: 2.5), with: .color(palette.battery.opacity(0.9)), lineWidth: 1.25)
                 let socFrac = CGFloat(max(0.08, min(1.0, stats.batteryPercent / 100.0)))
                 let ledH = (pwH - 4) * socFrac
                 let ledRect = CGRect(x: pwRect.maxX - 3.0, y: pwRect.maxY - 2 - ledH, width: 1.8, height: ledH)
                 ctx.fill(Path(roundedRect: ledRect, cornerRadius: 0.9), with: .color(palette.battery.opacity(pwCharging ? (0.65 + Double(pulse) * 0.35) : 1.0)))
 
-                // Utility Grid Pylon on far right
+                // 4. Two-Pane Illuminated Living Room Window on RIGHT side of House
+                let winW = max(13, houseW * 0.34)
+                let winH = max(10, (groundY - eaveY) * 0.38)
+                let winRect = CGRect(x: houseL + houseW * 0.48, y: eaveY + (groundY - eaveY) * 0.25, width: winW, height: winH)
+                let winCol = houseActive ? palette.house : palette.textSecondary.opacity(0.38)
+                ctx.fill(Path(roundedRect: winRect, cornerRadius: 3), with: .color(winCol.opacity(houseActive ? (0.28 + Double(pulse) * 0.12) : 0.10)))
+                ctx.stroke(Path(roundedRect: winRect, cornerRadius: 3), with: .color(winCol), lineWidth: 1.2)
+                var mullions = Path()
+                mullions.move(to: CGPoint(x: winRect.midX, y: winRect.minY + 1))
+                mullions.addLine(to: CGPoint(x: winRect.midX, y: winRect.maxY - 1))
+                mullions.move(to: CGPoint(x: winRect.minX + 1, y: winRect.midY))
+                mullions.addLine(to: CGPoint(x: winRect.maxX - 1, y: winRect.midY))
+                ctx.stroke(mullions, with: .color(winCol.opacity(0.65)), lineWidth: 0.9)
+
+                // 5. Overhanging Pitched Solar Array Roof with Multi-Cell PV Grid
+                var roof = Path()
+                let roofPeakX = (houseL + houseR) * 0.50
+                roof.move(to: CGPoint(x: houseL - 5.5, y: eaveY))
+                roof.addLine(to: CGPoint(x: roofPeakX, y: ridgeY))
+                roof.addLine(to: CGPoint(x: houseR + 5.5, y: eaveY))
+                roof.closeSubpath()
+                ctx.fill(roof, with: .color(solarActive ? palette.solar.opacity(0.22 + Double(pulse) * 0.10) : roofIdleFill))
+                ctx.stroke(roof, with: .color(solarActive ? palette.solar : palette.border), style: StrokeStyle(lineWidth: solarActive ? 1.6 : 1.2, lineJoin: .round))
+
+                var panelLines = Path()
+                for frac in [0.36, 0.68] {
+                    let py = ridgeY + (eaveY - ridgeY) * frac
+                    let halfSpan = (houseW * 0.5 + 5.0) * frac
+                    panelLines.move(to: CGPoint(x: roofPeakX - halfSpan + 1.5, y: py))
+                    panelLines.addLine(to: CGPoint(x: roofPeakX + halfSpan - 1.5, y: py))
+                }
+                panelLines.move(to: CGPoint(x: roofPeakX, y: ridgeY + 2))
+                panelLines.addLine(to: CGPoint(x: roofPeakX, y: eaveY))
+                ctx.stroke(panelLines, with: .color(solarActive ? palette.solar.opacity(0.76) : palette.border.opacity(0.55)), lineWidth: 0.9)
+
+                // 6. Tapered Steel Lattice Utility Transmission Tower on Far Right
                 let gridX = w * 0.89
-                let poleTopY = h * 0.31
-                let gridCol = !stats.gridConnected ? palette.danger : ((gridPulling || gridExporting) ? palette.grid : palette.textSecondary.opacity(0.55))
-                var pylon = Path()
-                pylon.move(to: CGPoint(x: gridX, y: groundY))
-                pylon.addLine(to: CGPoint(x: gridX, y: poleTopY))
-                pylon.move(to: CGPoint(x: gridX - 8, y: poleTopY + 5))
-                pylon.addLine(to: CGPoint(x: gridX + 8, y: poleTopY + 5))
-                pylon.move(to: CGPoint(x: gridX - 5.5, y: poleTopY + 12))
-                pylon.addLine(to: CGPoint(x: gridX + 5.5, y: poleTopY + 12))
-                ctx.stroke(pylon, with: .color(gridCol), lineWidth: 1.4)
+                let towerTopY = h * 0.27
+                let baseHalf: CGFloat = 6.8
+                let topHalf: CGFloat = 2.6
+                let gridCol = !stats.gridConnected ? palette.danger : ((gridPulling || gridExporting) ? palette.grid : palette.textSecondary.opacity(0.62))
+                var tower = Path()
+                tower.move(to: CGPoint(x: gridX - baseHalf, y: groundY))
+                tower.addLine(to: CGPoint(x: gridX - topHalf, y: towerTopY))
+                tower.addLine(to: CGPoint(x: gridX, y: towerTopY - 4))
+                tower.addLine(to: CGPoint(x: gridX + topHalf, y: towerTopY))
+                tower.addLine(to: CGPoint(x: gridX + baseHalf, y: groundY))
+                // X-bracing & dual cross-arms
+                let midTowerY = (groundY + towerTopY) * 0.54
+                tower.move(to: CGPoint(x: gridX - baseHalf * 0.85, y: groundY - 2))
+                tower.addLine(to: CGPoint(x: gridX + topHalf * 1.45, y: midTowerY))
+                tower.move(to: CGPoint(x: gridX + baseHalf * 0.85, y: groundY - 2))
+                tower.addLine(to: CGPoint(x: gridX - topHalf * 1.45, y: midTowerY))
+                tower.move(to: CGPoint(x: gridX - 9, y: towerTopY + 5))
+                tower.addLine(to: CGPoint(x: gridX + 9, y: towerTopY + 5))
+                tower.move(to: CGPoint(x: gridX - 6.5, y: towerTopY + 12))
+                tower.addLine(to: CGPoint(x: gridX + 6.5, y: towerTopY + 12))
+                ctx.stroke(tower, with: .color(gridCol), style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
 
-                let hub = CGPoint(x: houseL + (houseR - houseL) * 0.56, y: eaveY + (groundY - eaveY) * 0.48)
-                let solarNode = CGPoint(x: roofPeakX, y: (ridgeY + eaveY) * 0.55)
+                // 7. Physically Accurate Direct Conduits (Grid -> House goes STRAIGHT to House, never through Battery!)
                 let homeNode = CGPoint(x: winRect.midX, y: winRect.midY)
-                let pwNode = CGPoint(x: pwRect.minX, y: pwRect.midY)
-                let evNode = CGPoint(x: garageRect.midX, y: groundY - 7)
-                let gridNode = CGPoint(x: gridX, y: groundY - 8)
+                let pwTopNode = CGPoint(x: pwRect.midX, y: pwRect.minY)
+                let pwRightNode = CGPoint(x: pwRect.maxX, y: pwRect.midY)
+                let pwBottomNode = CGPoint(x: pwRect.midX, y: pwRect.maxY)
+                let solarHouseEntry = CGPoint(x: homeNode.x, y: eaveY - 1.5)
+                let solarPwEntry = CGPoint(x: pwTopNode.x, y: eaveY - 1.5)
+                let gridConnectNode = CGPoint(x: gridX - 6, y: homeNode.y)
 
-                func drawAnimatedConduit(_ rawPts: [CGPoint], active: Bool, color: Color, reverseFlow: Bool = false) {
-                    guard rawPts.count >= 2 else { return }
+                func drawDirectConduit(_ pts: [CGPoint], active: Bool, color: Color, drawIdle: Bool = true) {
+                    guard pts.count >= 2 else { return }
                     var path = Path()
-                    path.move(to: rawPts[0])
-                    for pt in rawPts.dropFirst() {
+                    path.move(to: pts[0])
+                    for pt in pts.dropFirst() {
                         path.addLine(to: pt)
                     }
-
                     if active {
-                        ctx.stroke(path, with: .color(color.opacity(0.30)), style: StrokeStyle(lineWidth: 4.8, lineCap: .round, lineJoin: .round))
+                        ctx.stroke(path, with: .color(color.opacity(0.28)), style: StrokeStyle(lineWidth: 4.8, lineCap: .round, lineJoin: .round))
                         ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round))
-
-                        let flowPts = reverseFlow ? Array(rawPts.reversed()) : rawPts
                         for idx in 0..<2 {
                             let t = (phase + CGFloat(idx) * 0.5).truncatingRemainder(dividingBy: 1.0)
-                            let orb = Self.pointAlongPolyline(flowPts, progress: t)
-                            ctx.fill(Path(ellipseIn: CGRect(x: orb.x - 4.5, y: orb.y - 4.5, width: 9, height: 9)), with: .color(color.opacity(0.35)))
-                            ctx.fill(Path(ellipseIn: CGRect(x: orb.x - 2.3, y: orb.y - 2.3, width: 4.6, height: 4.6)), with: .color(Color.white.opacity(0.92)))
+                            let orb = Self.pointAlongPolyline(pts, progress: t)
+                            ctx.fill(Path(ellipseIn: CGRect(x: orb.x - 4.4, y: orb.y - 4.4, width: 8.8, height: 8.8)), with: .color(color.opacity(0.36)))
+                            ctx.fill(Path(ellipseIn: CGRect(x: orb.x - 2.2, y: orb.y - 2.2, width: 4.4, height: 4.4)), with: .color(Color.white.opacity(0.94)))
                         }
-                    } else {
+                    } else if drawIdle {
                         ctx.stroke(path, with: .color(dimLine), style: StrokeStyle(lineWidth: 1.0, lineCap: .round, dash: [2.8, 2.8]))
                     }
                 }
 
-                // 1. Solar Roof -> Hub
-                drawAnimatedConduit([solarNode, CGPoint(x: hub.x, y: solarNode.y), hub], active: solarActive, color: palette.solar)
-                // 2. Hub -> Home Window
-                drawAnimatedConduit([hub, homeNode], active: houseActive, color: palette.house)
-                // 3. Hub <-> Powerwall
-                drawAnimatedConduit([hub, pwNode], active: pwCharging || pwDischarging, color: palette.battery, reverseFlow: pwDischarging)
-                // 4. Hub -> EV Charger
-                if showWallCharger {
-                    if evCharging {
-                        drawAnimatedConduit([hub, CGPoint(x: houseL, y: hub.y), evNode], active: true, color: palette.ev)
-                    } else if evPlugged {
-                        var plugPath = Path()
-                        plugPath.move(to: hub)
-                        plugPath.addLine(to: CGPoint(x: houseL, y: hub.y))
-                        plugPath.addLine(to: evNode)
-                        ctx.stroke(plugPath, with: .color(palette.solar.opacity(0.6)), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-                    } else {
-                        drawAnimatedConduit([hub, CGPoint(x: houseL, y: hub.y), evNode], active: false, color: palette.ev)
-                    }
+                // A. Direct Grid <-> House conduit (straight horizontal line on the right, completely clear of Powerwall!)
+                let gridToHouseActive = stats.gridConnected && gridPulling && (houseActive || !pwCharging)
+                let houseToGridActive = stats.gridConnected && gridExporting
+                if gridToHouseActive {
+                    drawDirectConduit([gridConnectNode, homeNode], active: true, color: palette.grid)
+                } else if houseToGridActive {
+                    drawDirectConduit([homeNode, gridConnectNode], active: true, color: palette.battery)
+                } else {
+                    drawDirectConduit([gridConnectNode, homeNode], active: false, color: palette.grid)
                 }
-                // 5. Hub <-> Grid Pylon
-                let gridFlowColor = gridExporting ? palette.battery : palette.grid
-                drawAnimatedConduit(
-                    [hub, CGPoint(x: houseR + 4, y: gridNode.y), gridNode],
-                    active: stats.gridConnected && (gridPulling || gridExporting),
-                    color: gridFlowColor,
-                    reverseFlow: gridPulling
-                )
 
-                // Hub center dot
-                ctx.fill(Path(ellipseIn: CGRect(x: hub.x - 3.0, y: hub.y - 3.0, width: 6.0, height: 6.0)), with: .color(palette.textPrimary))
+                // B. Dedicated Grid -> Powerwall lower branch ONLY when charging battery from grid without solar
+                if stats.gridConnected && gridPulling && pwCharging && !solarActive {
+                    let underY = groundY - 1.2
+                    drawDirectConduit(
+                        [CGPoint(x: gridX - 5, y: underY - 3), CGPoint(x: houseR + 3, y: underY), CGPoint(x: pwBottomNode.x, y: underY), pwBottomNode],
+                        active: true,
+                        color: palette.grid,
+                        drawIdle: false
+                    )
+                }
+
+                // C. Solar -> House
+                drawDirectConduit([solarHouseEntry, homeNode], active: solarActive && (houseActive || gridExporting), color: palette.solar)
+
+                // D. Solar -> Powerwall
+                if solarActive && pwCharging {
+                    drawDirectConduit([solarPwEntry, pwTopNode], active: true, color: palette.solar, drawIdle: false)
+                }
+
+                // E. Powerwall -> House
+                drawDirectConduit([pwRightNode, CGPoint(x: winRect.minX, y: pwRightNode.y)], active: pwDischarging, color: palette.battery)
+
+                // F. Home / Solar / Battery -> EV Wall Connector
+                if showWallCharger {
+                    let evSource = pwDischarging ? pwTopNode : CGPoint(x: houseL + 3.5, y: chargerCenter.y)
+                    drawDirectConduit([evSource, CGPoint(x: houseL, y: chargerCenter.y), chargerCenter], active: evCharging, color: evCharging ? palette.ev : palette.solar)
+                }
             }
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
         .background(RoundedRectangle(cornerRadius: 9).fill(palette.surfaceVariant.opacity(palette.isBlack ? 0.85 : 0.55)))
         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.border.opacity(0.8), lineWidth: 1))
+    }
+}
+
+// MARK: - Precipitation Timeline & Weather Map Views (iOS & iPadOS)
+
+extension HallstatRootView {
+    func precipitationTimelineCard(_ w: LocationWeather) -> some View {
+        let timeline = w.todayTimeline.isEmpty ? Array(w.hourlyRestOfDay.prefix(18)) : w.todayTimeline
+        let totalMm = w.effectiveTodayPrecipMm()
+        let maxProb = w.maxTodayPrecipProb()
+        let peakMm = timeline.map(\.precipitationMm).max() ?? 0.0
+        let chartScaleMm = max(3.2, peakMm * 1.18)
+        let summary = w.precipitationWindowSummary(tempUnit: viewModel.tempUnit, use24Hour: viewModel.use24HourTime)
+
+        let tickIndices: [Int] = {
+            guard !timeline.isEmpty else { return [] }
+            if timeline.count >= 20 {
+                return [0, 4, 8, 12, 16, 20].filter { $0 < timeline.count }
+            }
+            let step = max(1, timeline.count / 5)
+            return Array(stride(from: 0, to: timeline.count, by: step).prefix(6))
+        }()
+
+        return VStack(alignment: .leading, spacing: isPhoneIdiom ? 3 : 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "drop.fill")
+                    .font(.system(size: fs(9.5, pad: 11.5)))
+                    .foregroundColor(palette.accent)
+                Text("PRECIPITATION TIMELINE")
+                    .font(uiFont(fs(8.2, pad: 9.5, maxScale: 1.35), weight: .black))
+                    .tracking(0.6)
+                    .foregroundColor(palette.accent)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("\(viewModel.tempUnit.formatPrecip(totalMm)) today")
+                    .font(uiFont(fs(7.6, pad: 9, maxScale: 1.3), weight: .heavy, tabular: true))
+                    .foregroundColor(palette.accent)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(palette.accent.opacity(0.15)))
+                    .overlay(Capsule().strokeBorder(palette.accent.opacity(0.45), lineWidth: 1))
+                if maxProb > 0 {
+                    Text("\(maxProb)% max")
+                        .font(uiFont(fs(7.2, pad: 8.5, maxScale: 1.3), weight: .bold, tabular: true))
+                        .foregroundColor(palette.textSecondary)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(palette.surfaceVariant))
+                        .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
+                }
+            }
+
+            Text(summary)
+                .font(uiFont(fs(8, pad: 9.8, maxScale: 1.35), weight: .semibold))
+                .foregroundColor(palette.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+            VStack(spacing: 2) {
+                Canvas { ctx, size in
+                    let cw = size.width
+                    let ch = size.height
+                    guard cw > 20, ch > 16, !timeline.isEmpty else { return }
+
+                    for lvl in [0.25, 0.55, 0.85] {
+                        let y = ch * CGFloat(1.0 - lvl)
+                        var gridLine = Path()
+                        gridLine.move(to: CGPoint(x: 0, y: y))
+                        gridLine.addLine(to: CGPoint(x: cw, y: y))
+                        ctx.stroke(
+                            gridLine,
+                            with: .color(palette.border.opacity(0.45)),
+                            style: StrokeStyle(lineWidth: 1, dash: [4, 4])
+                        )
+                    }
+
+                    let count = timeline.count
+                    let slotW = cw / CGFloat(count)
+                    let barW = min(16, max(3, slotW * 0.62))
+                    var curvePoints: [CGPoint] = []
+
+                    for (idx, item) in timeline.enumerated() {
+                        let cx = slotW * (CGFloat(idx) + 0.5)
+                        let barLeft = cx - barW * 0.5
+                        let alpha: Double = item.isPast ? 0.44 : 0.94
+
+                        if item.precipProbPercent > 0 {
+                            let probH = max(3, ch * CGFloat(item.precipProbPercent) / 100.0 * 0.82)
+                            let pRect = CGRect(x: barLeft, y: ch - probH, width: barW, height: probH)
+                            ctx.fill(Path(roundedRect: pRect, cornerRadius: 3), with: .color(palette.accent.opacity(item.isPast ? 0.08 : 0.14)))
+                        }
+
+                        let rawFrac = min(1.0, max(0.0, item.precipitationMm / chartScaleMm))
+                        let barH: CGFloat
+                        if item.precipitationMm >= 0.03 {
+                            barH = max(5, CGFloat(rawFrac) * (ch - 6))
+                        } else if item.precipProbPercent >= 30 {
+                            barH = 3.5
+                        } else {
+                            barH = 0
+                        }
+
+                        if barH > 0 {
+                            let barCol: Color = item.precipitationMm >= 7.5
+                                ? palette.grid
+                                : (item.precipitationMm >= 2.5 ? palette.accent : palette.house)
+                            let bRect = CGRect(x: barLeft, y: ch - barH, width: barW, height: barH)
+                            ctx.fill(Path(roundedRect: bRect, cornerRadius: 3), with: .color(barCol.opacity(alpha)))
+                        }
+
+                        curvePoints.append(CGPoint(x: cx, y: ch - max(1, barH)))
+
+                        if item.isNow {
+                            var nowLine = Path()
+                            nowLine.move(to: CGPoint(x: cx, y: 1))
+                            nowLine.addLine(to: CGPoint(x: cx, y: ch))
+                            ctx.stroke(nowLine, with: .color(palette.solar.opacity(0.9)), lineWidth: 1.8)
+                            ctx.fill(Path(ellipseIn: CGRect(x: cx - 3.2, y: 1.5, width: 6.4, height: 6.4)), with: .color(palette.solar))
+                        }
+                    }
+
+                    if curvePoints.count >= 2 && timeline.contains(where: { $0.precipitationMm >= 0.05 }) {
+                        var curve = Path()
+                        curve.move(to: curvePoints[0])
+                        for i in 1..<curvePoints.count {
+                            let prev = curvePoints[i - 1]
+                            let curr = curvePoints[i]
+                            let midX = (prev.x + curr.x) * 0.5
+                            curve.addCurve(
+                                to: curr,
+                                control1: CGPoint(x: midX, y: prev.y),
+                                control2: CGPoint(x: midX, y: curr.y)
+                            )
+                        }
+                        ctx.stroke(curve, with: .color(palette.house.opacity(0.82)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                    }
+                }
+                .frame(height: isPhoneIdiom ? 44 : 53)
+
+                if !tickIndices.isEmpty {
+                    HStack {
+                        ForEach(Array(tickIndices.enumerated()), id: \.offset) { pair in
+                            let item = timeline[pair.element]
+                            Text(item.isNow ? "Now" : item.shortAxisLabel(use24Hour: viewModel.use24HourTime))
+                                .font(uiFont(fs(6.8, pad: 8.2, maxScale: 1.3), weight: item.isNow ? .black : .semibold, tabular: true))
+                                .foregroundColor(item.isNow ? palette.solar : palette.textSecondary)
+                            if pair.offset < tickIndices.count - 1 {
+                                Spacer(minLength: 2)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceVariant.opacity(0.6)))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.border.opacity(0.75), lineWidth: 1))
+        }
+        .padding(.horizontal, isPhoneIdiom ? 9 : 10)
+        .padding(.vertical, isPhoneIdiom ? 5 : 6)
+        .background(RoundedRectangle(cornerRadius: 14).fill(palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(palette.border, lineWidth: palette.cardBorderWidth))
+    }
+
+    private func parseIsoMinutesOfDay(_ iso: String) -> Int? {
+        let parts = iso.split(separator: "T")
+        guard parts.count == 2 else { return nil }
+        let tPart = String(parts[1])
+        guard tPart.count >= 5,
+              let hh = Int(tPart.prefix(2)),
+              let mm = Int(tPart.dropFirst(3).prefix(2)) else { return nil }
+        return min(23, max(0, hh)) * 60 + min(59, max(0, mm))
+    }
+
+    func solarOutlookCard(_ w: LocationWeather) -> some View {
+        let showSolar = viewModel.metricToggles.showSolarOutlook
+        let showDaylightArc = viewModel.metricToggles.showSunArcMoon
+        let rawTimeline = w.todayTimeline.isEmpty ? Array(w.hourlyRestOfDay.prefix(18)) : w.todayTimeline
+        let peakW = Int(w.peakSolarWm2().rounded())
+        let summary = w.solarOutlookSummary(use24Hour: viewModel.use24HourTime)
+        let srMins = parseIsoMinutesOfDay(w.sunriseIso) ?? 420
+        let ssMins = max(srMins + 60, parseIsoMinutesOfDay(w.sunsetIso) ?? 1050)
+        let spanMins = max(60, ssMins - srMins)
+
+        return TimelineView(.everyMinute) { ctx in
+            let tz = w.resolvedTimeZone()
+            let daylight = AstronomyHelper.daylightProgress(
+                sunriseIso: w.sunriseIso,
+                sunsetIso: w.sunsetIso,
+                timeZone: tz,
+                now: ctx.date
+            )
+            let effectiveTimeline: [HourlyForecastItem] = {
+                if rawTimeline.contains(where: { $0.shortwaveRadiationWm2 > 1.0 }) {
+                    return rawTimeline
+                }
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = tz
+                let doy = cal.ordinality(of: .day, in: .year, for: ctx.date) ?? 355
+                let curHr = cal.component(.hour, from: ctx.date)
+                let offSec = w.resolvedOffsetSeconds(at: ctx.date)
+                let estLon = (Double(offSec) / 3600.0) * 15.0
+                let fmt = DateFormatter()
+                fmt.locale = Locale(identifier: "en_US_POSIX")
+                fmt.timeZone = tz
+                fmt.dateFormat = "yyyy-MM-dd"
+                let datePrefix = fmt.string(from: ctx.date)
+                return (0...23).map { hr in
+                    let wm2 = AstronomyHelper.estimateSolarIrradianceWm2(
+                        latitude: w.latitude,
+                        longitude: estLon,
+                        dayOfYear: doy,
+                        utcOffsetSeconds: offSec,
+                        localMinutesOfDay: Double(hr) * 60.0 - 30.0,
+                        cloudCoverPercent: w.cloudCoverPercent
+                    )
+                    return HourlyForecastItem(
+                        timeLabel: "\(hr):00",
+                        tempF: w.tempF,
+                        weatherCode: w.weatherCode,
+                        condition: w.conditionLabel,
+                        precipProbPercent: 0,
+                        isNow: hr == curHr,
+                        isoTimestamp: String(format: "%@T%02d:00", datePrefix, hr),
+                        precipitationMm: 0.0,
+                        cloudCoverPercent: w.cloudCoverPercent,
+                        isPast: hr < curHr,
+                        shortwaveRadiationWm2: wm2
+                    )
+                }
+            }()
+            let effectivePeakW = max(peakW, Int((effectiveTimeline.map(\.shortwaveRadiationWm2).max() ?? 0.0).rounded()))
+            let effectiveScaleMax = max(420.0, Double(effectivePeakW) * 1.12)
+            let effectiveSunHours: Double = {
+                let rawHrs = w.sunshineHours()
+                if rawHrs > 0.05 { return rawHrs }
+                let brightCount = Double(effectiveTimeline.filter { $0.shortwaveRadiationWm2 >= 110.0 }.count)
+                return brightCount * min(1.0, max(0.2, 1.0 - (Double(w.cloudCoverPercent) / 100.0) * 0.72))
+            }()
+            let headerSubtitle: String = {
+                if showSolar && showDaylightArc {
+                    let sunStr = String(format: "%.1fh sun", effectiveSunHours)
+                    let dayBase = daylight.daylightDurationLabel.replacingOccurrences(of: " daylight", with: "")
+                    return "\(sunStr) · \(dayBase)"
+                }
+                return showSolar ? summary : daylight.daylightDurationLabel
+            }()
+
+            return VStack(alignment: .leading, spacing: 3.5) {
+                HStack(spacing: 4) {
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: fs(9.5, pad: 11)))
+                        .foregroundColor(palette.solar)
+                    Text(headerSubtitle)
+                        .font(uiFont(fs(7.8, pad: 9.2, maxScale: 1.3), weight: .semibold))
+                        .foregroundColor(palette.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Spacer(minLength: 4)
+                    if showSolar {
+                        Text(effectivePeakW > 0 ? "\(effectivePeakW) W/m²" : String(format: "%.1fh sun", effectiveSunHours))
+                            .font(uiFont(fs(7.2, pad: 8.5, maxScale: 1.25), weight: .heavy, tabular: true))
+                            .foregroundColor(palette.solar)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(palette.solar.opacity(0.16)))
+                            .overlay(Capsule().strokeBorder(palette.solar.opacity(0.45), lineWidth: 1))
+                    }
+                }
+
+                // Combined Plot: Daylight Arch arching directly over the Daylight Solar Production Bar Graph
+                Canvas { cCtx, size in
+                    let cw = size.width
+                    let ch = size.height
+                    guard cw > 20, ch > 14 else { return }
+
+                    let horizonY = ch * 0.89
+                    let leftX: CGFloat = 8
+                    let rightX = max(24, cw - 8)
+                    let spanX = rightX - leftX
+                    let arcPeakH = ch * 0.76
+                    let sunU = min(1.0, max(0.0, daylight.fraction))
+
+                    var horizon = Path()
+                    horizon.move(to: CGPoint(x: 0, y: horizonY))
+                    horizon.addLine(to: CGPoint(x: cw, y: horizonY))
+                    cCtx.stroke(horizon, with: .color(palette.border.opacity(0.65)), style: StrokeStyle(lineWidth: 1.1, dash: [4, 3]))
+
+                    if showSolar && !effectiveTimeline.isEmpty {
+                        let slotPx = spanX * (60.0 / CGFloat(spanMins))
+                        let barW = min(13, max(3.5, slotPx * 0.60))
+                        let maxBarPool = showDaylightArc ? (arcPeakH * 0.78) : (ch * 0.78)
+
+                        for (idx, item) in effectiveTimeline.enumerated() {
+                            let parsedMins = parseIsoMinutesOfDay(item.isoTimestamp)
+                            let midMins = parsedMins != nil ? (parsedMins! - 30) : (idx * 60 + 30)
+                            if midMins < srMins - 25 || midMins > ssMins + 25 { continue }
+
+                            let u = min(0.955, max(0.045, Double(midMins - srMins) / Double(spanMins)))
+                            let cx = leftX + spanX * CGFloat(u)
+                            let frac = min(1.0, max(0.0, item.shortwaveRadiationWm2 / effectiveScaleMax))
+                            let rawBarH = CGFloat(frac) * maxBarPool
+                            let barH: CGFloat
+                            if item.shortwaveRadiationWm2 >= 8.0 {
+                                if showDaylightArc {
+                                    let archCeiling = max(2.6, CGFloat(sin(u * .pi)) * arcPeakH - 2.6)
+                                    barH = min(max(2.8, rawBarH), archCeiling)
+                                } else {
+                                    barH = max(2.8, rawBarH)
+                                }
+                            } else {
+                                barH = 1.4
+                            }
+
+                            let isPastBar: Bool = {
+                                if daylight.isDaytime { return u < sunU - 0.03 }
+                                if sunU >= 0.99 { return true }
+                                return item.isPast
+                            }()
+                            let col = item.shortwaveRadiationWm2 >= 8.0
+                                ? palette.solar.opacity(isPastBar ? 0.54 : 0.92)
+                                : palette.border.opacity(0.35)
+                            let rect = CGRect(x: cx - barW * 0.5, y: horizonY - barH, width: barW, height: barH)
+                            cCtx.fill(Path(roundedRect: rect, cornerRadius: 2.2), with: .color(col))
+
+                            if !showDaylightArc && item.isNow {
+                                var line = Path()
+                                line.move(to: CGPoint(x: cx, y: ch * 0.08))
+                                line.addLine(to: CGPoint(x: cx, y: horizonY))
+                                cCtx.stroke(line, with: .color(palette.accent), lineWidth: 1.7)
+                            }
+                        }
+                    }
+
+                    if showDaylightArc {
+                        var fullArc = Path()
+                        fullArc.move(to: CGPoint(x: leftX, y: horizonY))
+                        for s in 1...32 {
+                            let u = Double(s) / 32.0
+                            let x = leftX + spanX * CGFloat(u)
+                            let y = horizonY - CGFloat(sin(u * .pi)) * arcPeakH
+                            fullArc.addLine(to: CGPoint(x: x, y: y))
+                        }
+                        cCtx.stroke(fullArc, with: .color(palette.border.opacity(0.58)), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+
+                        if sunU > 0.005 {
+                            var litArc = Path()
+                            litArc.move(to: CGPoint(x: leftX, y: horizonY))
+                            for s in 1...26 {
+                                let u = (Double(s) / 26.0) * sunU
+                                let x = leftX + spanX * CGFloat(u)
+                                let y = horizonY - CGFloat(sin(u * .pi)) * arcPeakH
+                                litArc.addLine(to: CGPoint(x: x, y: y))
+                            }
+                            cCtx.stroke(litArc, with: .color(palette.solar), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                        }
+
+                        let sunX = leftX + spanX * CGFloat(sunU)
+                        let sunY = horizonY - CGFloat(sin(sunU * .pi)) * arcPeakH
+                        if daylight.isDaytime && horizonY - sunY > 5 {
+                            var dropLine = Path()
+                            dropLine.move(to: CGPoint(x: sunX, y: sunY + 3.5))
+                            dropLine.addLine(to: CGPoint(x: sunX, y: horizonY))
+                            cCtx.stroke(dropLine, with: .color(palette.accent.opacity(0.65)), style: StrokeStyle(lineWidth: 1.3, dash: [3, 2.5]))
+                        }
+                        let orbCol = daylight.isDaytime ? palette.solar : palette.house
+                        cCtx.fill(Path(ellipseIn: CGRect(x: sunX - 6.2, y: sunY - 6.2, width: 12.4, height: 12.4)), with: .color(orbCol.opacity(0.32)))
+                        cCtx.fill(Path(ellipseIn: CGRect(x: sunX - 3.3, y: sunY - 3.3, width: 6.6, height: 6.6)), with: .color(orbCol))
+                    }
+                }
+                .frame(height: isPhoneIdiom ? 44 : 50)
+
+                HStack {
+                    Text(w.formattedSunrise(use24Hour: viewModel.use24HourTime))
+                        .font(uiFont(fs(7, pad: 8.2, maxScale: 1.25), weight: .semibold, tabular: true))
+                        .foregroundColor(palette.textSecondary)
+                    Spacer(minLength: 2)
+                    Text(showDaylightArc ? daylight.statusLabel : summary)
+                        .font(uiFont(fs(7.2, pad: 8.5, maxScale: 1.25), weight: .bold, tabular: true))
+                        .foregroundColor((!showDaylightArc || daylight.isDaytime) ? palette.solar : palette.house)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Text(w.formattedSunset(use24Hour: viewModel.use24HourTime))
+                        .font(uiFont(fs(7, pad: 8.2, maxScale: 1.25), weight: .semibold, tabular: true))
+                        .foregroundColor(palette.textSecondary)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 12).fill(palette.surface))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(palette.border, lineWidth: palette.cardBorderWidth))
+        }
+    }
+
+    func precipitationWeatherMapCard(_ w: LocationWeather) -> some View {
+        HallstatInteractiveWeatherMapCard(
+            viewModel: viewModel,
+            weather: w,
+            palette: palette,
+            isPhoneIdiom: isPhoneIdiom,
+            fontScale: fontScale,
+            systemIsDark: systemScheme == .dark
+        )
+    }
+}
+
+private struct HallstatInteractiveWeatherMapCard: View {
+    @ObservedObject var viewModel: HallstatViewModel
+    let weather: LocationWeather
+    let palette: HallstatPalette
+    let isPhoneIdiom: Bool
+    let fontScale: CGFloat
+    let systemIsDark: Bool
+
+    @State private var localLat: Double = 37.7749
+    @State private var localLon: Double = -122.4194
+    @State private var localZoom: Double = HallstatDefaults.defaultMapZoom
+    @State private var dragStartWorldX: Double? = nil
+    @State private var dragStartWorldY: Double? = nil
+    @State private var pinchStartZoom: Double? = nil
+    @State private var isLoopPlaying: Bool = false
+    @State private var activeFrameIdx: Int = 0
+
+    private func fs(_ phone: CGFloat, pad: CGFloat? = nil, maxScale: CGFloat = 2.0) -> CGFloat {
+        let base = isPhoneIdiom ? phone : (pad ?? (phone * 1.22))
+        return base * min(fontScale, maxScale)
+    }
+
+    private func uiFont(_ size: CGFloat, weight: Font.Weight = .regular, tabular: Bool = false) -> Font {
+        viewModel.appFont.font(size: size, weight: weight, tabularDigits: tabular)
+    }
+
+    private static func decodeTileImage(_ data: Data) -> Image? {
+        #if os(iOS)
+        guard let ui = UIImage(data: data) else { return nil }
+        return Image(uiImage: ui)
+        #elseif canImport(AppKit)
+        guard let ns = NSImage(data: data) else { return nil }
+        return Image(nsImage: ns)
+        #else
+        return nil
+        #endif
+    }
+
+    private var anchorLat: Double {
+        viewModel.activeMapData?.cityLat ?? viewModel.activeLocation?.latitude ?? 37.7749
+    }
+
+    private var anchorLon: Double {
+        viewModel.activeMapData?.cityLon ?? viewModel.activeLocation?.longitude ?? -122.4194
+    }
+
+    private var playableFrames: [RadarTimelineFrame] {
+        guard let mapData = viewModel.activeMapData else { return [] }
+        return mapData.radarFrames.filter { !(mapData.radarTilesByEpoch[$0.epochSec] ?? []).isEmpty }
+    }
+
+    private var activeFrame: RadarTimelineFrame? {
+        let frames = playableFrames
+        guard !frames.isEmpty else { return nil }
+        if viewModel.showRadarLoop {
+            let safeIdx = min(frames.count - 1, max(0, activeFrameIdx))
+            return frames[safeIdx]
+        }
+        return frames.last
+    }
+
+    private var activeRadarTiles: [PositionedTileData] {
+        guard let mapData = viewModel.activeMapData else { return [] }
+        if let f = activeFrame, let tiles = mapData.radarTilesByEpoch[f.epochSec], !tiles.isEmpty {
+            return tiles
+        }
+        if let lastEpoch = mapData.radarFrames.last?.epochSec, let tiles = mapData.radarTilesByEpoch[lastEpoch] {
+            return tiles
+        }
+        return []
+    }
+
+    private var radarTimeLabel: String {
+        let sec = activeFrame?.epochSec ?? viewModel.activeMapData?.radarTimestampSec ?? 0
+        guard sec > 0 else { return "Precip Field" }
+        let dt = Date(timeIntervalSince1970: TimeInterval(sec))
+        let fmt = DateFormatter()
+        fmt.dateFormat = viewModel.use24HourTime ? "HH:mm" : "h:mm a"
+        let prefix = activeFrame?.isNowcast == true ? "Forecast" : "Radar"
+        return "\(prefix) \(fmt.string(from: dt))"
+    }
+
+    private var defaultObservedFrameIdx: Int {
+        let frames = playableFrames
+        if let lastPast = frames.lastIndex(where: { !$0.isNowcast }) {
+            return lastPast
+        }
+        return max(0, frames.count - 1)
+    }
+
+    private var isPannedOrZoomed: Bool {
+        abs(localLat - anchorLat) > 0.04 || abs(localLon - anchorLon) > 0.04 || abs(localZoom - HallstatDefaults.defaultMapZoom) > 0.15
+    }
+
+    var body: some View {
+        let mapData = viewModel.activeMapData
+        let showClouds = viewModel.showMapClouds
+        let showWind = viewModel.showMapWind
+        let frames = playableFrames
+
+        return VStack(alignment: .leading, spacing: isPhoneIdiom ? 4.5 : 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "cloud.rain.circle.fill")
+                    .font(.system(size: fs(10.5, pad: 13)))
+                    .foregroundColor(palette.house)
+                Text("PRECIPITATION MAP")
+                    .font(uiFont(fs(8.5, pad: 10, maxScale: 1.35), weight: .black))
+                    .tracking(0.6)
+                    .foregroundColor(palette.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 4)
+                Text(radarTimeLabel)
+                    .font(uiFont(fs(7.5, pad: 9, maxScale: 1.25), weight: .heavy, tabular: true))
+                    .foregroundColor(palette.house)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(palette.house.opacity(0.14)))
+                    .overlay(Capsule().strokeBorder(palette.house.opacity(0.45), lineWidth: 1))
+            }
+
+            ZStack(alignment: .topLeading) {
+                TimelineView(.animation(minimumInterval: 1.0 / 22.0, paused: !showWind)) { timeline in
+                    let windPhase = showWind
+                        ? CGFloat((timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.3)) / 2.3)
+                        : 0
+
+                    Canvas { ctx, size in
+                        let vw = size.width
+                        let vh = size.height
+                        guard vw > 20, vh > 20 else { return }
+
+                        let bgCol = palette.isDark ? Color(hex: 0x0E1522) : Color(hex: 0xDCE5F0)
+                        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(bgCol))
+
+                        let centerWorldX = WebMercatorProjection.lonToWorldPx(localLon, displayZoom: localZoom)
+                        let centerWorldY = WebMercatorProjection.latToWorldPx(localLat, displayZoom: localZoom)
+
+                        func drawTileLayer(_ tiles: [PositionedTileData], opacity: Double = 1.0) {
+                            guard !tiles.isEmpty else { return }
+                            ctx.drawLayer { layerCtx in
+                                layerCtx.opacity = opacity
+                                for t in tiles {
+                                    let scale = pow(2.0, localZoom - Double(t.zoom))
+                                    let tilePx = 256.0 * scale
+                                    let worldLeft = Double(t.tileX) * tilePx
+                                    let worldTop = Double(t.tileY) * tilePx
+                                    let sx = CGFloat(Double(vw) * 0.5 + (worldLeft - centerWorldX))
+                                    let sy = CGFloat(Double(vh) * 0.5 + (worldTop - centerWorldY))
+                                    let side = CGFloat(ceil(tilePx))
+                                    if sx + side < 0 || sy + side < 0 || sx > vw || sy > vh { continue }
+                                    if let img = Self.decodeTileImage(t.data) {
+                                        let resolved = layerCtx.resolve(img)
+                                        layerCtx.draw(resolved, in: CGRect(x: sx, y: sy, width: side, height: side))
+                                    }
+                                }
+                            }
+                        }
+
+                        // Layer 1: Keyless Basemap (Esri Dark Gray Base / OpenStreetMap)
+                        if let baseTiles = mapData?.baseTiles, !baseTiles.isEmpty {
+                            drawTileLayer(baseTiles, opacity: 1.0)
+                        } else {
+                            let gridCol = palette.isDark ? Color(hex: 0x233047) : Color(hex: 0xB7C5D6)
+                            for i in 1...4 {
+                                let gx = vw * CGFloat(i) / 5.0
+                                let gy = vh * CGFloat(i) / 5.0
+                                var gl = Path()
+                                gl.move(to: CGPoint(x: gx, y: 0))
+                                gl.addLine(to: CGPoint(x: gx, y: vh))
+                                gl.move(to: CGPoint(x: 0, y: gy))
+                                gl.addLine(to: CGPoint(x: vw, y: gy))
+                                ctx.stroke(gl, with: .color(gridCol), lineWidth: 1)
+                            }
+                        }
+
+                        struct ProjectedCell {
+                            let sx: CGFloat
+                            let sy: CGFloat
+                            let cloud: Int
+                            let precipMm: Double
+                            let vx: CGFloat
+                            let vy: CGFloat
+                            let windMph: CGFloat
+                        }
+
+                        var projected: [ProjectedCell] = []
+                        if let mapData, !mapData.cells.isEmpty {
+                            projected.reserveCapacity(mapData.cells.count)
+                            for cell in mapData.cells {
+                                let wx = WebMercatorProjection.lonToWorldPx(cell.longitude, displayZoom: localZoom)
+                                let wy = WebMercatorProjection.latToWorldPx(cell.latitude, displayZoom: localZoom)
+                                let vec = WmoWeatherCodes.windFlowVector(fromDegrees: cell.windDirectionDeg)
+                                projected.append(
+                                    ProjectedCell(
+                                        sx: CGFloat(Double(vw) * 0.5 + (wx - centerWorldX)),
+                                        sy: CGFloat(Double(vh) * 0.5 + (wy - centerWorldY)),
+                                        cloud: cell.cloudCoverPercent,
+                                        precipMm: cell.precipitationMm,
+                                        vx: CGFloat(vec.vx),
+                                        vy: CGFloat(vec.vy),
+                                        windMph: CGFloat(cell.windSpeedMph)
+                                    )
+                                )
+                            }
+                        }
+
+                        // Layer 2: Optional Cloud Coverage & Fallback Spatial Precip Field
+                        let cloudCol = palette.isDark ? Color(hex: 0xCBD5E1) : Color(hex: 0x475569)
+                        let radarTiles = activeRadarTiles
+                        if !projected.isEmpty {
+                            let blobR = min(72, max(26, min(vw, vh) * 0.26))
+                            for p in projected {
+                                if showClouds && p.cloud >= 15 {
+                                    let cAlpha = min(0.095, max(0.015, Double(p.cloud) / 100.0 * (palette.isDark ? 0.085 : 0.075)))
+                                    let cRect = CGRect(x: p.sx - blobR, y: p.sy - blobR, width: blobR * 2, height: blobR * 2)
+                                    ctx.fill(
+                                        Path(ellipseIn: cRect),
+                                        with: .radialGradient(
+                                            Gradient(colors: [cloudCol.opacity(cAlpha), cloudCol.opacity(0)]),
+                                            center: CGPoint(x: p.sx, y: p.sy),
+                                            startRadius: 2,
+                                            endRadius: blobR
+                                        )
+                                    )
+                                }
+
+                                if p.precipMm >= 0.06 && radarTiles.isEmpty {
+                                    let rCol = p.precipMm >= 4.0 ? palette.grid : (p.precipMm >= 1.2 ? palette.accent : palette.house)
+                                    let rAlpha = min(0.48, max(0.18, 0.18 + (p.precipMm / 6.0) * 0.28))
+                                    let rR = blobR * 0.82
+                                    let rRect = CGRect(x: p.sx - rR, y: p.sy - rR, width: rR * 2, height: rR * 2)
+                                    ctx.fill(
+                                        Path(ellipseIn: rRect),
+                                        with: .radialGradient(
+                                            Gradient(colors: [rCol.opacity(rAlpha), rCol.opacity(0)]),
+                                            center: CGPoint(x: p.sx, y: p.sy),
+                                            startRadius: 2,
+                                            endRadius: rR
+                                        )
+                                    )
+                                }
+                            }
+                        } else if showClouds && weather.cloudCoverPercent >= 15 {
+                            let r = max(vw, vh) * 0.55
+                            let center = CGPoint(x: vw * 0.5, y: vh * 0.5)
+                            ctx.fill(
+                                Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
+                                with: .radialGradient(
+                                    Gradient(colors: [cloudCol.opacity(Double(weather.cloudCoverPercent) / 100.0 * 0.22), cloudCol.opacity(0)]),
+                                    center: center,
+                                    startRadius: 2,
+                                    endRadius: r
+                                )
+                            )
+                        }
+
+                        // Layer 3: Live / Animated RainViewer Doppler Radar Tiles
+                        if !radarTiles.isEmpty {
+                            drawTileLayer(radarTiles, opacity: 0.80)
+                        }
+
+                        // Layer 4: Crisp Dark-Theme City Labels Above Radar
+                        if let labelTiles = mapData?.labelTiles, !labelTiles.isEmpty {
+                            drawTileLayer(labelTiles, opacity: 0.94)
+                        }
+
+                        // Layer 5: Optional Animated Wind Streamlines & Vector Arrows
+                        if showWind {
+                            let fb = WmoWeatherCodes.windFlowVector(fromDegrees: weather.windDirectionDeg)
+                            let fbVx = CGFloat(fb.vx)
+                            let fbVy = CGFloat(fb.vy)
+                            let fbSpd = max(2.0, CGFloat(weather.windSpeedMph))
+
+                            func sampleWind(_ px: CGFloat, _ py: CGFloat) -> (ux: CGFloat, uy: CGFloat, spd: CGFloat) {
+                                guard !projected.isEmpty else { return (fbVx, fbVy, fbSpd) }
+                                var sumW: CGFloat = 0
+                                var sumVx: CGFloat = 0
+                                var sumVy: CGFloat = 0
+                                var sumSpd: CGFloat = 0
+                                for p in projected {
+                                    let dx = px - p.sx
+                                    let dy = py - p.sy
+                                    let wt = 1.0 / (dx * dx + dy * dy + 850.0)
+                                    sumW += wt
+                                    sumVx += p.vx * wt
+                                    sumVy += p.vy * wt
+                                    sumSpd += p.windMph * wt
+                                }
+                                guard sumW > 0 else { return (fbVx, fbVy, fbSpd) }
+                                let rvx = sumVx / sumW
+                                let rvy = sumVy / sumW
+                                let mag = hypot(rvx, rvy)
+                                let ux = mag > 0.001 ? rvx / mag : fbVx
+                                let uy = mag > 0.001 ? rvy / mag : fbVy
+                                return (ux, uy, max(1.5, sumSpd / sumW))
+                            }
+
+                            func windColor(_ mph: CGFloat) -> Color {
+                                if mph >= 22 { return palette.solar }
+                                if mph >= 11 { return palette.house }
+                                return palette.ev
+                            }
+
+                            for r in 0..<3 {
+                                let gy = vh * (CGFloat(r) + 0.55) / 3.0
+                                for c in 0..<4 {
+                                    let gx = vw * (CGFloat(c) + 0.5) / 4.0
+                                    let sample = sampleWind(gx, gy)
+                                    let col = windColor(sample.spd).opacity(palette.isDark ? 0.52 : 0.62)
+                                    let halfL: CGFloat = 6.5
+                                    let tail = CGPoint(x: gx - sample.ux * halfL, y: gy - sample.uy * halfL)
+                                    let tip = CGPoint(x: gx + sample.ux * halfL, y: gy + sample.uy * halfL)
+                                    let px = -sample.uy
+                                    let py = sample.ux
+                                    var arrow = Path()
+                                    arrow.move(to: tail)
+                                    arrow.addLine(to: tip)
+                                    arrow.move(to: tip)
+                                    arrow.addLine(to: CGPoint(x: tip.x - sample.ux * 4.2 + px * 2.8, y: tip.y - sample.uy * 4.2 + py * 2.8))
+                                    arrow.move(to: tip)
+                                    arrow.addLine(to: CGPoint(x: tip.x - sample.ux * 4.2 - px * 2.8, y: tip.y - sample.uy * 4.2 - py * 2.8))
+                                    ctx.stroke(arrow, with: .color(col), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+                                }
+                            }
+
+                            for idx in 0..<28 {
+                                let seedX = (CGFloat(idx) * 0.61803395).truncatingRemainder(dividingBy: 1.0)
+                                let seedY = ((CGFloat(idx) * 0.38196602) + CGFloat(idx / 7) * 0.17).truncatingRemainder(dividingBy: 1.0)
+                                let localT = (windPhase + CGFloat(idx) * 0.137).truncatingRemainder(dividingBy: 1.0)
+                                let envAlpha = Double(sin(Double(localT) * .pi))
+                                if envAlpha <= 0.04 { continue }
+
+                                let baseX = vw * (0.06 + seedX * 0.88)
+                                let baseY = vh * (0.08 + seedY * 0.84)
+                                let s0 = sampleWind(baseX, baseY)
+                                let travel = 24.0 + min(36.0, s0.spd) * 1.15
+                                let tailLen = 14.0 + min(30.0, s0.spd) * 0.55
+
+                                let headX = baseX + s0.ux * (localT - 0.5) * travel
+                                let headY = baseY + s0.uy * (localT - 0.5) * travel
+                                let s1 = sampleWind(headX, headY)
+                                let midX = headX - s1.ux * (tailLen * 0.5)
+                                let midY = headY - s1.uy * (tailLen * 0.5)
+                                let tailX = midX - s0.ux * (tailLen * 0.5)
+                                let tailY = midY - s0.uy * (tailLen * 0.5)
+
+                                let sCol = windColor(s1.spd)
+                                let headAlpha = min(0.95, envAlpha * (palette.isDark ? 0.90 : 0.85))
+                                var streak = Path()
+                                streak.move(to: CGPoint(x: tailX, y: tailY))
+                                streak.addQuadCurve(to: CGPoint(x: headX, y: headY), control: CGPoint(x: midX, y: midY))
+                                ctx.stroke(
+                                    streak,
+                                    with: .linearGradient(
+                                        Gradient(colors: [sCol.opacity(0), sCol.opacity(headAlpha * 0.55), sCol.opacity(headAlpha)]),
+                                        startPoint: CGPoint(x: tailX, y: tailY),
+                                        endPoint: CGPoint(x: headX, y: headY)
+                                    ),
+                                    style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
+                                )
+                                ctx.fill(
+                                    Path(ellipseIn: CGRect(x: headX - 1.6, y: headY - 1.6, width: 3.2, height: 3.2)),
+                                    with: .color(Color.white.opacity(headAlpha * 0.85))
+                                )
+                            }
+                        }
+
+                        // Layer 6: Geo-anchored Tactical Range Ring & Active City Pin
+                        let cityWx = WebMercatorProjection.lonToWorldPx(anchorLon, displayZoom: localZoom)
+                        let cityWy = WebMercatorProjection.latToWorldPx(anchorLat, displayZoom: localZoom)
+                        let pinPos = CGPoint(
+                            x: CGFloat(Double(vw) * 0.5 + (cityWx - centerWorldX)),
+                            y: CGFloat(Double(vh) * 0.5 + (cityWy - centerWorldY))
+                        )
+                        let ringR = max(20, min(vw, vh) * 0.28)
+                        ctx.stroke(
+                            Path(ellipseIn: CGRect(x: pinPos.x - ringR, y: pinPos.y - ringR, width: ringR * 2, height: ringR * 2)),
+                            with: .color((palette.isDark ? Color.white : Color.black).opacity(0.24)),
+                            style: StrokeStyle(lineWidth: 1.1, dash: [5, 5])
+                        )
+                        ctx.fill(Path(ellipseIn: CGRect(x: pinPos.x - 8, y: pinPos.y - 8, width: 16, height: 16)), with: .color(palette.solar.opacity(0.34)))
+                        ctx.fill(Path(ellipseIn: CGRect(x: pinPos.x - 4.4, y: pinPos.y - 4.4, width: 8.8, height: 8.8)), with: .color(.white))
+                        ctx.fill(Path(ellipseIn: CGRect(x: pinPos.x - 3, y: pinPos.y - 3, width: 6, height: 6)), with: .color(palette.solar))
+                    }
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 2)
+                        .onChanged { val in
+                            if dragStartWorldX == nil || dragStartWorldY == nil {
+                                dragStartWorldX = WebMercatorProjection.lonToWorldPx(localLon, displayZoom: localZoom)
+                                dragStartWorldY = WebMercatorProjection.latToWorldPx(localLat, displayZoom: localZoom)
+                            }
+                            let newWx = (dragStartWorldX ?? 0) - Double(val.translation.width)
+                            let newWy = (dragStartWorldY ?? 0) - Double(val.translation.height)
+                            localLon = WebMercatorProjection.worldPxToLon(newWx, displayZoom: localZoom)
+                            localLat = WebMercatorProjection.worldPxToLat(newWy, displayZoom: localZoom)
+                            viewModel.onMapViewportChanged(lat: localLat, lon: localLon, zoom: localZoom, systemIsDark: systemIsDark)
+                        }
+                        .onEnded { _ in
+                            dragStartWorldX = nil
+                            dragStartWorldY = nil
+                        }
+                )
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { scale in
+                            if pinchStartZoom == nil {
+                                pinchStartZoom = localZoom
+                            }
+                            guard scale > 0 else { return }
+                            let baseZ = pinchStartZoom ?? localZoom
+                            localZoom = min(10.0, max(4.0, baseZ + log2(Double(scale))))
+                            viewModel.onMapViewportChanged(lat: localLat, lon: localLon, zoom: localZoom, systemIsDark: systemIsDark)
+                        }
+                        .onEnded { _ in
+                            pinchStartZoom = nil
+                        }
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.border.opacity(0.75), lineWidth: 1))
+
+                // Top Bar inside Map: City + Zoom badge & Clouds/Wind Toggles
+                HStack(alignment: .center) {
+                    if let loc = viewModel.activeLocation {
+                        Text(String(format: "%@ · z%.1f", loc.name, localZoom))
+                            .font(uiFont(fs(7.8, pad: 9.2, maxScale: 1.25), weight: .heavy, tabular: true))
+                            .foregroundColor(palette.textPrimary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(palette.surface.opacity(0.88)))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.border, lineWidth: 1))
+                    }
+                    Spacer(minLength: 4)
+                    HStack(spacing: 4) {
+                        mapOverlayTogglePill(
+                            icon: "cloud.fill",
+                            label: "Clouds \(weather.cloudCoverPercent)%",
+                            active: showClouds,
+                            activeColor: palette.cloud
+                        ) {
+                            viewModel.showMapClouds.toggle()
+                            viewModel.persistDisplayPrefs()
+                        }
+                        mapOverlayTogglePill(
+                            icon: "wind",
+                            label: "Wind \(viewModel.tempUnit.formatWind(weather.windSpeedMph)) \(weather.windCardinal)",
+                            active: showWind,
+                            activeColor: palette.ev
+                        ) {
+                            viewModel.showMapWind.toggle()
+                            viewModel.persistDisplayPrefs()
+                        }
+                    }
+                }
+                .padding(6)
+
+                // Bottom-Right Zoom & Recenter Controls
+                VStack {
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Spacer()
+                        if viewModel.isLoadingMap {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(palette.house)
+                                .padding(.trailing, 2)
+                        }
+                        if isPannedOrZoomed {
+                            mapZoomButton(systemIcon: "location.fill") {
+                                localLat = anchorLat
+                                localLon = anchorLon
+                                localZoom = HallstatDefaults.defaultMapZoom
+                                viewModel.resetMapViewport(systemIsDark: systemIsDark)
+                            }
+                        }
+                        mapZoomButton(systemIcon: "minus") {
+                            localZoom = max(4.0, localZoom - 0.65)
+                            viewModel.onMapViewportChanged(lat: localLat, lon: localLon, zoom: localZoom, systemIsDark: systemIsDark)
+                        }
+                        mapZoomButton(systemIcon: "plus") {
+                            localZoom = min(10.0, localZoom + 0.65)
+                            viewModel.onMapViewportChanged(lat: localLat, lon: localLon, zoom: localZoom, systemIsDark: systemIsDark)
+                        }
+                    }
+                }
+                .padding(6)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Optional Animated Radar Loop Playback Scrubber Bar (#1)
+            if viewModel.showRadarLoop && frames.count > 1 {
+                HStack(spacing: 7) {
+                    Button {
+                        isLoopPlaying.toggle()
+                    } label: {
+                        Image(systemName: isLoopPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(palette.house)
+                            .frame(width: 22, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(palette.house.opacity(0.18)))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.house.opacity(0.50), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    HStack(spacing: 3) {
+                        ForEach(Array(frames.enumerated()), id: \.element.epochSec) { idx, frame in
+                            let selected = idx == activeFrameIdx
+                            let segCol: Color = {
+                                if selected && frame.isNowcast { return palette.solar }
+                                if selected { return palette.house }
+                                if idx < activeFrameIdx { return palette.house.opacity(0.45) }
+                                return palette.border.opacity(0.55)
+                            }()
+                            Capsule()
+                                .fill(segCol)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: selected ? 6 : 4)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    isLoopPlaying = false
+                                    activeFrameIdx = idx
+                                }
+                        }
+                    }
+
+                    Text("\(min(frames.count, activeFrameIdx + 1))/\(frames.count)")
+                        .font(uiFont(fs(7.2, pad: 8.2, maxScale: 1.2), weight: .bold, tabular: true))
+                        .foregroundColor(palette.textSecondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceVariant.opacity(0.65)))
+            }
+
+            HStack {
+                HStack(spacing: 7) {
+                    if showClouds {
+                        mapLegendDot(color: palette.cloud, label: "Clouds")
+                    }
+                    if showWind {
+                        mapLegendDot(color: palette.ev, label: "Wind")
+                    }
+                    mapLegendDot(color: palette.house, label: "Light")
+                    mapLegendDot(color: palette.accent, label: "Mod")
+                    mapLegendDot(color: palette.grid, label: "Heavy")
+                }
+                Spacer(minLength: 4)
+                Text("OSM · Esri · RainViewer")
+                    .font(uiFont(fs(7, pad: 8, maxScale: 1.2)))
+                    .foregroundColor(palette.textSecondary.opacity(0.8))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, isPhoneIdiom ? 9 : 11)
+        .padding(.vertical, isPhoneIdiom ? 7 : 9)
+        .background(RoundedRectangle(cornerRadius: 14).fill(palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(palette.border, lineWidth: palette.cardBorderWidth))
+        .onAppear {
+            localLat = viewModel.mapCenterLat ?? anchorLat
+            localLon = viewModel.mapCenterLon ?? anchorLon
+            localZoom = min(10.0, max(4.0, viewModel.mapZoom))
+            activeFrameIdx = defaultObservedFrameIdx
+        }
+        .onChange(of: viewModel.selectedLocationId) { _, _ in
+            localLat = anchorLat
+            localLon = anchorLon
+            localZoom = HallstatDefaults.defaultMapZoom
+        }
+        .onChange(of: playableFrames.count) { _, newCount in
+            if !isLoopPlaying {
+                activeFrameIdx = defaultObservedFrameIdx
+            } else if activeFrameIdx >= newCount {
+                activeFrameIdx = max(0, newCount - 1)
+            }
+        }
+        .task(id: "\(viewModel.showRadarLoop)_\(isLoopPlaying)_\(playableFrames.count)") {
+            guard viewModel.showRadarLoop, isLoopPlaying, playableFrames.count > 1 else {
+                if !viewModel.showRadarLoop, !playableFrames.isEmpty {
+                    activeFrameIdx = defaultObservedFrameIdx
+                }
+                return
+            }
+            while !Task.isCancelled {
+                let count = playableFrames.count
+                guard count > 1 else { break }
+                let isLast = activeFrameIdx >= count - 1
+                try? await Task.sleep(nanoseconds: isLast ? 1_250_000_000 : 620_000_000)
+                guard !Task.isCancelled else { break }
+                activeFrameIdx = (activeFrameIdx + 1) % max(1, playableFrames.count)
+            }
+        }
+    }
+
+    private func mapZoomButton(systemIcon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemIcon)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(palette.textPrimary)
+                .frame(width: 24, height: 24)
+                .background(RoundedRectangle(cornerRadius: 7).fill(palette.surface.opacity(0.92)))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func mapOverlayTogglePill(
+        icon: String,
+        label: String,
+        active: Bool,
+        activeColor: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        let alpha: Double = active ? 1.0 : 0.52
+        return Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(activeColor.opacity(alpha))
+                Text(label)
+                    .font(uiFont(fs(7.3, pad: 8.5, maxScale: 1.2), weight: active ? .heavy : .semibold))
+                    .foregroundColor(palette.textPrimary.opacity(alpha))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(palette.surface.opacity(active ? 0.92 : 0.68)))
+            .overlay(
+                Capsule().strokeBorder(
+                    active ? activeColor.opacity(0.85) : palette.border.opacity(0.65),
+                    lineWidth: active ? 1.3 : 1.0
+                )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func mapLegendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label)
+                .font(uiFont(fs(7.5, pad: 8.5, maxScale: 1.25), weight: .semibold))
+                .foregroundColor(palette.textSecondary)
+                .lineLimit(1)
+        }
     }
 }

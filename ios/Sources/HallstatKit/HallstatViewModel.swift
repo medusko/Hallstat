@@ -19,12 +19,22 @@ public final class HallstatViewModel: ObservableObject {
     @Published public var use24HourTime: Bool
     @Published public var hideCurrentLocation: Bool
     @Published public var fontScalePercent: Int
+    @Published public var appFont: AppFont
     @Published public var allowIpFallback: Bool
     @Published public var approximateLocationPrivacy: Bool
+    @Published public var showMapClouds: Bool
+    @Published public var showMapWind: Bool
+    @Published public var showRadarLoop: Bool
+    @Published public var mapCenterLat: Double? = nil
+    @Published public var mapCenterLon: Double? = nil
+    @Published public var mapZoom: Double = HallstatDefaults.defaultMapZoom
     @Published public var idleReturnSeconds: Int
 
     @Published public var isRefreshing: Bool = false
     @Published public var showDrawer: Bool = false
+    @Published public var showLocationsDrawer: Bool = false
+    @Published public var activeMapData: PrecipitationMapData?
+    @Published public var isLoadingMap: Bool = false
     @Published public var showSettings: Bool = false
     @Published public var settingsTab: Int = 0
     @Published public var showInfo: Bool = false
@@ -40,6 +50,8 @@ public final class HallstatViewModel: ObservableObject {
     private let client: HallstatNetworkClient
     private var pollTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
+    private var mapTask: Task<Void, Never>?
+    private var mapViewportDebounceTask: Task<Void, Never>?
     private var refreshInFlight = false
     private var pendingForcedRefresh = false
     private var weatherStale = true
@@ -62,8 +74,12 @@ public final class HallstatViewModel: ObservableObject {
         self.use24HourTime = store.use24HourTime
         self.hideCurrentLocation = store.hideCurrentLocation
         self.fontScalePercent = store.fontScalePercent
+        self.appFont = store.appFont
         self.allowIpFallback = store.allowIpFallback
         self.approximateLocationPrivacy = store.approximateLocationPrivacy
+        self.showMapClouds = store.showMapClouds
+        self.showMapWind = store.showMapWind
+        self.showRadarLoop = store.showRadarLoop
         self.idleReturnSeconds = store.idleReturnSeconds
     }
 
@@ -205,13 +221,81 @@ public final class HallstatViewModel: ObservableObject {
             }
         }
         guard !Task.isCancelled else { return }
+        var hadFallbackOrFailure = failures > 0
         for (id, weather) in results {
+            if weather.isOfflineFallback {
+                hadFallbackOrFailure = true
+                if let existing = weatherById[id], !existing.isOfflineFallback {
+                    continue
+                }
+            }
             weatherById[id] = weather
         }
-        if failures == 0 {
+        if !hadFallbackOrFailure {
             weatherStale = false
             lastWeatherFetchAt = Date()
         }
+        refreshActiveMapIfNeeded(force: false)
+    }
+
+    public func refreshActiveMapIfNeeded(force: Bool = false, systemIsDark: Bool = true) {
+        mapTask?.cancel()
+        guard let slot = activeLocation, let weather = activeWeather, weather.willRainToday else {
+            activeMapData = nil
+            isLoadingMap = false
+            return
+        }
+        let wantDark: Bool = {
+            switch themeMode {
+            case .dark, .black: return true
+            case .light: return false
+            case .system: return systemIsDark
+            }
+        }()
+        let approx = approximateLocationPrivacy
+        let cLat = mapCenterLat
+        let cLon = mapCenterLon
+        let zoom = mapZoom
+        if activeMapData == nil { isLoadingMap = true }
+        mapTask = Task {
+            let map = await client.fetchPrecipitationMapData(
+                for: slot,
+                isDarkStyle: wantDark,
+                approximatePrivacy: approx,
+                force: force,
+                centerLatOverride: cLat,
+                centerLonOverride: cLon,
+                displayZoom: zoom,
+                activeWeather: weather
+            )
+            guard !Task.isCancelled, activeLocation?.id == slot.id else { return }
+            activeMapData = map
+            isLoadingMap = false
+        }
+    }
+
+    public func onMapViewportChanged(lat: Double, lon: Double, zoom: Double, systemIsDark: Bool = true) {
+        let clampedLat = min(83.0, max(-83.0, lat))
+        let clampedLon = min(180.0, max(-180.0, lon))
+        let clampedZoom = min(10.0, max(4.0, zoom))
+        mapCenterLat = clampedLat
+        mapCenterLon = clampedLon
+        mapZoom = clampedZoom
+        resetIdleTimer()
+        mapViewportDebounceTask?.cancel()
+        mapViewportDebounceTask = Task {
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            guard !Task.isCancelled else { return }
+            refreshActiveMapIfNeeded(force: false, systemIsDark: systemIsDark)
+        }
+    }
+
+    public func resetMapViewport(systemIsDark: Bool = true) {
+        mapViewportDebounceTask?.cancel()
+        mapCenterLat = nil
+        mapCenterLon = nil
+        mapZoom = HallstatDefaults.defaultMapZoom
+        refreshActiveMapIfNeeded(force: false, systemIsDark: systemIsDark)
     }
 
     /// Publishes and persists locations only when they actually changed.
@@ -222,12 +306,17 @@ public final class HallstatViewModel: ObservableObject {
     }
 
     public func onLocationTapped(_ id: String) {
+        showLocationsDrawer = false
         if id == selectedLocationId {
             showHazards = true
             return
         }
         selectedLocationId = id
+        mapCenterLat = nil
+        mapCenterLon = nil
+        mapZoom = HallstatDefaults.defaultMapZoom
         resetIdleTimer()
+        refreshActiveMapIfNeeded(force: false)
     }
 
     private func resetIdleTimer() {
@@ -238,6 +327,7 @@ public final class HallstatViewModel: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(secs) * 1_000_000_000)
             guard !Task.isCancelled else { return }
             selectedLocationId = HallstatDefaults.currentLocationId
+            refreshActiveMapIfNeeded(force: false)
         }
     }
 
@@ -390,8 +480,12 @@ public final class HallstatViewModel: ObservableObject {
         store.use24HourTime = use24HourTime
         store.hideCurrentLocation = hideCurrentLocation
         store.fontScalePercent = HallstatStore.snapFontScale(fontScalePercent)
+        store.appFont = appFont
         store.allowIpFallback = allowIpFallback
         store.approximateLocationPrivacy = approximateLocationPrivacy
+        store.showMapClouds = showMapClouds
+        store.showMapWind = showMapWind
+        store.showRadarLoop = showRadarLoop
         store.idleReturnSeconds = idleReturnSeconds
     }
 }

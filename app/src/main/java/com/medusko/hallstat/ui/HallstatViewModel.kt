@@ -1,12 +1,14 @@
 package com.medusko.hallstat.ui
 
 import android.app.Application
+import android.content.res.Configuration
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.medusko.hallstat.data.HallstatPreferences
 import com.medusko.hallstat.data.PowerwallClient
 import com.medusko.hallstat.data.TeslaLanScanner
 import com.medusko.hallstat.data.WeatherRepository
+import com.medusko.hallstat.model.AppFont
 import com.medusko.hallstat.model.DiscoveredTeslaDevice
 import com.medusko.hallstat.model.GeocodedCity
 import com.medusko.hallstat.model.HallstatDefaults
@@ -15,6 +17,7 @@ import com.medusko.hallstat.model.LocationSlot
 import com.medusko.hallstat.model.LocationWeather
 import com.medusko.hallstat.model.PowerwallConfig
 import com.medusko.hallstat.model.PowerwallStats
+import com.medusko.hallstat.model.PrecipitationMapData
 import com.medusko.hallstat.model.RefreshInterval
 import com.medusko.hallstat.model.TempUnit
 import com.medusko.hallstat.model.ThemeMode
@@ -55,7 +58,17 @@ data class HallstatUiState(
     val use24HourTime: Boolean = false,
     val hideCurrentLocation: Boolean = false,
     val fontScalePercent: Int = 100,
+    val appFont: AppFont = AppFont.SANS,
     val showFullScreenDrawer: Boolean = false,
+    val showLocationsDrawer: Boolean = false,
+    val showMapClouds: Boolean = true,
+    val showMapWind: Boolean = false,
+    val showRadarLoop: Boolean = true,
+    val mapCenterLat: Double? = null,
+    val mapCenterLon: Double? = null,
+    val mapZoom: Double = HallstatDefaults.DEFAULT_MAP_ZOOM,
+    val activeMapData: PrecipitationMapData? = null,
+    val isLoadingMap: Boolean = false,
     val showHazardsDialog: Boolean = false,
     val refreshInterval: RefreshInterval = RefreshInterval.ONE_MINUTE,
     val metricToggles: WeatherMetricToggles = WeatherMetricToggles(),
@@ -93,10 +106,14 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             use24HourTime = prefs.use24HourTime,
             hideCurrentLocation = prefs.hideCurrentLocation,
             fontScalePercent = prefs.fontScalePercent,
+            appFont = prefs.appFont,
             refreshInterval = prefs.refreshInterval,
             metricToggles = prefs.metricToggles,
             allowIpLocationFallback = prefs.allowIpLocationFallback,
             approximateLocationPrivacy = prefs.approximateLocationPrivacy,
+            showMapClouds = prefs.showMapClouds,
+            showMapWind = prefs.showMapWind,
+            showRadarLoop = prefs.showRadarLoop,
             weatherProvider = prefs.weatherFeedProvider
         )
     )
@@ -111,6 +128,8 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     private var lastRefreshCompletedMs = 0L
     private var lastWeatherRefreshMs = 0L
     private var refreshJob: Job? = null
+    private var mapJob: Job? = null
+    private var mapGestureDebounceJob: Job? = null
 
     /**
      * Records the permission state. Polling is started by [onAppForegrounded] (called from onStart,
@@ -271,6 +290,83 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             }
             state.copy(weatherById = state.weatherById + merged)
         }
+        refreshActivePrecipitationMap(force = false)
+    }
+
+    private fun isEffectiveDarkTheme(mode: ThemeMode): Boolean {
+        return when (mode) {
+            ThemeMode.DARK, ThemeMode.BLACK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> {
+                val uiMode = getApplication<Application>().resources.configuration.uiMode
+                (uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+    }
+
+    private fun refreshActivePrecipitationMap(force: Boolean, debounceMs: Long = 0L) {
+        mapJob?.cancel()
+        val state = _uiState.value
+        val slot = state.activeLocation
+        val weather = state.activeWeather
+        if (slot == null || weather == null || !weather.willRainToday) {
+            _uiState.update { it.copy(activeMapData = null, isLoadingMap = false) }
+            return
+        }
+        val wantDark = isEffectiveDarkTheme(state.themeMode)
+        val approx = state.approximateLocationPrivacy
+        val cLat = state.mapCenterLat
+        val cLon = state.mapCenterLon
+        val z = state.mapZoom
+        val loopEnabled = state.showRadarLoop
+        mapJob = viewModelScope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+            _uiState.update { it.copy(isLoadingMap = it.activeMapData == null) }
+            val mapData = weatherRepo.fetchPrecipitationMapData(
+                slot = slot,
+                isDarkStyle = wantDark,
+                approximatePrivacy = approx,
+                force = force,
+                centerLatOverride = cLat,
+                centerLonOverride = cLon,
+                displayZoom = z,
+                preloadRadarLoop = loopEnabled,
+                activeWeather = weather
+            )
+            val latestSlot = _uiState.value.activeLocation
+            if (latestSlot?.id == slot.id) {
+                _uiState.update { it.copy(activeMapData = mapData, isLoadingMap = false) }
+            }
+        }
+    }
+
+    fun onMapViewportChanged(newLat: Double, newLon: Double, newZoom: Double) {
+        val clampedLat = newLat.coerceIn(-82.0, 82.0)
+        val wrappedLon = (((newLon + 180.0) % 360.0) + 360.0) % 360.0 - 180.0
+        val clampedZoom = newZoom.coerceIn(4.0, 10.0)
+        _uiState.update {
+            it.copy(
+                mapCenterLat = clampedLat,
+                mapCenterLon = wrappedLon,
+                mapZoom = clampedZoom
+            )
+        }
+        mapGestureDebounceJob?.cancel()
+        mapGestureDebounceJob = viewModelScope.launch {
+            delay(280L)
+            refreshActivePrecipitationMap(force = false)
+        }
+    }
+
+    fun resetMapViewport() {
+        _uiState.update {
+            it.copy(
+                mapCenterLat = null,
+                mapCenterLon = null,
+                mapZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
+            )
+        }
+        refreshActivePrecipitationMap(force = false)
     }
 
     fun refreshEnergyNow() {
@@ -294,20 +390,42 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
 
     fun onLocationTapped(locationId: String) {
         if (locationId == _uiState.value.selectedLocationId) {
-            _uiState.update { it.copy(showHazardsDialog = true) }
+            _uiState.update { it.copy(showLocationsDrawer = false, showHazardsDialog = true) }
             return
         }
+        _uiState.update { it.copy(showLocationsDrawer = false) }
         selectLocation(locationId)
     }
 
     fun selectLocation(locationId: String) {
-        _uiState.update { it.copy(selectedLocationId = locationId) }
+        _uiState.update {
+            it.copy(
+                selectedLocationId = locationId,
+                mapCenterLat = null,
+                mapCenterLon = null,
+                mapZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
+            )
+        }
         val homeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
         if (locationId == homeId) {
             cancelIdleTimer()
         } else {
             resetIdleTimer()
         }
+        refreshActivePrecipitationMap(force = false)
+    }
+
+    fun setLocationsDrawerOpen(open: Boolean) {
+        _uiState.update {
+            it.copy(
+                showLocationsDrawer = open,
+                showFullScreenDrawer = if (open) false else it.showFullScreenDrawer
+            )
+        }
+    }
+
+    fun toggleLocationsDrawer() {
+        setLocationsDrawerOpen(!_uiState.value.showLocationsDrawer)
     }
 
     fun openHazardsDialog() {
@@ -333,7 +451,12 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setFullScreenDrawerOpen(open: Boolean) {
-        _uiState.update { it.copy(showFullScreenDrawer = open) }
+        _uiState.update {
+            it.copy(
+                showFullScreenDrawer = open,
+                showLocationsDrawer = if (open) false else it.showLocationsDrawer
+            )
+        }
     }
 
     fun moveLocation(fromIndex: Int, toIndex: Int) {
@@ -382,9 +505,13 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update {
                     it.copy(
                         selectedLocationId = latestHomeId,
-                        idleSecondsRemaining = 0
+                        idleSecondsRemaining = 0,
+                        mapCenterLat = null,
+                        mapCenterLon = null,
+                        mapZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
                     )
                 }
+                refreshActivePrecipitationMap(force = false)
             }
         }
     }
@@ -415,11 +542,13 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         }
         prefs.themeMode = next
         _uiState.update { it.copy(themeMode = next) }
+        refreshActivePrecipitationMap(force = false)
     }
 
     fun setThemeMode(mode: ThemeMode) {
         prefs.themeMode = mode
         _uiState.update { it.copy(themeMode = mode) }
+        refreshActivePrecipitationMap(force = false)
     }
 
     fun toggleOrientation() {
@@ -440,6 +569,11 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         val snapped = HallstatPreferences.snapFontScale(percent)
         prefs.fontScalePercent = snapped
         _uiState.update { it.copy(fontScalePercent = snapped) }
+    }
+
+    fun setAppFont(font: AppFont) {
+        prefs.appFont = font
+        _uiState.update { it.copy(appFont = font) }
     }
 
     fun setHideCurrentLocation(hide: Boolean) {
@@ -483,6 +617,32 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     fun setMetricToggles(toggles: WeatherMetricToggles) {
         prefs.metricToggles = toggles
         _uiState.update { it.copy(metricToggles = toggles) }
+    }
+
+    fun setShowMapClouds(enabled: Boolean) {
+        prefs.showMapClouds = enabled
+        _uiState.update { it.copy(showMapClouds = enabled) }
+    }
+
+    fun toggleMapClouds() {
+        setShowMapClouds(!_uiState.value.showMapClouds)
+    }
+
+    fun setShowMapWind(enabled: Boolean) {
+        prefs.showMapWind = enabled
+        _uiState.update { it.copy(showMapWind = enabled) }
+    }
+
+    fun toggleMapWind() {
+        setShowMapWind(!_uiState.value.showMapWind)
+    }
+
+    fun setShowRadarLoop(enabled: Boolean) {
+        prefs.showRadarLoop = enabled
+        _uiState.update { it.copy(showRadarLoop = enabled) }
+        if (enabled) {
+            refreshActivePrecipitationMap(force = false)
+        }
     }
 
     fun setAllowIpLocationFallback(allow: Boolean) {

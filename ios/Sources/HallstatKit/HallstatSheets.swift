@@ -181,15 +181,46 @@ struct HallstatSettingsSheet: View {
 
     private var displayTab: some View {
         Form {
-            Section("Text Scaling (100% to 200%)") {
+            Section("Text Scaling & Dashboard Font") {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text("Dashboard Font Scale")
-                            .font(.subheadline.bold())
+                            .font(viewModel.appFont.font(size: 14, weight: .bold))
                         Spacer()
+                        Button {
+                            viewModel.fontScalePercent = HallstatStore.snapFontScale(viewModel.fontScalePercent - 5)
+                        } label: {
+                            Text("-5%")
+                                .font(viewModel.appFont.font(size: 11.5, weight: .bold, tabularDigits: true))
+                                .foregroundColor(palette.textPrimary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(palette.pillBg)
+                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(palette.pillBorder, lineWidth: 1))
+                                .cornerRadius(7)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(viewModel.fontScalePercent <= 100)
+
                         Text("\(viewModel.fontScalePercent)%")
-                            .font(.subheadline.weight(.black))
+                            .font(viewModel.appFont.font(size: 14, weight: .black, tabularDigits: true))
                             .foregroundColor(palette.accent)
+                            .frame(minWidth: 44, alignment: .center)
+
+                        Button {
+                            viewModel.fontScalePercent = HallstatStore.snapFontScale(viewModel.fontScalePercent + 5)
+                        } label: {
+                            Text("+5%")
+                                .font(viewModel.appFont.font(size: 11.5, weight: .bold, tabularDigits: true))
+                                .foregroundColor(palette.textPrimary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(palette.pillBg)
+                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(palette.pillBorder, lineWidth: 1))
+                                .cornerRadius(7)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(viewModel.fontScalePercent >= 200)
                     }
                     Slider(
                         value: Binding(
@@ -202,7 +233,7 @@ struct HallstatSettingsSheet: View {
                             }
                         ),
                         in: 100...200,
-                        step: 25
+                        step: 5
                     )
                     .tint(palette.accent)
 
@@ -213,7 +244,7 @@ struct HallstatSettingsSheet: View {
                                 viewModel.fontScalePercent = pct
                             } label: {
                                 Text("\(pct)%")
-                                    .font(.system(size: 11.5, weight: .bold))
+                                    .font(viewModel.appFont.font(size: 11.5, weight: .bold, tabularDigits: true))
                                     .foregroundColor(isCurrent ? Color.white : palette.textPrimary)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 6)
@@ -221,6 +252,36 @@ struct HallstatSettingsSheet: View {
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 8)
                                             .stroke(isCurrent ? palette.tabSelectedBg : palette.pillBorder, lineWidth: 1)
+                                    )
+                                    .cornerRadius(8)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Divider()
+                        .padding(.vertical, 2)
+
+                    Text("Dashboard Font")
+                        .font(viewModel.appFont.font(size: 13.5, weight: .bold))
+
+                    HStack(spacing: 6) {
+                        ForEach(AppFont.allCases) { fontOption in
+                            let isSelected = viewModel.appFont == fontOption
+                            Button {
+                                viewModel.appFont = fontOption
+                            } label: {
+                                Text(fontOption.label)
+                                    .font(fontOption.font(size: 12, weight: .bold))
+                                    .foregroundColor(isSelected ? Color.white : palette.textPrimary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(isSelected ? palette.tabSelectedBg : palette.pillBg)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(isSelected ? palette.tabSelectedBg : palette.pillBorder, lineWidth: 1)
                                     )
                                     .cornerRadius(8)
                             }
@@ -247,9 +308,21 @@ struct HallstatSettingsSheet: View {
                 Toggle("Sunrise", isOn: $viewModel.metricToggles.showSunrise)
                 Toggle("Feels Like", isOn: $viewModel.metricToggles.showFeelsLike)
                 Toggle("Wind", isOn: $viewModel.metricToggles.showWind)
+                Toggle("Wind Gusts", isOn: $viewModel.metricToggles.showWindGusts)
                 Toggle("Humidity", isOn: $viewModel.metricToggles.showHumidity)
+                Toggle("Visibility", isOn: $viewModel.metricToggles.showVisibility)
                 Toggle("UV Index", isOn: $viewModel.metricToggles.showUv)
                 Toggle("Sunset", isOn: $viewModel.metricToggles.showSunset)
+                Toggle("Moon Phase", isOn: $viewModel.metricToggles.showMoonPhase)
+                Toggle("Pollen Badge", isOn: $viewModel.metricToggles.showPollen)
+                Toggle("Solar Outlook", isOn: $viewModel.metricToggles.showSolarOutlook)
+                Toggle("Daylight Arc", isOn: $viewModel.metricToggles.showSunArcMoon)
+            }
+
+            Section("Precipitation Map Overlays") {
+                Toggle("Cloud Coverage", isOn: $viewModel.showMapClouds)
+                Toggle("Wind Overlay", isOn: $viewModel.showMapWind)
+                Toggle("Radar Loop Scrubber", isOn: $viewModel.showRadarLoop)
             }
 
             Section {
@@ -278,9 +351,13 @@ struct HallstatSettingsSheet: View {
             }
         }
         .onChange(of: viewModel.metricToggles) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.showMapClouds) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.showMapWind) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.showRadarLoop) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.isFullScreenMode) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.use24HourTime) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.fontScalePercent) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.appFont) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.isPortraitOverride) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.themeMode) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.tempUnit) { _, _ in viewModel.persistDisplayPrefs() }
@@ -412,6 +489,25 @@ struct HallstatHazardsSheet: View {
                             Text("AQI \(aqi.usAqi)")
                                 .font(.system(size: 22, weight: .black))
                                 .foregroundColor(Color(hex: aqi.severity.darkHex))
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                if let pollen = weather?.pollen {
+                    Section(pollen.isMeasured ? "Pollen & Allergens (CAMS)" : "Pollen & Allergens (Seasonal Est.)") {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("\(pollen.level.label) (Primary: \(pollen.dominantType))")
+                                    .font(.system(size: 18, weight: .bold))
+                                Text(pollen.summaryLine)
+                                    .font(.system(size: 14))
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Text(pollen.badgeText)
+                                .font(.system(size: 18, weight: .black))
+                                .foregroundColor(Color(hex: pollen.level.darkHex))
                         }
                         .padding(.vertical, 4)
                     }

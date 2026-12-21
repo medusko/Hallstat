@@ -4,6 +4,7 @@ import com.medusko.hallstat.data.HallstatPreferences
 import com.medusko.hallstat.data.PowerwallClient
 import com.medusko.hallstat.data.TeslaLanScanner
 import com.medusko.hallstat.data.WeatherRepository
+import com.medusko.hallstat.model.AppFont
 import com.medusko.hallstat.model.AqiSeverity
 import com.medusko.hallstat.model.HallstatPrivacy
 import com.medusko.hallstat.model.PowerwallActivityState
@@ -162,9 +163,14 @@ class HallstatParsingTest {
         assertEquals(AqiSeverity.HAZARDOUS, AqiSeverity.fromUsAqi(350))
 
         assertEquals(100, HallstatPreferences.snapFontScale(90))
+        assertEquals(110, HallstatPreferences.snapFontScale(112))
+        assertEquals(115, HallstatPreferences.snapFontScale(113))
         assertEquals(125, HallstatPreferences.snapFontScale(124))
-        assertEquals(150, HallstatPreferences.snapFontScale(155))
+        assertEquals(135, HallstatPreferences.snapFontScale(137))
+        assertEquals(155, HallstatPreferences.snapFontScale(155))
         assertEquals(200, HallstatPreferences.snapFontScale(220))
+        assertEquals(5, AppFont.entries.size)
+        assertEquals("Poppins", AppFont.POPPINS.label)
     }
 
     @Test
@@ -174,9 +180,27 @@ class HallstatParsingTest {
         assertEquals(900_000L, RefreshInterval.FIFTEEN_MINUTES.intervalMs)
         assertEquals(3_600_000L, RefreshInterval.ONE_HOUR.intervalMs)
 
-        val allOff = WeatherMetricToggles(false, false, false, false, false, false)
+        val allOff = WeatherMetricToggles(
+            showSunrise = false,
+            showFeelsLike = false,
+            showWind = false,
+            showHumidity = false,
+            showUv = false,
+            showSunset = false,
+            showWindGusts = false,
+            showVisibility = false,
+            showMoonPhase = false,
+            showPollen = false,
+            showSolarOutlook = false,
+            showSunArcMoon = false
+        )
         assertFalse(allOff.anyEnabled)
+        assertFalse(allOff.hasStripMetrics)
         assertTrue(WeatherMetricToggles().anyEnabled)
+        assertTrue(WeatherMetricToggles().showMoonPhase)
+        assertEquals(7.3, com.medusko.hallstat.model.HallstatDefaults.DEFAULT_MAP_ZOOM, 0.001)
+        val sampleMoon = com.medusko.hallstat.model.AstronomyHelper.moonPhase(1_734_739_200_000L)
+        assertTrue(sampleMoon.compactMetricLabel.contains("%"))
         assertEquals("68°", TempUnit.FAHRENHEIT.formatTemp(68.0))
         assertEquals("20°", TempUnit.CELSIUS.formatTemp(68.0))
         assertEquals("Clear Sky", WmoWeatherCodes.labelFor(0))
@@ -325,5 +349,328 @@ class HallstatParsingTest {
         assertTrue(parsed.isSameTimeZone(parsed, fixedNowMs))
         val laCity = parsed.copy(timezoneId = "America/Los_Angeles", utcOffsetSeconds = -28800)
         assertFalse(laCity.isSameTimeZone(parsed, fixedNowMs))
+    }
+
+    @Test
+    fun parseOpenMeteoForecast_populatesTodayPrecipitationTimelineAndRainDetection() {
+        val rainyJson = """
+            {
+              "timezone": "America/Los_Angeles",
+              "utc_offset_seconds": -28800,
+              "current": {
+                "time": "2026-12-20T14:15",
+                "temperature_2m": 53.4,
+                "relative_humidity_2m": 88,
+                "apparent_temperature": 51.0,
+                "weather_code": 61,
+                "wind_speed_10m": 14.0,
+                "wind_direction_10m": 210,
+                "precipitation": 1.4,
+                "cloud_cover": 92
+              },
+              "hourly": {
+                "time": [
+                  "2026-12-20T12:00",
+                  "2026-12-20T13:00",
+                  "2026-12-20T14:00",
+                  "2026-12-20T15:00",
+                  "2026-12-20T16:00",
+                  "2026-12-21T00:00"
+                ],
+                "temperature_2m": [55.0, 54.0, 53.4, 52.8, 52.0, 49.0],
+                "weather_code": [3, 51, 61, 63, 80, 2],
+                "precipitation_probability": [20, 55, 85, 90, 60, 10],
+                "precipitation": [0.0, 0.4, 1.8, 4.2, 1.1, 0.0],
+                "cloud_cover": [75, 88, 92, 96, 84, 30]
+              },
+              "daily": {
+                "time": ["2026-12-20", "2026-12-21"],
+                "weather_code": [63, 2],
+                "temperature_2m_max": [56.0, 58.0],
+                "temperature_2m_min": [47.0, 45.0],
+                "sunrise": ["2026-12-20T07:20", "2026-12-21T07:21"],
+                "sunset": ["2026-12-20T16:54", "2026-12-21T16:55"],
+                "uv_index_max": [2.0, 3.0],
+                "precipitation_probability_max": [90, 15],
+                "precipitation_sum": [7.5, 0.0]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = WeatherRepository.parseOpenMeteoForecast("sf", rainyJson, "Open-Meteo")
+        assertTrue(parsed.willRainToday)
+        assertEquals(92, parsed.cloudCoverPercent)
+        assertEquals(5, parsed.todayTimeline.size)
+        assertTrue(parsed.todayTimeline[0].isPast)
+        assertTrue(parsed.todayTimeline[2].isNow)
+        assertFalse(parsed.todayTimeline[3].isPast)
+        assertEquals(7.5, parsed.effectiveTodayPrecipMm(), 0.01)
+        assertEquals("0.30 in", TempUnit.FAHRENHEIT.formatPrecip(7.5))
+        assertEquals("7.5 mm", TempUnit.CELSIUS.formatPrecip(7.5))
+        assertTrue(parsed.precipitationWindowSummary(TempUnit.FAHRENHEIT, false).contains("Active precipitation"))
+
+        val dryJson = """
+            {
+              "current": {
+                "time": "2026-12-20T14:00",
+                "temperature_2m": 68.0,
+                "relative_humidity_2m": 40,
+                "apparent_temperature": 67.0,
+                "weather_code": 0,
+                "wind_speed_10m": 5.0,
+                "wind_direction_10m": 90,
+                "precipitation": 0.0,
+                "cloud_cover": 5
+              },
+              "hourly": {
+                "time": ["2026-12-20T14:00", "2026-12-20T15:00"],
+                "temperature_2m": [68.0, 67.0],
+                "weather_code": [0, 1],
+                "precipitation_probability": [0, 5],
+                "precipitation": [0.0, 0.0],
+                "cloud_cover": [5, 10]
+              },
+              "daily": {
+                "time": ["2026-12-20"],
+                "weather_code": [0],
+                "temperature_2m_max": [70.0],
+                "temperature_2m_min": [52.0],
+                "sunrise": ["2026-12-20T07:00"],
+                "sunset": ["2026-12-20T17:00"],
+                "uv_index_max": [4.0],
+                "precipitation_probability_max": [5],
+                "precipitation_sum": [0.0]
+              }
+            }
+        """.trimIndent()
+        val dryParsed = WeatherRepository.parseOpenMeteoForecast("dry", dryJson, "Open-Meteo")
+        assertFalse(dryParsed.willRainToday)
+    }
+
+    @Test
+    fun parseRainViewerAndRegionalGrid_extractsTilesAndCloudCells() {
+        val rvJson = """
+            {
+              "host": "https://tilecache.rainviewer.com",
+              "radar": {
+                "past": [
+                  {"time": 1797818400, "path": "/v2/radar/older"},
+                  {"time": 1797819000, "path": "/v2/radar/latest123"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val frame = WeatherRepository.parseRainViewerRadarFrame(rvJson)
+        requireNotNull(frame)
+        assertEquals("https://tilecache.rainviewer.com/v2/radar/latest123", frame.first)
+        assertEquals(1797819000L, frame.second)
+
+        val coords = WeatherRepository.buildRegionalGridCoords(37.77, -122.42, gridSize = 3, approximatePrivacy = true)
+        assertEquals(9, coords.size)
+        val gridJson = """
+            [
+              {"current": {"cloud_cover": 80, "precipitation": 0.6, "wind_speed_10m": 14.5, "wind_direction_10m": 270}},
+              {"current": {"cloud_cover": 95, "precipitation": 2.4, "wind_speed_10m": 22.0, "wind_direction_10m": 0}}
+            ]
+        """.trimIndent()
+        val cells = WeatherRepository.parseRegionalGridJson(gridJson, coords)
+        assertEquals(2, cells.size)
+        assertEquals(80, cells[0].cloudCoverPercent)
+        assertEquals(2.4, cells[1].precipitationMm, 0.01)
+        assertEquals(14.5, cells[0].windSpeedMph, 0.01)
+        assertEquals(270, cells[0].windDirectionDeg)
+
+        // Wind FROM West (270 deg) blows East (+1, 0); wind FROM North (0 deg) blows South (0, +1)
+        val westVec = WmoWeatherCodes.windFlowVector(270)
+        assertEquals(1.0f, westVec.first, 0.001f)
+        assertEquals(0.0f, westVec.second, 0.001f)
+        val northVec = WmoWeatherCodes.windFlowVector(0)
+        assertEquals(0.0f, northVec.first, 0.001f)
+        assertEquals(1.0f, northVec.second, 0.001f)
+
+        val tx = com.medusko.hallstat.model.WebMercatorProjection.lonToTileX(-122.42, 6)
+        val ty = com.medusko.hallstat.model.WebMercatorProjection.latToTileY(37.77, 6)
+        assertTrue(tx in 10.0..11.0)
+        assertTrue(ty in 24.0..25.5)
+
+        val wx = com.medusko.hallstat.model.WebMercatorProjection.lonToWorldPx(-122.42, 6.5)
+        val wy = com.medusko.hallstat.model.WebMercatorProjection.latToWorldPx(37.77, 6.5)
+        assertEquals(-122.42, com.medusko.hallstat.model.WebMercatorProjection.worldPxToLon(wx, 6.5), 0.001)
+        assertEquals(37.77, com.medusko.hallstat.model.WebMercatorProjection.worldPxToLat(wy, 6.5), 0.001)
+    }
+
+    @Test
+    fun parseRainViewerTimelinePollenSolarAndAstronomy() {
+        val rvTimelineJson = """
+            {
+              "host": "https://tilecache.rainviewer.com",
+              "radar": {
+                "past": [
+                  {"time": 1797817800, "path": "/v2/radar/f1"},
+                  {"time": 1797818400, "path": "/v2/radar/f2"}
+                ],
+                "nowcast": [
+                  {"time": 1797819000, "path": "/v2/radar/n1"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val frames = WeatherRepository.parseRainViewerTimelineFrames(rvTimelineJson)
+        assertEquals(3, frames.size)
+        assertFalse(frames[0].isNowcast)
+        assertTrue(frames[2].isNowcast)
+        assertEquals("https://tilecache.rainviewer.com/v2/radar/n1", frames[2].baseUrl)
+
+        val baseWeather = WeatherRepository.parseOpenMeteoForecast(
+            "munich",
+            """
+            {
+              "current": {"time": "2026-05-01T14:00", "temperature_2m": 68.0, "relative_humidity_2m": 45, "apparent_temperature": 67.0, "weather_code": 1, "wind_speed_10m": 10.0, "wind_direction_10m": 180, "wind_gusts_10m": 18.5, "visibility": 16093.0},
+              "hourly": {"time": ["2026-05-01T14:00"], "temperature_2m": [68.0], "weather_code": [1], "precipitation_probability": [5], "shortwave_radiation": [680.0]},
+              "daily": {"time": ["2026-05-01"], "weather_code": [1], "temperature_2m_max": [72.0], "temperature_2m_min": [52.0], "sunrise": ["2026-05-01T06:00"], "sunset": ["2026-05-01T20:15"], "uv_index_max": [6.0], "precipitation_probability_max": [5], "sunshine_duration": [36000.0]}
+            }
+            """.trimIndent(),
+            "Open-Meteo"
+        )
+        assertEquals(18.5, baseWeather.windGustsMph, 0.01)
+        assertEquals(680.0, baseWeather.peakSolarWm2(), 0.01)
+        assertEquals(10.0, baseWeather.sunshineHours(), 0.01)
+
+        val measuredPollenJson = """
+            {"current":{"us_aqi":32,"alder_pollen":12.0,"birch_pollen":45.0,"grass_pollen":8.0,"ragweed_pollen":2.0}}
+        """.trimIndent()
+        val measuredPollen = WeatherRepository.parsePollenFromAirQualityOrEstimate(
+            rawAqiJson = measuredPollenJson,
+            latitude = 48.13,
+            weather = baseWeather
+        )
+        assertTrue(measuredPollen.isMeasured)
+        assertEquals("Tree", measuredPollen.dominantType)
+
+        val estimatedPollen = WeatherRepository.parsePollenFromAirQualityOrEstimate(
+            rawAqiJson = """{"current":{"us_aqi":28}}""",
+            latitude = 37.77,
+            weather = baseWeather
+        )
+        assertFalse(estimatedPollen.isMeasured)
+        assertTrue(estimatedPollen.badgeText.startsWith("Pollen "))
+
+        assertEquals("10 mi", TempUnit.FAHRENHEIT.formatVisibility(16093.0))
+        assertEquals("16 km", TempUnit.CELSIUS.formatVisibility(16000.0))
+
+        val moon = com.medusko.hallstat.model.AstronomyHelper.moonPhase(1_734_739_200_000L)
+        assertTrue(moon.illuminationPercent in 0..100)
+        assertTrue(moon.phaseName.isNotBlank())
+
+        val daylight = com.medusko.hallstat.model.AstronomyHelper.daylightProgress(
+            sunriseIso = "2026-12-20T07:20",
+            sunsetIso = "2026-12-20T16:54",
+            timezoneId = "America/Los_Angeles",
+            utcOffsetSeconds = -28800,
+            nowEpochMs = 1_797_800_400_000L
+        )
+        assertTrue(daylight.daylightDurationLabel.contains("daylight"))
+    }
+
+    @Test
+    fun parseMetNorwayForecast_populatesHourlyDailyAndSolarIrradianceBars() {
+        val metJson = """
+            {
+              "type": "Feature",
+              "properties": {
+                "timeseries": [
+                  {
+                    "time": "2026-12-21T20:00:00Z",
+                    "data": {
+                      "instant": {
+                        "details": {
+                          "air_temperature": 16.5,
+                          "relative_humidity": 52.0,
+                          "wind_from_direction": 310.0,
+                          "wind_speed": 4.2,
+                          "wind_speed_of_gust": 7.1,
+                          "cloud_area_fraction": 20.0,
+                          "fog_area_fraction": 0.0,
+                          "ultraviolet_index_clear_sky": 3.1
+                        }
+                      },
+                      "next_1_hours": {
+                        "summary": { "symbol_code": "fair_day" },
+                        "details": { "precipitation_amount": 0.0, "probability_of_precipitation": 5.0 }
+                      }
+                    }
+                  },
+                  {
+                    "time": "2026-12-21T21:00:00Z",
+                    "data": {
+                      "instant": {
+                        "details": {
+                          "air_temperature": 17.8,
+                          "relative_humidity": 48.0,
+                          "wind_from_direction": 300.0,
+                          "wind_speed": 4.8,
+                          "cloud_area_fraction": 15.0,
+                          "ultraviolet_index_clear_sky": 3.4
+                        }
+                      },
+                      "next_1_hours": {
+                        "summary": { "symbol_code": "clearsky_day" },
+                        "details": { "precipitation_amount": 0.0 }
+                      }
+                    }
+                  },
+                  {
+                    "time": "2026-12-22T20:00:00Z",
+                    "data": {
+                      "instant": {
+                        "details": {
+                          "air_temperature": 14.0,
+                          "relative_humidity": 78.0,
+                          "wind_from_direction": 190.0,
+                          "wind_speed": 6.0,
+                          "cloud_area_fraction": 85.0
+                        }
+                      },
+                      "next_6_hours": {
+                        "summary": { "symbol_code": "lightrain_day" },
+                        "details": {
+                          "air_temperature_max": 15.5,
+                          "air_temperature_min": 8.0,
+                          "precipitation_amount": 3.6,
+                          "probability_of_precipitation": 72.0
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        // 2026-12-21T20:10:00Z -> 12:10 PST in San Jose (37.33, -121.89)
+        val fixedNowMs = java.time.Instant.parse("2026-12-21T20:10:00Z").toEpochMilli()
+        val parsed = WeatherRepository.parseMetNorwayForecast(
+            locationId = "sjc",
+            rawJson = metJson,
+            latitude = 37.33,
+            longitude = -121.89,
+            timezoneIdHint = "America/Los_Angeles",
+            utcOffsetHint = -28800,
+            nowEpochMs = fixedNowMs
+        )
+        assertFalse(parsed.isError)
+        assertEquals(61.7, parsed.tempF, 0.2)
+        assertEquals(1, parsed.weatherCode)
+        assertEquals(24, parsed.todayTimeline.size)
+        assertTrue(parsed.hourlyRestOfDay.size >= 2)
+        assertEquals(1, parsed.dailyForecast.size)
+        assertEquals(61, parsed.dailyForecast[0].weatherCode)
+        assertEquals(72, parsed.dailyForecast[0].precipProbPercent)
+        assertTrue(parsed.peakSolarWm2() > 350.0)
+        assertTrue(parsed.sunshineHours() > 3.0)
+
+        val gridCoords = WeatherRepository.buildRegionalGridCoords(37.33, -121.89, gridSize = 5)
+        val synthCells = WeatherRepository.synthesizeRegionalCells(gridCoords, parsed)
+        assertEquals(25, synthCells.size)
     }
 }

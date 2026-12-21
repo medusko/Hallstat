@@ -10,7 +10,11 @@
     <!-- Enforce strict HTTPS on external weather, geocoding, and Medusko domains -->
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="true">open-meteo.com</domain>
+        <domain includeSubdomains="true">met.no</domain>
         <domain includeSubdomains="true">weather.gov</domain>
+        <domain includeSubdomains="true">rainviewer.com</domain>
+        <domain includeSubdomains="true">arcgisonline.com</domain>
+        <domain includeSubdomains="true">openstreetmap.org</domain>
         <domain includeSubdomains="true">geojs.io</domain>
         <domain includeSubdomains="true">bigdatacloud.net</domain>
         <domain includeSubdomains="true">medusko.com</domain>
