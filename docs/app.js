@@ -1476,7 +1476,7 @@
       const base = normalizeBaseUrl(pwCfg.proxyUrl);
       if (!base) return { error: "Set Proxy Base URL (http:// or https://) in Settings.", sourceLabel: "Not configured", mode: "proxy" };
       if (isMixedContentBlocked(base)) {
-        return { error: "This https page cannot reach an http:// LAN proxy. Open the dashboard from the companion server or use http://127.0.0.1.", sourceLabel: base, mode: "proxy" };
+        return { error: "Browsers block https:// pages from calling plain http:// LAN IPs (only http://127.0.0.1 on the same machine is exempt). For a Raspberry Pi or remote LAN proxy, use https://<hostname>.local:8676 with a trusted local CA, or open the dashboard over HTTP from hallstat_server.py.", sourceLabel: base, mode: "proxy" };
       }
       let companionStatus = 0;
       try {

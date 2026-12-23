@@ -69,6 +69,7 @@ POWERWALL_PASSWORD=XXXXX python3 server/hallstat_server.py --bind 127.0.0.1 --po
 - The Gateway password comes from the `POWERWALL_PASSWORD` environment variable or `--prompt-password` (hidden input). The old `--password` flag was removed because command-line values are visible in `ps` and shell history.
 - Every `/api/*` request must send `X-Hallstat: 1`, and the `Host` header must match the server, which blocks DNS rebinding and cross-site requests.
 - Binding to a LAN address (for example `--bind 0.0.0.0`) requires an API token from `HALLSTAT_TOKEN` or `--api-token` (one is generated and printed if missing). Enter it as **Companion API Token** in the Android app or the web dashboard.
+- **Hosted HTTPS Web vs. Remote LAN Proxy (`hallstat_pypowerwall_proxy.py`):** Native Android, iOS, and iPadOS apps can connect directly to `http://<lan-ip>:8675`, and browsers on the same computer can reach `http://127.0.0.1:8675`. Because browsers block `https://` pages (such as GitHub Pages) from calling cleartext `http://<lan-ip>` endpoints on another LAN machine (Mixed Content), enable TLS on the proxy (`--tls-port 8676 --tls-cert ... --tls-key ...`) with a local Root CA trusted by your OS and enter `https://<hostname>.local:8676`, or open the dashboard over HTTP from `hallstat_server.py`.
 
 ## Contact
 

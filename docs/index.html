@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <!-- Keep connect-src in sync with CSP_HEADER in server/hallstat_server.py. http: stays open for LAN proxies and Wall Connectors; https is limited to the weather/geocoding APIs and .local hosts. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://services.arcgisonline.com https://tile.openstreetmap.org https://tilecache.rainviewer.com; connect-src 'self' https://api.open-meteo.com https://api.met.no https://air-quality-api.open-meteo.com https://geocoding-api.open-meteo.com https://api.weather.gov https://api.rainviewer.com https://services.arcgisonline.com https://tile.openstreetmap.org https://tilecache.rainviewer.com https://api.bigdatacloud.net https://get.geojs.io https://*.local http:; object-src 'none'; base-uri 'self'; form-action 'none';">
+  <!-- Keep connect-src in sync with CSP_HEADER in server/hallstat_server.py. http: stays open for LAN proxies and Wall Connectors; https is limited to the weather/geocoding APIs and .local hosts (including custom TLS proxy ports). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://services.arcgisonline.com https://tile.openstreetmap.org https://tilecache.rainviewer.com; connect-src 'self' https://api.open-meteo.com https://api.met.no https://air-quality-api.open-meteo.com https://geocoding-api.open-meteo.com https://api.weather.gov https://api.rainviewer.com https://services.arcgisonline.com https://tile.openstreetmap.org https://tilecache.rainviewer.com https://api.bigdatacloud.net https://get.geojs.io https://*.local https://*.local:* http:; object-src 'none'; base-uri 'self'; form-action 'none';">
   <title>Hallstat | Medusko Hallway Weather &amp; Powerwall Dashboard</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -498,7 +498,8 @@
           </div>
           <div id="pwProxyFields" class="field-group hidden">
             <label for="pwProxyUrl">Proxy Base URL</label>
-            <input id="pwProxyUrl" type="text" placeholder="http://127.0.0.1:8787 or http://192.168.0.20:8675">
+            <input id="pwProxyUrl" type="text" placeholder="http://127.0.0.1:8787 or https://my-proxy.local:8676">
+            <p class="helper-text"><strong>HTTPS browser note:</strong> Hosted <code>https://</code> pages (such as GitHub Pages) can reach <code>http://127.0.0.1</code> on the same computer, whereas browsers block plain <code>http://&lt;lan-ip&gt;</code> calls to another device on your network as Mixed Content. For a remote LAN proxy on an <code>https://</code> page, enable TLS on a <code>.local</code> hostname (for example <code>https://&lt;hostname&gt;.local:8676</code> with a local Root CA trusted in your OS Keychain), or open the dashboard directly over HTTP from <code>hallstat_server.py</code>. Native iOS, iPadOS, and Android apps can use <code>http://&lt;lan-ip&gt;:8675</code> directly.</p>
           </div>
           <div class="field-group">
             <label for="companionTokenInput">Companion API Token (only when the server runs with a LAN --bind; kept for this tab only)</label>
@@ -583,7 +584,8 @@
         <div class="surface-subcard">
           <div class="section-label">POWERWALL 3 VIA PROXY (RECOMMENDED, NO STICKER)</div>
           <p class="helper-text"><strong>Install pypowerwall:</strong> Run <code>pypowerwall</code> on an always-on computer or Raspberry Pi (<code>pip install pypowerwall</code>, then <code>pypowerwall setup</code>) using your standard Tesla account login.</p>
-          <p class="helper-text"><strong>Configure Hallstat:</strong> Switch to <strong>Companion Proxy / pypowerwall</strong> mode and enter <code>http://&lt;host-ip&gt;:8675</code> (or <code>http://127.0.0.1:8787</code> for <code>hallstat_server.py</code>; paste the Companion API Token if bound to a LAN address).</p>
+          <p class="helper-text"><strong>Configure Hallstat (Native Apps &amp; Same-Machine Loopback):</strong> Switch to <strong>Companion Proxy / pypowerwall</strong> mode and enter <code>http://&lt;host-ip&gt;:8675</code> on Android, iOS, or iPadOS (or <code>http://127.0.0.1:8675</code> when the proxy runs on the same computer as your browser).</p>
+          <p class="helper-text"><strong>Remote LAN Proxy on Hosted HTTPS Web (GitHub Pages):</strong> Browsers allow an <code>https://</code> page to query <code>http://127.0.0.1</code> loopback, yet block cleartext <code>http://&lt;lan-ip&gt;</code> requests to another LAN machine (such as a Raspberry Pi) due to Mixed Content rules. Run <code>hallstat_pypowerwall_proxy.py --tls-port 8676</code> with a local Root CA trusted by your OS and enter <code>https://&lt;hostname&gt;.local:8676</code>, or serve the dashboard locally over HTTP via <code>hallstat_server.py</code>.</p>
         </div>
         <div class="surface-subcard">
           <div class="section-label">WALL CONNECTOR &amp; TROUBLESHOOTING</div>
