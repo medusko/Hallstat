@@ -4,6 +4,7 @@ public enum ThemeMode: String, Codable, CaseIterable, Identifiable {
     case dark = "Dark"
     case black = "Black"
     case light = "Light"
+    case feelsLike = "Feels Like"
     case system = "System"
     public var id: String { rawValue }
 }
@@ -208,6 +209,17 @@ public enum AqiSeverity: String, Codable {
         }
     }
 
+    public var lightHex: UInt32 {
+        switch self {
+        case .good: return 0x047857
+        case .moderate: return 0xB45309
+        case .sensitive: return 0xC2410C
+        case .unhealthy: return 0xB91C1C
+        case .veryUnhealthy: return 0x9F1239
+        case .hazardous: return 0x7F1D1D
+        }
+    }
+
     public static func from(usAqi: Int) -> AqiSeverity {
         if usAqi <= 50 { return .good }
         if usAqi <= 100 { return .moderate }
@@ -261,10 +273,10 @@ public enum PollenLevel: String, Codable {
 
     public var lightHex: UInt32 {
         switch self {
-        case .low: return 0x059669
-        case .moderate: return 0xD97706
-        case .high: return 0xEA580C
-        case .veryHigh: return 0xDC2626
+        case .low: return 0x047857
+        case .moderate: return 0xB45309
+        case .high: return 0xC2410C
+        case .veryHigh: return 0xB91C1C
         }
     }
 
@@ -1405,16 +1417,21 @@ public enum HallstatDefaults {
     public static let defaultWallConnectorHost = "192.168.0.42"
     public static let defaultSubnetPrefix = "192.168.0"
     public static var versionName: String {
-        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty, !v.contains("$(") {
+        if Bundle.main.bundleIdentifier?.hasPrefix("com.medusko.hallstat") == true,
+           let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+           !v.isEmpty,
+           !v.contains("$(") {
             return v
         }
-        return "1.0.0-rc.3"
+        return "1.0.0-rc.4"
     }
     public static var buildNumber: Int {
-        if let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String, let parsed = Int(b) {
+        if Bundle.main.bundleIdentifier?.hasPrefix("com.medusko.hallstat") == true,
+           let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
+           let parsed = Int(b) {
             return parsed
         }
-        return 6
+        return 7
     }
 
     public static let defaultLocations: [LocationSlot] = [
@@ -1519,5 +1536,55 @@ public enum WmoWeatherCodes {
         let toDeg = ((fromDegrees % 360) + 360 + 180) % 360
         let rad = Double(toDeg) * .pi / 180.0
         return (sin(rad), -cos(rad))
+    }
+}
+
+public enum FeelsLikeMood: String, CaseIterable, Equatable {
+    case sunnyWarm
+    case partlySunny
+    case cloudyGray
+    case rainySlate
+    case snowyFrost
+    case stormyDusk
+    case nightClear
+    case nightCloudy
+
+    public var isDark: Bool {
+        switch self {
+        case .sunnyWarm, .partlySunny, .cloudyGray, .snowyFrost:
+            return false
+        case .rainySlate, .stormyDusk, .nightClear, .nightCloudy:
+            return true
+        }
+    }
+
+    public static func resolve(for weather: LocationWeather?, now: Date = Date()) -> FeelsLikeMood {
+        guard let w = weather else { return .cloudyGray }
+        let isDaytime: Bool = {
+            guard !w.sunriseIso.isEmpty, !w.sunsetIso.isEmpty else { return true }
+            return AstronomyHelper.daylightProgress(
+                sunriseIso: w.sunriseIso,
+                sunsetIso: w.sunsetIso,
+                timeZone: w.resolvedTimeZone(),
+                now: now
+            ).isDaytime
+        }()
+        let code = w.weatherCode
+        if (95...99).contains(code) { return .stormyDusk }
+        if (71...77).contains(code) || (85...86).contains(code) { return .snowyFrost }
+        if (51...67).contains(code) || (80...82).contains(code) { return .rainySlate }
+        if !isDaytime {
+            if code == 3 || code == 45 || code == 48 || w.cloudCoverPercent >= 65 {
+                return .nightCloudy
+            }
+            return .nightClear
+        }
+        if code == 3 || code == 45 || code == 48 { return .cloudyGray }
+        if code == 2 {
+            if w.cloudCoverPercent >= 62 { return .cloudyGray }
+            if w.cloudCoverPercent <= 28 { return .sunnyWarm }
+            return .partlySunny
+        }
+        return .sunnyWarm
     }
 }

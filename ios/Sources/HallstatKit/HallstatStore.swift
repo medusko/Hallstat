@@ -121,6 +121,25 @@ public final class HallstatStore {
         set { defaults.set(newValue, forKey: "show_radar_loop") }
     }
 
+    public var leaveMapZoomedIn: Bool {
+        get {
+            if defaults.object(forKey: "leave_map_zoomed_in") == nil { return true }
+            return defaults.bool(forKey: "leave_map_zoomed_in")
+        }
+        set { defaults.set(newValue, forKey: "leave_map_zoomed_in") }
+    }
+
+    public var savedMapZoom: Double {
+        get {
+            if defaults.object(forKey: "saved_map_zoom") == nil { return HallstatDefaults.defaultMapZoom }
+            let raw = defaults.double(forKey: "saved_map_zoom")
+            return raw.isNaN ? HallstatDefaults.defaultMapZoom : min(10.0, max(4.0, raw))
+        }
+        set {
+            defaults.set(min(10.0, max(4.0, newValue)), forKey: "saved_map_zoom")
+        }
+    }
+
     public var idleReturnSeconds: Int {
         get {
             if defaults.object(forKey: "idle_return_seconds") == nil { return 60 }

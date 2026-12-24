@@ -500,4 +500,83 @@ final class HallstatKitTests: XCTestCase {
         let synthCells = HallstatWeatherParser.synthesizeRegionalCells(coords: gridCoords, weather: parsed)
         XCTAssertEqual(synthCells.count, 25)
     }
+
+    @MainActor
+    func testFeelsLikeThemeLeaveMapZoomedInAndRc4Version() throws {
+        let (store, _) = makeStore()
+        XCTAssertTrue(store.leaveMapZoomedIn)
+        XCTAssertEqual(store.savedMapZoom, HallstatDefaults.defaultMapZoom, accuracy: 0.001)
+        XCTAssertEqual(HallstatDefaults.versionName, "1.0.0-rc.4")
+        XCTAssertEqual(HallstatDefaults.buildNumber, 7)
+
+        let vm = HallstatViewModel(store: store)
+        XCTAssertTrue(vm.leaveMapZoomedIn)
+        vm.onMapViewportChanged(lat: 37.77, lon: -122.42, zoom: 8.9)
+        XCTAssertEqual(vm.mapZoom, 8.9, accuracy: 0.001)
+        XCTAssertEqual(store.savedMapZoom, 8.9, accuracy: 0.001)
+
+        // Switching locations preserves manual zoom when leaveMapZoomedIn is enabled
+        vm.onLocationTapped("custom_2")
+        XCTAssertEqual(vm.mapZoom, 8.9, accuracy: 0.001)
+
+        // Recentering without resetting zoom keeps manual zoom
+        vm.resetMapViewport(resetZoom: false)
+        XCTAssertEqual(vm.mapZoom, 8.9, accuracy: 0.001)
+
+        // Explicit zoom reset returns to default 7.3
+        vm.resetMapViewport(resetZoom: true)
+        XCTAssertEqual(vm.mapZoom, HallstatDefaults.defaultMapZoom, accuracy: 0.001)
+
+        store.themeMode = .feelsLike
+        XCTAssertEqual(store.themeMode, .feelsLike)
+
+        let iso = ISO8601DateFormatter()
+        let midday = try XCTUnwrap(iso.date(from: "2026-12-24T20:15:00Z"))
+        let midnight = try XCTUnwrap(iso.date(from: "2026-12-24T10:00:00Z"))
+
+        func makeWeather(code: Int, cloud: Int, feelsF: Double = 74.0) -> LocationWeather {
+            LocationWeather(
+                locationId: "test",
+                tempF: feelsF,
+                feelsLikeF: feelsF,
+                highF: feelsF + 4,
+                lowF: feelsF - 8,
+                humidityPercent: 50,
+                windSpeedMph: 6,
+                windCardinal: "W",
+                uvIndex: 4,
+                weatherCode: code,
+                conditionLabel: WmoWeatherCodes.label(for: code),
+                sunrise: "7:20 AM",
+                sunset: "4:55 PM",
+                sunriseIso: "2026-12-24T07:20",
+                sunsetIso: "2026-12-24T16:55",
+                hourlyRestOfDay: [],
+                dailyForecast: [],
+                hazards: [],
+                airQuality: nil,
+                updatedAt: midday,
+                timezoneId: "America/Los_Angeles",
+                utcOffsetSeconds: -28800,
+                cloudCoverPercent: cloud
+            )
+        }
+
+        let sunnyMood = FeelsLikeMood.resolve(for: makeWeather(code: 0, cloud: 8), now: midday)
+        XCTAssertEqual(sunnyMood, .sunnyWarm)
+        XCTAssertFalse(sunnyMood.isDark)
+        let sunnyPal = HallstatPalette(feelsLikeMood: sunnyMood, feelsLikeTempF: 78)
+        XCTAssertFalse(sunnyPal.isDark)
+        XCTAssertEqual(sunnyPal.feelsLikeMood, .sunnyWarm)
+
+        let grayMood = FeelsLikeMood.resolve(for: makeWeather(code: 3, cloud: 92, feelsF: 54), now: midday)
+        XCTAssertEqual(grayMood, .cloudyGray)
+        XCTAssertFalse(grayMood.isDark)
+
+        XCTAssertEqual(FeelsLikeMood.resolve(for: makeWeather(code: 63, cloud: 95), now: midday), .rainySlate)
+        XCTAssertEqual(FeelsLikeMood.resolve(for: makeWeather(code: 73, cloud: 90, feelsF: 26), now: midday), .snowyFrost)
+        XCTAssertEqual(FeelsLikeMood.resolve(for: makeWeather(code: 95, cloud: 98), now: midday), .stormyDusk)
+        XCTAssertEqual(FeelsLikeMood.resolve(for: makeWeather(code: 0, cloud: 10), now: midnight), .nightClear)
+        XCTAssertEqual(FeelsLikeMood.resolve(for: makeWeather(code: 3, cloud: 90), now: midnight), .nightCloudy)
+    }
 }

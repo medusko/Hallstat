@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.0-rc.4] - 2026-12-24 - Feels Like Blurred Weather Theme, Persistent Map Zoom & Proxy OAuth Recovery
+
+### Added
+- **"Feels Like" Blurred Weather Background Theme:** Added a `Feels Like` theme across Android, iOS, iPadOS, and Web (available in Settings and the top-bar/drawer theme switcher) that renders a full-bleed blurred atmospheric sky backdrop and frosted glass cards matched to live weather conditions: warm golden yellow when sunny, soft overcast gray when cloudy or foggy, cool rain-slate blue during rain, frosted ice blue during snow, deep storm slate for thunderstorms, and twilight indigo/pewter at night, with high-contrast readable typography verified against WCAG contrast targets.
+- **Leave Map Zoomed In (Default On):** Added a `Leave Map Zoomed In` setting (enabled by default) under Precipitation Map settings on Android, iOS, iPadOS, and Web so manual pinch, scroll-wheel, or `+`/`-` zoom levels are preserved across refreshes, city switches, idle auto-returns, and app restarts. Tapping the map crosshair button when panned recenters on the city while preserving zoom, and tapping again while centered resets back to default `z7.3`.
+
+### Fixed
+- **Cross-OS TLS 1.2 Tesla OAuth Token Refresh (`hallstat_pypowerwall_proxy.py`):** Capped `httpx` Tesla OAuth and `owner-api` connections to TLS 1.2 across all operating systems and added automatic cloud refresh-token recovery so standalone Linux Python builds with OpenSSL 3.5+ do not encounter Tesla WAF `HTTP 403` errors after 8-hour token refreshes.
+
 ## [1.0.0-rc.3] - 2026-12-21 - Cities Side Drawer, Interactive Radar Map, Combined Solar Outlook & Weather Failover
 
 ### Added

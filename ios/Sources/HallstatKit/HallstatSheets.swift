@@ -21,7 +21,7 @@ struct HallstatSettingsSheet: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(palette.surface)
+                .background(palette.modalSurface)
 
                 Rectangle()
                     .fill(palette.border)
@@ -319,7 +319,11 @@ struct HallstatSettingsSheet: View {
                 Toggle("Daylight Arc", isOn: $viewModel.metricToggles.showSunArcMoon)
             }
 
-            Section("Precipitation Map Overlays") {
+            Section("Precipitation Map (Overlays & Zoom)") {
+                Toggle("Leave Map Zoomed In", isOn: Binding(
+                    get: { viewModel.leaveMapZoomedIn },
+                    set: { viewModel.setLeaveMapZoomedIn($0) }
+                ))
                 Toggle("Cloud Coverage", isOn: $viewModel.showMapClouds)
                 Toggle("Wind Overlay", isOn: $viewModel.showMapWind)
                 Toggle("Radar Loop Scrubber", isOn: $viewModel.showRadarLoop)
@@ -488,7 +492,7 @@ struct HallstatHazardsSheet: View {
                             Spacer()
                             Text("AQI \(aqi.usAqi)")
                                 .font(.system(size: 22, weight: .black))
-                                .foregroundColor(Color(hex: aqi.severity.darkHex))
+                                .foregroundColor(Color(hex: palette.isDark ? aqi.severity.darkHex : aqi.severity.lightHex))
                         }
                         .padding(.vertical, 4)
                     }
@@ -507,7 +511,7 @@ struct HallstatHazardsSheet: View {
                             Spacer()
                             Text(pollen.badgeText)
                                 .font(.system(size: 18, weight: .black))
-                                .foregroundColor(Color(hex: pollen.level.darkHex))
+                                .foregroundColor(Color(hex: palette.isDark ? pollen.level.darkHex : pollen.level.lightHex))
                         }
                         .padding(.vertical, 4)
                     }

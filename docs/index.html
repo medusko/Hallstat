@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div id="feelsLikeBackdrop" class="feels-like-backdrop" aria-hidden="true"></div>
   <div class="app-shell">
     <!-- Top Bar (hidden in Full Screen Mode) -->
     <header id="topBar" class="top-bar">
@@ -400,8 +401,9 @@
           </div>
 
           <div class="field-group">
-            <label>Precipitation Map Overlays</label>
+            <label>Precipitation Map (Overlays &amp; Zoom)</label>
             <div class="metric-checkbox-grid">
+              <label class="chip-check"><input id="chkLeaveMapZoomed" type="checkbox" checked>Leave Map Zoomed In</label>
               <label class="chip-check"><input id="chkMapClouds" type="checkbox" checked>Cloud Coverage</label>
               <label class="chip-check"><input id="chkMapWind" type="checkbox">Wind Overlay</label>
               <label class="chip-check"><input id="chkRadarLoop" type="checkbox" checked>Radar Loop Scrubber</label>
@@ -429,6 +431,7 @@
                 <option value="dark">Dark Obsidian</option>
                 <option value="black">Pure Black (OLED)</option>
                 <option value="light">Warm Linen Light</option>
+                <option value="feels-like">Feels Like (Blurred Weather)</option>
                 <option value="system">System (Auto)</option>
               </select>
             </div>
@@ -627,7 +630,7 @@
           <div><strong>Privacy:</strong> <a href="mailto:privacy@medusko.com">privacy@medusko.com</a></div>
           <div><strong>Social:</strong> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener noreferrer">@meduskodev</a></div>
         </div>
-        <p class="version-line">Hallstat Web v1.0.0-rc.3 (Build 6) | Medusko Software</p>
+        <p class="version-line">Hallstat Web v1.0.0-rc.4 (Build 7) | Medusko Software</p>
       </div>
     </div>
   </div>

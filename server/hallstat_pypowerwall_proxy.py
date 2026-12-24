@@ -25,8 +25,35 @@ import urllib.parse
 import urllib.request
 
 import pypowerwall
+from pypowerwall import tesla_auth
+import pypowerwall.cloud.teslapy as teslapy
 
 AUTH_DIR = os.path.expanduser("~/.hallstat_powerwall")
+AUTH_REFRESH_COOLDOWN_SECONDS = 300
+
+
+def _tls12_httpx_verify(verify=True):
+    """
+    Cap Tesla OAuth and owner-api httpx connections to TLS 1.2 across all OSes.
+    pypowerwall 0.28.4 only caps TLS 1.2 on macOS/Windows, whereas standalone
+    Python builds on Linux (such as uv / python-build-standalone with OpenSSL 3.5+)
+    produce the same TLS 1.3 ClientHello fingerprint that causes Tesla's WAF to
+    issue tainted tokens on 8-hour refreshes (returning HTTP 403 on owner-api).
+    """
+    if verify is False:
+        return False
+    if isinstance(verify, (str, bytes, ssl.SSLContext)):
+        return verify
+    if hasattr(ssl, "TLSVersion") and hasattr(ssl.TLSVersion, "TLSv1_2"):
+        ctx = ssl.create_default_context()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        return ctx
+    return verify
+
+
+teslapy.Tesla._httpx_auth_verify = staticmethod(_tls12_httpx_verify)
+tesla_auth._httpx_auth_verify = _tls12_httpx_verify
 MDNS_LOCAL_RE = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)*\.local$")
 ALLOWED_CORS_HEADERS = (
     "Content-Type, Accept, X-Hallstat, X-Hallstat-Token, X-Powerwall-Host, X-WallConnector-Host"
@@ -248,14 +275,38 @@ def load_email() -> str:
         return ""
 
 
+def refresh_cloud_auth_file() -> str:
+    auth_file = os.path.join(AUTH_DIR, ".pypowerwall.auth")
+    with open(auth_file, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    email = list(data.keys())[0]
+    sso = data[email].get("sso") or {}
+    rt = sso.get("refresh_token", "")
+    if not rt:
+        raise RuntimeError("No refresh_token present in .pypowerwall.auth")
+    new_tok = tesla_auth._refresh_access_token(rt)
+    new_tok.setdefault("refresh_token", rt)
+    new_tok["expires_at"] = time.time() + int(new_tok.get("expires_in", 28800))
+    sso.update(new_tok)
+    data[email]["sso"] = sso
+    fd = os.open(auth_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.chmod(auth_file, 0o600)
+    return email
+
+
 class PowerwallBridge:
     def __init__(self, host: str = "", gw_pwd: str = "", password: str = "", cache_ttl: float = 10.0):
         self.lock = threading.Lock()
         self.cache_ttl = cache_ttl
         self.last_ts = 0.0
+        self.last_refresh_attempt = 0.0
         self.last_snapshot = None
+        self.use_cloud = True
         rsa_key = os.path.join(AUTH_DIR, "tedapi_rsa_private.pem")
         if host and (gw_pwd or password) and os.path.isfile(rsa_key):
+            self.use_cloud = False
             print(f"Starting pypowerwall bridge in v1r LAN TEDAPI mode -> {host}", flush=True)
             self.pw = pypowerwall.Powerwall(
                 host=host,
@@ -268,13 +319,32 @@ class PowerwallBridge:
         else:
             email = load_email()
             print(f"Starting pypowerwall bridge in Cloud Mode (authpath={AUTH_DIR})", flush=True)
-            self.pw = pypowerwall.Powerwall(
-                cloudmode=True,
-                fleetapi=False,
-                authpath=AUTH_DIR,
-                email=email,
-                pwcacheexpire=int(cache_ttl),
-            )
+            self.pw = self._new_cloud_client(email)
+            if getattr(self.pw, "mode", "") != "cloud":
+                self._recover_cloud_session()
+
+    def _new_cloud_client(self, email: str):
+        return pypowerwall.Powerwall(
+            cloudmode=True,
+            fleetapi=False,
+            authpath=AUTH_DIR,
+            email=email,
+            pwcacheexpire=int(self.cache_ttl),
+        )
+
+    def _recover_cloud_session(self) -> bool:
+        now = time.monotonic()
+        if not self.use_cloud or (now - self.last_refresh_attempt) < AUTH_REFRESH_COOLDOWN_SECONDS:
+            return False
+        self.last_refresh_attempt = now
+        try:
+            print("Refreshing Tesla OAuth token over TLS 1.2...", flush=True)
+            email = refresh_cloud_auth_file()
+            self.pw = self._new_cloud_client(email)
+            return getattr(self.pw, "mode", "") == "cloud"
+        except Exception as exc:
+            print(f"Tesla OAuth TLS 1.2 refresh failed: {exc}", flush=True)
+            return False
 
     def _poll_dict(self, path: str):
         raw = self.pw.poll(path, jsonformat=True)
@@ -291,6 +361,9 @@ class PowerwallBridge:
                 return self.last_snapshot
             soe = self._poll_dict("/api/system_status/soe")
             agg = self._poll_dict("/api/meters/aggregates")
+            if (not soe or not agg) and self._recover_cloud_session():
+                soe = self._poll_dict("/api/system_status/soe")
+                agg = self._poll_dict("/api/meters/aggregates")
             if not soe or not agg:
                 raise RuntimeError("pypowerwall returned empty telemetry")
             grid = self._poll_dict("/api/system_status/grid_status") or {"grid_status": "SystemGridConnected"}

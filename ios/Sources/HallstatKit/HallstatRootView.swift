@@ -62,51 +62,316 @@ public extension AppFont {
 public struct HallstatPalette {
     public let isDark: Bool
     public let isBlack: Bool
+    public let feelsLikeMood: FeelsLikeMood?
+    public let feelsLikeTempF: Double?
 
     public init(isDark: Bool, isBlack: Bool = false) {
         self.isDark = isDark || isBlack
         self.isBlack = isBlack
+        self.feelsLikeMood = nil
+        self.feelsLikeTempF = nil
+    }
+
+    public init(feelsLikeMood: FeelsLikeMood, feelsLikeTempF: Double? = nil) {
+        self.isDark = feelsLikeMood.isDark
+        self.isBlack = false
+        self.feelsLikeMood = feelsLikeMood
+        self.feelsLikeTempF = feelsLikeTempF
+    }
+
+    public static func feelsLike(for weather: LocationWeather?, now: Date = Date()) -> HallstatPalette {
+        HallstatPalette(
+            feelsLikeMood: FeelsLikeMood.resolve(for: weather, now: now),
+            feelsLikeTempF: weather?.feelsLikeF
+        )
     }
 
     public var colorScheme: ColorScheme { isDark ? .dark : .light }
+
+    public var skyTop: Color {
+        guard let mood = feelsLikeMood else { return background }
+        switch mood {
+        case .sunnyWarm:
+            return (feelsLikeTempF ?? 74.0) >= 84.0 ? Color(hex: 0xF4BC3C) : Color(hex: 0xF6CB52)
+        case .partlySunny: return Color(hex: 0xF2D680)
+        case .cloudyGray: return Color(hex: 0xA6B1BE)
+        case .rainySlate: return Color(hex: 0x1C2C3E)
+        case .snowyFrost: return Color(hex: 0xC4DDF2)
+        case .stormyDusk: return Color(hex: 0x161A28)
+        case .nightClear: return Color(hex: 0x0E1628)
+        case .nightCloudy: return Color(hex: 0x232931)
+        }
+    }
+
+    public var skyMid: Color {
+        guard let mood = feelsLikeMood else { return background }
+        switch mood {
+        case .sunnyWarm:
+            return (feelsLikeTempF ?? 74.0) >= 84.0 ? Color(hex: 0xFAD974) : Color(hex: 0xFCE38A)
+        case .partlySunny: return Color(hex: 0xE5E3DA)
+        case .cloudyGray: return Color(hex: 0xBAC4CF)
+        case .rainySlate: return Color(hex: 0x283E54)
+        case .snowyFrost: return Color(hex: 0xDCEBF8)
+        case .stormyDusk: return Color(hex: 0x24233A)
+        case .nightClear: return Color(hex: 0x18253E)
+        case .nightCloudy: return Color(hex: 0x303843)
+        }
+    }
+
+    public var skyBottom: Color {
+        guard let mood = feelsLikeMood else { return background }
+        switch mood {
+        case .sunnyWarm: return Color(hex: 0xFFF2BE)
+        case .partlySunny: return Color(hex: 0xD1DAE4)
+        case .cloudyGray: return Color(hex: 0xCDD5DE)
+        case .rainySlate: return Color(hex: 0x192737)
+        case .snowyFrost: return Color(hex: 0xEEF6FC)
+        case .stormyDusk: return Color(hex: 0x192131)
+        case .nightClear: return Color(hex: 0x111B2E)
+        case .nightCloudy: return Color(hex: 0x20262E)
+        }
+    }
+
+    public var orbPrimary: Color {
+        guard let mood = feelsLikeMood else { return Color.clear }
+        switch mood {
+        case .sunnyWarm: return Color(hex: 0xFFAE00, alpha: 0.56)
+        case .partlySunny: return Color(hex: 0xFBBF24, alpha: 0.50)
+        case .cloudyGray: return Color(hex: 0x8A97A6, alpha: 0.58)
+        case .rainySlate: return Color(hex: 0x3B5A7A, alpha: 0.52)
+        case .snowyFrost: return Color(hex: 0x9AC2E6, alpha: 0.52)
+        case .stormyDusk: return Color(hex: 0x3E335E, alpha: 0.52)
+        case .nightClear: return Color(hex: 0x324D7A, alpha: 0.46)
+        case .nightCloudy: return Color(hex: 0x4B5666, alpha: 0.50)
+        }
+    }
+
+    public var orbSecondary: Color {
+        guard let mood = feelsLikeMood else { return Color.clear }
+        switch mood {
+        case .sunnyWarm: return Color(hex: 0xFFFBEB, alpha: 0.72)
+        case .partlySunny: return Color(hex: 0xAAB7C6, alpha: 0.55)
+        case .cloudyGray: return Color(hex: 0xDFE5EC, alpha: 0.66)
+        case .rainySlate: return Color(hex: 0x4B6D8E, alpha: 0.42)
+        case .snowyFrost: return Color(hex: 0xFFFFFF, alpha: 0.74)
+        case .stormyDusk: return Color(hex: 0x28384F, alpha: 0.48)
+        case .nightClear: return Color(hex: 0x1E3252, alpha: 0.44)
+        case .nightCloudy: return Color(hex: 0x3B4553, alpha: 0.46)
+        }
+    }
+
+    public var orbTertiary: Color {
+        guard let mood = feelsLikeMood else { return Color.clear }
+        switch mood {
+        case .sunnyWarm: return Color(hex: 0xF59E0B, alpha: 0.36)
+        case .partlySunny: return Color(hex: 0xF8FAFC, alpha: 0.68)
+        case .cloudyGray: return Color(hex: 0x97A4B3, alpha: 0.52)
+        case .rainySlate: return Color(hex: 0x121D2A, alpha: 0.58)
+        case .snowyFrost: return Color(hex: 0xB4D3EE, alpha: 0.50)
+        case .stormyDusk: return Color(hex: 0xD97706, alpha: 0.18)
+        case .nightClear: return Color(hex: 0x475569, alpha: 0.30)
+        case .nightCloudy: return Color(hex: 0x181D24, alpha: 0.50)
+        }
+    }
+
     public var background: Color {
+        if let mood = feelsLikeMood {
+            switch mood {
+            case .sunnyWarm: return skyMid
+            case .partlySunny: return Color(hex: 0xE2E1DA)
+            case .cloudyGray: return Color(hex: 0xBAC4CF)
+            case .rainySlate: return Color(hex: 0x233649)
+            case .snowyFrost: return Color(hex: 0xD8E9F7)
+            case .stormyDusk: return Color(hex: 0x1D2032)
+            case .nightClear: return Color(hex: 0x141F35)
+            case .nightCloudy: return Color(hex: 0x29303A)
+            }
+        }
         if isBlack { return Color.black }
         return isDark ? Color(hex: 0x101216) : Color(hex: 0xF6F1E8)
     }
+
     public var surface: Color {
+        if let mood = feelsLikeMood {
+            switch mood {
+            case .sunnyWarm: return Color(hex: 0xFFFDF4, alpha: 0.78)
+            case .partlySunny: return Color(hex: 0xFCFBF8, alpha: 0.78)
+            case .cloudyGray: return Color(hex: 0xF1F4F8, alpha: 0.76)
+            case .rainySlate: return Color(hex: 0x111D2A, alpha: 0.74)
+            case .snowyFrost: return Color(hex: 0xF7FBFF, alpha: 0.78)
+            case .stormyDusk: return Color(hex: 0x131724, alpha: 0.76)
+            case .nightClear: return Color(hex: 0x0F1728, alpha: 0.75)
+            case .nightCloudy: return Color(hex: 0x171C23, alpha: 0.75)
+            }
+        }
         if isBlack { return Color.black }
         return isDark ? Color(hex: 0x191C23) : Color(hex: 0xFFFDF9)
     }
+
+    public var modalSurface: Color {
+        if let mood = feelsLikeMood {
+            switch mood {
+            case .sunnyWarm: return Color(hex: 0xFFFDF4, alpha: 0.96)
+            case .partlySunny: return Color(hex: 0xFCFBF8, alpha: 0.96)
+            case .cloudyGray: return Color(hex: 0xF1F4F8, alpha: 0.96)
+            case .rainySlate: return Color(hex: 0x111D2A, alpha: 0.96)
+            case .snowyFrost: return Color(hex: 0xF7FBFF, alpha: 0.96)
+            case .stormyDusk: return Color(hex: 0x131724, alpha: 0.96)
+            case .nightClear: return Color(hex: 0x0F1728, alpha: 0.96)
+            case .nightCloudy: return Color(hex: 0x171C23, alpha: 0.96)
+            }
+        }
+        return surface
+    }
+
     public var surfaceVariant: Color {
+        if let mood = feelsLikeMood {
+            switch mood {
+            case .sunnyWarm: return Color(hex: 0xF5E5B3, alpha: 0.80)
+            case .partlySunny: return Color(hex: 0xE3E7ED, alpha: 0.82)
+            case .cloudyGray: return Color(hex: 0xD6DDE6, alpha: 0.82)
+            case .rainySlate: return Color(hex: 0x1B2D41, alpha: 0.78)
+            case .snowyFrost: return Color(hex: 0xDCEAF7, alpha: 0.82)
+            case .stormyDusk: return Color(hex: 0x1F2538, alpha: 0.80)
+            case .nightClear: return Color(hex: 0x1A2740, alpha: 0.78)
+            case .nightCloudy: return Color(hex: 0x232A34, alpha: 0.78)
+            }
+        }
         if isBlack { return Color(hex: 0x0E121A) }
         return isDark ? Color(hex: 0x222631) : Color(hex: 0xECE5D9)
     }
+
     public var border: Color {
+        if let mood = feelsLikeMood {
+            switch mood {
+            case .sunnyWarm: return Color(hex: 0xD2B870)
+            case .partlySunny: return Color(hex: 0xB5C0CD)
+            case .cloudyGray: return Color(hex: 0x9CA8B7)
+            case .rainySlate: return Color(hex: 0x3D5673)
+            case .snowyFrost: return Color(hex: 0xA2C0DC)
+            case .stormyDusk: return Color(hex: 0x434C6B)
+            case .nightClear: return Color(hex: 0x35496B)
+            case .nightCloudy: return Color(hex: 0x434E5E)
+            }
+        }
         if isBlack { return Color(hex: 0x384152) }
         return isDark ? Color(hex: 0x2E3342) : Color(hex: 0xDCD4C6)
     }
-    public var textPrimary: Color { isDark ? Color(hex: 0xF1F3F8) : Color(hex: 0x1E1A16) }
-    public var textSecondary: Color { isDark ? Color(hex: 0x9EA3B2) : Color(hex: 0x6B6358) }
-    public var sectionHeader: Color { isDark ? Color(hex: 0x94A3B8) : Color(hex: 0x736B5E) }
-    public var accent: Color { isDark ? Color(hex: 0x60A5FA) : Color(hex: 0x2E6BD9) }
+
+    public var textPrimary: Color {
+        if let mood = feelsLikeMood {
+            switch mood {
+            case .sunnyWarm: return Color(hex: 0x1E170B)
+            case .partlySunny: return Color(hex: 0x151C24)
+            case .cloudyGray: return Color(hex: 0x111822)
+            case .rainySlate: return Color(hex: 0xF3F7FC)
+            case .snowyFrost: return Color(hex: 0x0F1D2E)
+            case .stormyDusk: return Color(hex: 0xF5F7FC)
+            case .nightClear: return Color(hex: 0xF1F5F9)
+            case .nightCloudy: return Color(hex: 0xF3F6FA)
+            }
+        }
+        return isDark ? Color(hex: 0xF1F3F8) : Color(hex: 0x1E1A16)
+    }
+
+    public var textSecondary: Color {
+        if let mood = feelsLikeMood {
+            switch mood {
+            case .sunnyWarm: return Color(hex: 0x4E3D20)
+            case .partlySunny: return Color(hex: 0x3A4656)
+            case .cloudyGray: return Color(hex: 0x2D3846)
+            case .rainySlate: return Color(hex: 0xBBD0E4)
+            case .snowyFrost: return Color(hex: 0x334B63)
+            case .stormyDusk: return Color(hex: 0xBDC5DC)
+            case .nightClear: return Color(hex: 0xB6C5DA)
+            case .nightCloudy: return Color(hex: 0xBCC5D1)
+            }
+        }
+        return isDark ? Color(hex: 0x9EA3B2) : Color(hex: 0x6B6358)
+    }
+
+    public var sectionHeader: Color {
+        if feelsLikeMood != nil { return textSecondary }
+        return isDark ? Color(hex: 0x94A3B8) : Color(hex: 0x736B5E)
+    }
+
+    public var accent: Color {
+        if let mood = feelsLikeMood {
+            switch mood {
+            case .sunnyWarm, .partlySunny, .cloudyGray, .snowyFrost:
+                return Color(hex: 0x1D4ED8)
+            case .rainySlate, .nightClear:
+                return Color(hex: 0x7DD3FC)
+            case .stormyDusk, .nightCloudy:
+                return Color(hex: 0x93C5FD)
+            }
+        }
+        return isDark ? Color(hex: 0x60A5FA) : Color(hex: 0x2E6BD9)
+    }
+
     public var tabSelectedBg: Color { Color(hex: 0x2563EB) }
-    public var solar: Color { isDark ? Color(hex: 0xFBBF24) : Color(hex: 0xD97706) }
+    public var solar: Color { isDark ? Color(hex: 0xFBBF24) : Color(hex: 0xB45309) }
     public var cloud: Color { isDark ? Color(hex: 0xCBD5E1) : Color(hex: 0x64748B) }
-    public var snow: Color { isDark ? Color(hex: 0xE0F2FE) : Color(hex: 0x0284C7) }
-    public var battery: Color { isDark ? Color(hex: 0x10B981) : Color(hex: 0x059669) }
-    public var house: Color { isDark ? Color(hex: 0x38BDF8) : Color(hex: 0x0284C7) }
+    public var snow: Color { isDark ? Color(hex: 0xE0F2FE) : Color(hex: 0x0369A1) }
+    public var battery: Color { isDark ? Color(hex: 0x10B981) : Color(hex: 0x047857) }
+    public var house: Color { isDark ? Color(hex: 0x38BDF8) : Color(hex: 0x0369A1) }
     public var grid: Color { isDark ? Color(hex: 0xC084FC) : Color(hex: 0x7E22CE) }
-    public var ev: Color { isDark ? Color(hex: 0x2DD4BF) : Color(hex: 0x0D9488) }
+    public var ev: Color { isDark ? Color(hex: 0x2DD4BF) : Color(hex: 0x0F766E) }
     public var danger: Color { Color(hex: 0xEF4444) }
     public var pillBg: Color {
+        if feelsLikeMood != nil { return modalSurface.opacity(0.86) }
         if isBlack { return Color(hex: 0x181D27) }
         return isDark ? Color(hex: 0x2B3242) : Color(hex: 0xE7DFD1)
     }
     public var pillBorder: Color {
+        if feelsLikeMood != nil { return border }
         if isBlack { return Color(hex: 0x3B4559) }
         return isDark ? Color(hex: 0x475569) : Color(hex: 0xC5B9A5)
     }
     public var cardBorderWidth: CGFloat { isBlack ? 1.25 : 1.0 }
+}
+
+private struct FeelsLikeBlurredBackdropView: View {
+    let palette: HallstatPalette
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [palette.skyTop, palette.skyMid, palette.skyBottom],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+                guard w > 10, h > 10 else { return }
+                let maxDim = max(w, h)
+
+                let blobs: [(CGPoint, CGFloat, Color)] = [
+                    (CGPoint(x: w * 0.80, y: h * 0.16), maxDim * 0.56, palette.orbPrimary),
+                    (CGPoint(x: w * 0.18, y: h * 0.24), maxDim * 0.62, palette.orbTertiary),
+                    (CGPoint(x: w * 0.50, y: h * 0.62), maxDim * 0.68, palette.orbSecondary),
+                    (CGPoint(x: w * 0.15, y: h * 0.86), maxDim * 0.50, palette.orbPrimary.opacity(0.65))
+                ]
+
+                for (center, radius, color) in blobs {
+                    let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+                    ctx.fill(
+                        Path(ellipseIn: rect),
+                        with: .radialGradient(
+                            Gradient(colors: [color, color.opacity(0)]),
+                            center: center,
+                            startRadius: 2,
+                            endRadius: radius
+                        )
+                    )
+                }
+            }
+            .blur(radius: 52)
+        }
+        .clipped()
+    }
 }
 
 public extension Color {
@@ -203,6 +468,8 @@ public struct HallstatRootView: View {
             return HallstatPalette(isDark: true, isBlack: true)
         case .light:
             return HallstatPalette(isDark: false, isBlack: false)
+        case .feelsLike:
+            return HallstatPalette.feelsLike(for: viewModel.activeWeather)
         case .system:
             return HallstatPalette(isDark: systemScheme == .dark, isBlack: false)
         }
@@ -251,8 +518,9 @@ public struct HallstatRootView: View {
         switch viewModel.themeMode {
         case .dark: viewModel.themeMode = .black
         case .black: viewModel.themeMode = .light
-        case .light: viewModel.themeMode = .dark
-        case .system: viewModel.themeMode = .black
+        case .light: viewModel.themeMode = .feelsLike
+        case .feelsLike: viewModel.themeMode = .dark
+        case .system: viewModel.themeMode = .feelsLike
         }
         viewModel.persistDisplayPrefs()
         viewModel.refreshActiveMapIfNeeded(force: false, systemIsDark: systemScheme == .dark)
@@ -262,8 +530,9 @@ public struct HallstatRootView: View {
         switch viewModel.themeMode {
         case .dark: return "moon.stars.fill"
         case .black: return "sun.max.fill"
-        case .light: return "moon.fill"
-        case .system: return palette.isDark ? "moon.stars.fill" : "moon.fill"
+        case .light: return "cloud.sun.fill"
+        case .feelsLike: return "moon.fill"
+        case .system: return palette.isDark ? "moon.stars.fill" : "cloud.sun.fill"
         }
     }
 
@@ -271,14 +540,23 @@ public struct HallstatRootView: View {
         switch viewModel.themeMode {
         case .dark: return "Black Theme (OLED)"
         case .black: return "Light Theme"
-        case .light: return "Dark Theme"
-        case .system: return "Black Theme (OLED)"
+        case .light: return "Feels Like Theme"
+        case .feelsLike: return "Dark Theme"
+        case .system: return "Feels Like Theme"
         }
     }
 
     public var body: some View {
         ZStack {
-            palette.background.ignoresSafeArea()
+            Group {
+                if palette.feelsLikeMood != nil {
+                    FeelsLikeBlurredBackdropView(palette: palette)
+                } else {
+                    palette.background
+                }
+            }
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.55), value: palette.feelsLikeMood)
 
             GeometryReader { geo in
                 let isPortrait = viewModel.isPortraitOverride || geo.size.height > geo.size.width
@@ -609,7 +887,7 @@ public struct HallstatRootView: View {
         .padding(12)
         .frame(width: 218)
         .frame(maxHeight: maxHeight)
-        .background(RoundedRectangle(cornerRadius: 14).fill(palette.surface))
+        .background(RoundedRectangle(cornerRadius: 14).fill(palette.modalSurface))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(palette.border, lineWidth: palette.cardBorderWidth))
     }
 
@@ -791,7 +1069,7 @@ public struct HallstatRootView: View {
                         bottomTrailingRadius: 16,
                         topTrailingRadius: 16
                     )
-                    .fill(palette.surface)
+                    .fill(palette.modalSurface)
                 )
                 .overlay(
                     UnevenRoundedRectangle(
@@ -814,7 +1092,7 @@ public struct HallstatRootView: View {
 
     private func sectionHeaderTitle(_ text: String) -> some View {
         Text(text)
-            .font(uiFont(fs(8.5, pad: 9.5, maxScale: 1.25), weight: .semibold))
+            .font(uiFont(fs(8.5, pad: 9.5, maxScale: 1.25), weight: .bold))
             .tracking(0.6)
             .foregroundColor(palette.sectionHeader)
             .lineLimit(1)
@@ -1007,7 +1285,7 @@ public struct HallstatRootView: View {
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.72)
                                         if let aqi = w.airQuality {
-                                            let aqiCol = Color(hex: aqi.severity.darkHex)
+                                            let aqiCol = Color(hex: palette.isDark ? aqi.severity.darkHex : aqi.severity.lightHex)
                                             Text("AQI \(aqi.usAqi)")
                                                 .font(uiFont(fs(8, pad: 10.5), weight: .heavy, tabular: true))
                                                 .foregroundColor(aqiCol)
@@ -2664,8 +2942,12 @@ private struct HallstatInteractiveWeatherMapCard: View {
         return max(0, frames.count - 1)
     }
 
+    private var isPanned: Bool {
+        abs(localLat - anchorLat) > 0.04 || abs(localLon - anchorLon) > 0.04
+    }
+
     private var isPannedOrZoomed: Bool {
-        abs(localLat - anchorLat) > 0.04 || abs(localLon - anchorLon) > 0.04 || abs(localZoom - HallstatDefaults.defaultMapZoom) > 0.15
+        isPanned || abs(localZoom - HallstatDefaults.defaultMapZoom) > 0.15
     }
 
     var body: some View {
@@ -3046,11 +3328,14 @@ private struct HallstatInteractiveWeatherMapCard: View {
                                 .padding(.trailing, 2)
                         }
                         if isPannedOrZoomed {
+                            let keepZoom = viewModel.leaveMapZoomedIn && isPanned
                             mapZoomButton(systemIcon: "location.fill") {
                                 localLat = anchorLat
                                 localLon = anchorLon
-                                localZoom = HallstatDefaults.defaultMapZoom
-                                viewModel.resetMapViewport(systemIsDark: systemIsDark)
+                                if !keepZoom {
+                                    localZoom = HallstatDefaults.defaultMapZoom
+                                }
+                                viewModel.resetMapViewport(resetZoom: !keepZoom, systemIsDark: systemIsDark)
                             }
                         }
                         mapZoomButton(systemIcon: "minus") {
@@ -3145,7 +3430,14 @@ private struct HallstatInteractiveWeatherMapCard: View {
         .onChange(of: viewModel.selectedLocationId) { _, _ in
             localLat = anchorLat
             localLon = anchorLon
-            localZoom = HallstatDefaults.defaultMapZoom
+            localZoom = viewModel.leaveMapZoomedIn ? min(10.0, max(4.0, viewModel.mapZoom)) : HallstatDefaults.defaultMapZoom
+        }
+        .onChange(of: viewModel.mapZoom) { _, newZoom in
+            if viewModel.mapCenterLat == nil && viewModel.mapCenterLon == nil {
+                localLat = anchorLat
+                localLon = anchorLon
+                localZoom = min(10.0, max(4.0, newZoom))
+            }
         }
         .onChange(of: playableFrames.count) { _, newCount in
             if !isLoopPlaying {

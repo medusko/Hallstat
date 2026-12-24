@@ -35,6 +35,8 @@
     showMapClouds: true,
     showMapWind: false,
     showRadarLoop: true,
+    leaveMapZoomedIn: true,
+    savedMapZoom: DEFAULT_MAP_ZOOM,
     metrics: {
       sunrise: true,
       feels: true,
@@ -68,13 +70,13 @@
     return [cur, ...customs.slice(0, MAX_LOCATIONS - 1)];
   }
 
-  function aqiMeta(v) {
-    if (v <= 50) return { label: "Good", color: "#10B981" };
-    if (v <= 100) return { label: "Moderate", color: "#F59E0B" };
-    if (v <= 150) return { label: "Unhealthy for Sensitive", color: "#F97316" };
-    if (v <= 200) return { label: "Unhealthy", color: "#EF4444" };
-    if (v <= 300) return { label: "Very Unhealthy", color: "#E11D48" };
-    return { label: "Hazardous", color: "#9F1239" };
+  function aqiMeta(v, isLight = false) {
+    if (v <= 50) return { label: "Good", color: isLight ? "#047857" : "#10B981" };
+    if (v <= 100) return { label: "Moderate", color: isLight ? "#B45309" : "#F59E0B" };
+    if (v <= 150) return { label: "Unhealthy for Sensitive", color: isLight ? "#C2410C" : "#F97316" };
+    if (v <= 200) return { label: "Unhealthy", color: isLight ? "#B91C1C" : "#EF4444" };
+    if (v <= 300) return { label: "Very Unhealthy", color: isLight ? "#9F1239" : "#E11D48" };
+    return { label: "Hazardous", color: "#7F1D1D" };
   }
 
   function escapeHtml(raw) {
@@ -211,6 +213,7 @@
   let activeRadarFrameIdx = 0;
   let mapViewport = { locationId: "", lat: null, lon: null, zoom: DEFAULT_MAP_ZOOM };
   let mapViewportDebounce = 0;
+  let mapZoomIdleTimer = 0;
   let cachedGeocode = { key: "", name: "", region: "", ts: 0 };
   const GEOCODE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
@@ -247,6 +250,8 @@
         showMapClouds: parsed.showMapClouds !== false,
         showMapWind: parsed.showMapWind === true,
         showRadarLoop: parsed.showRadarLoop !== false,
+        leaveMapZoomedIn: parsed.leaveMapZoomedIn !== false,
+        savedMapZoom: Math.max(4, Math.min(10, Number(parsed.savedMapZoom) || DEFAULT_MAP_ZOOM)),
         fontScalePercent: snapFontScale(parsed.fontScalePercent || 100),
         fontFamily: normalizeFontFamily(parsed.fontFamily),
         metrics: {
@@ -291,6 +296,9 @@
     pwStats: null,
     wcStats: { isReachable: false, vehicleConnected: false, isCharging: false, powerKw: 0, statusLabel: "Checking...", gridVoltageV: null, gridHz: null }
   };
+  mapViewport.zoom = state.settings.leaveMapZoomedIn !== false
+    ? Math.max(4, Math.min(10, Number(state.settings.savedMapZoom) || DEFAULT_MAP_ZOOM))
+    : DEFAULT_MAP_ZOOM;
 
   const SVG = {
     sun: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="var(--solar)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5" fill="var(--solar)"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
@@ -304,6 +312,7 @@
     moon: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>`,
     oledBlack: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="8"/></svg>`,
     themeSun: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
+    themeFeels: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2M4.9 4.9l1.4 1.4M2 12h2M19.1 4.9l-1.4 1.4"/><path d="M15.8 9.2a4 4 0 0 0-7.5 1.3"/><path d="M8 19h9a3.5 3.5 0 0 0 .5-6.95A4.8 4.8 0 0 0 8.5 13 3 3 0 0 0 8 19z"/></svg>`,
     grip: `<svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><circle cx="5" cy="4" r="1.3"/><circle cx="11" cy="4" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="12" r="1.3"/><circle cx="11" cy="12" r="1.3"/></svg>`,
     bolt: `<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>`,
     home: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>`,
@@ -395,10 +404,10 @@
   }
 
   function pollenLevelMeta(idx, isLight) {
-    if (idx <= 1) return { label: "Low", short: "Low", color: isLight ? "#059669" : "#10B981" };
-    if (idx === 2) return { label: "Moderate", short: "Mod", color: isLight ? "#D97706" : "#F59E0B" };
-    if (idx === 3) return { label: "High", short: "High", color: isLight ? "#EA580C" : "#F97316" };
-    return { label: "Very High", short: "V.High", color: isLight ? "#DC2626" : "#EF4444" };
+    if (idx <= 1) return { label: "Low", short: "Low", color: isLight ? "#047857" : "#10B981" };
+    if (idx === 2) return { label: "Moderate", short: "Mod", color: isLight ? "#B45309" : "#F59E0B" };
+    if (idx === 3) return { label: "High", short: "High", color: isLight ? "#C2410C" : "#F97316" };
+    return { label: "Very High", short: "V.High", color: isLight ? "#B91C1C" : "#EF4444" };
   }
 
   function computePollenSnapshot(aqiCur, latitude, tempF, humidity, windMph, precipMm, weatherCode) {
@@ -1585,8 +1594,15 @@
       openHazardsModal();
       return;
     }
+    if (mapZoomIdleTimer) { clearTimeout(mapZoomIdleTimer); mapZoomIdleTimer = 0; }
     state.selectedId = locId;
-    mapViewport = { locationId: locId, lat: null, lon: null, zoom: DEFAULT_MAP_ZOOM };
+    const keepZoom = state.settings.leaveMapZoomedIn !== false;
+    mapViewport = {
+      locationId: locId,
+      lat: null,
+      lon: null,
+      zoom: keepZoom ? Math.max(4, Math.min(10, Number(mapViewport.zoom) || DEFAULT_MAP_ZOOM)) : DEFAULT_MAP_ZOOM
+    };
     renderLocations();
     renderCenterWeather();
     if (locId === "current") {
@@ -1602,6 +1618,13 @@
     if (ms <= 0 || state.selectedId === "current") return;
     state.idleTimer = setTimeout(() => {
       state.selectedId = "current";
+      const keepZoom = state.settings.leaveMapZoomedIn !== false;
+      mapViewport = {
+        locationId: "current",
+        lat: null,
+        lon: null,
+        zoom: keepZoom ? Math.max(4, Math.min(10, Number(mapViewport.zoom) || DEFAULT_MAP_ZOOM)) : DEFAULT_MAP_ZOOM
+      };
       renderLocations();
       renderCenterWeather();
     }, ms);
@@ -1626,16 +1649,67 @@
     ? window.matchMedia("(prefers-color-scheme: dark)")
     : null;
 
+  function activeWeatherSnapshot() {
+    const slot = state.settings.locations.find((l) => l.id === state.selectedId) || state.settings.locations[0];
+    return slot ? (state.weatherById[slot.id] || state.weatherById.current || null) : null;
+  }
+
+  function resolveFeelsLikeMood(w, now = new Date()) {
+    if (!w) return { mood: "cloudy-gray", isDark: false, isHot: false };
+    const isDaytime = (w.sunriseIso && w.sunsetIso) ? computeDaylightProgress(w, now).isDaytime : true;
+    const code = Number(w.weatherCode) || 0;
+    const cloud = Number(w.cloudCoverPercent) || 0;
+    const isHot = Number(w.feelsLikeF ?? 74) >= 84;
+    if (code >= 95 && code <= 99) return { mood: "stormy-dusk", isDark: true, isHot: false };
+    if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return { mood: "snowy-frost", isDark: false, isHot: false };
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return { mood: "rainy-slate", isDark: true, isHot: false };
+    if (!isDaytime) {
+      return (code === 3 || code === 45 || code === 48 || cloud >= 65)
+        ? { mood: "night-cloudy", isDark: true, isHot: false }
+        : { mood: "night-clear", isDark: true, isHot: false };
+    }
+    if (code === 3 || code === 45 || code === 48) return { mood: "cloudy-gray", isDark: false, isHot: false };
+    if (code === 2) {
+      if (cloud >= 62) return { mood: "cloudy-gray", isDark: false, isHot: false };
+      if (cloud <= 28) return { mood: "sunny-warm", isDark: false, isHot };
+      return { mood: "partly-sunny", isDark: false, isHot: false };
+    }
+    return { mood: "sunny-warm", isDark: false, isHot };
+  }
+
   function effectiveTheme(mode) {
     if (mode === "system") {
       return (systemDarkQuery && !systemDarkQuery.matches) ? "light" : "dark";
     }
-    return (mode === "black" || mode === "light" || mode === "dark") ? mode : "dark";
+    return (mode === "black" || mode === "light" || mode === "feels-like" || mode === "dark") ? mode : "dark";
+  }
+
+  function isEffectiveDarkAppearance() {
+    const eff = effectiveTheme(state.settings.theme);
+    if (eff === "feels-like") {
+      return resolveFeelsLikeMood(activeWeatherSnapshot()).isDark;
+    }
+    return eff !== "light";
+  }
+
+  function syncFeelsLikeThemeDom(w = activeWeatherSnapshot()) {
+    const eff = effectiveTheme(state.settings.theme);
+    if (eff === "feels-like") {
+      const info = resolveFeelsLikeMood(w);
+      document.documentElement.setAttribute("data-feels-mood", info.mood);
+      document.documentElement.setAttribute("data-feels-dark", String(info.isDark));
+      document.documentElement.setAttribute("data-feels-hot", String(info.isHot));
+    } else {
+      document.documentElement.removeAttribute("data-feels-mood");
+      document.documentElement.removeAttribute("data-feels-dark");
+      document.documentElement.removeAttribute("data-feels-hot");
+    }
   }
 
   function applyDisplayState() {
     const effTheme = effectiveTheme(state.settings.theme);
     document.documentElement.setAttribute("data-theme", effTheme);
+    syncFeelsLikeThemeDom();
     document.documentElement.setAttribute("data-layout", state.settings.layout);
     document.documentElement.setAttribute("data-fullscreen", String(Boolean(state.settings.fullScreen)));
     document.documentElement.setAttribute("data-font", normalizeFontFamily(state.settings.fontFamily));
@@ -1643,12 +1717,12 @@
     document.documentElement.style.setProperty("--fs", String(scale));
     document.getElementById("btnTheme").innerHTML = effTheme === "dark"
       ? SVG.oledBlack
-      : (effTheme === "black" ? SVG.themeSun : SVG.moon);
+      : (effTheme === "black" ? SVG.themeSun : (effTheme === "light" ? SVG.themeFeels : SVG.moon));
     const drwThemeEl = document.getElementById("drwTheme");
     if (drwThemeEl) {
       drwThemeEl.textContent = effTheme === "dark"
         ? "Black Theme (OLED)"
-        : (effTheme === "black" ? "Light Theme" : "Dark Theme");
+        : (effTheme === "black" ? "Light Theme" : (effTheme === "light" ? "Feels Like Theme" : "Dark Theme"));
     }
     document.getElementById("btnUnit").textContent = `°${state.settings.unit}`;
     document.getElementById("drawerTrigger").classList.toggle("hidden", !state.settings.fullScreen);
@@ -1740,6 +1814,8 @@
     const w = state.weatherById[slot.id] || state.weatherById.current;
     document.getElementById("heroCity").textContent = slot.name;
     if (!w) return;
+    syncFeelsLikeThemeDom(w);
+    const isLightTheme = !isEffectiveDarkAppearance();
 
     const hazBadge = document.getElementById("heroHazardBadge");
     if (w.hazards && w.hazards.length > 0) {
@@ -1756,7 +1832,7 @@
     document.getElementById("heroSubtitle").textContent = `${locSub} | H:${fmtTemp(w.highF)} L:${fmtTemp(w.lowF)}`;
     const aqiBadge = document.getElementById("heroAqiBadge");
     if (w.airQuality) {
-      const meta = aqiMeta(w.airQuality.usAqi);
+      const meta = aqiMeta(w.airQuality.usAqi, isLightTheme);
       aqiBadge.classList.remove("hidden");
       aqiBadge.textContent = `AQI ${w.airQuality.usAqi}`;
       aqiBadge.style.color = meta.color;
@@ -1766,7 +1842,6 @@
       aqiBadge.classList.add("hidden");
     }
     const pollenBadge = document.getElementById("heroPollenBadge");
-    const isLightTheme = effectiveTheme(state.settings.theme) === "light";
     if (pollenBadge) {
       if (state.settings.metrics.pollen !== false && w.pollen) {
         const pMeta = pollenLevelMeta(w.pollen.levelIdx, isLightTheme);
@@ -1863,7 +1938,13 @@
 
     if (raining) {
       if (mapViewport.locationId !== slot.id) {
-        mapViewport = { locationId: slot.id, lat: null, lon: null, zoom: DEFAULT_MAP_ZOOM };
+        const keepZoom = state.settings.leaveMapZoomedIn !== false;
+        mapViewport = {
+          locationId: slot.id,
+          lat: null,
+          lon: null,
+          zoom: keepZoom ? Math.max(4, Math.min(10, Number(mapViewport.zoom) || Number(state.settings.savedMapZoom) || DEFAULT_MAP_ZOOM)) : DEFAULT_MAP_ZOOM
+        };
       }
       renderPrecipitationTimeline(w);
       lastRenderedMapArgs = { slot, w };
@@ -2296,7 +2377,7 @@
       }
       if (ts - lastDrawMs >= 44) {
         lastDrawMs = ts;
-        const isDarkStyle = effectiveTheme(state.settings.theme) !== "light";
+        const isDarkStyle = isEffectiveDarkAppearance();
         const windPhase = ((ts / 1000) % 2.3) / 2.3;
         drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isDarkStyle, windPhase);
       }
@@ -2393,7 +2474,7 @@
           stopRadarLoopTimer();
           updateRadarHeaderAndLoopUi(lastResolvedMapState);
           if (lastRenderedMapArgs) {
-            drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, effectiveTheme(state.settings.theme) !== "light", ((performance.now() / 1000) % 2.3) / 2.3);
+            drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isEffectiveDarkAppearance(), ((performance.now() / 1000) % 2.3) / 2.3);
           }
         });
       });
@@ -2413,7 +2494,7 @@
       activeRadarFrameIdx = (activeRadarFrameIdx + 1) % curFrames.length;
       updateRadarHeaderAndLoopUi(lastResolvedMapState);
       if (lastRenderedMapArgs) {
-        drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, effectiveTheme(state.settings.theme) !== "light", ((performance.now() / 1000) % 2.3) / 2.3);
+        drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isEffectiveDarkAppearance(), ((performance.now() / 1000) % 2.3) / 2.3);
       }
       syncRadarLoopTimer();
     }, isLast ? 1250 : 620);
@@ -2437,9 +2518,30 @@
 
   function scheduleMapViewportFetch() {
     resetIdleTimer();
+    const clampedZ = Math.max(4, Math.min(10, Number(mapViewport.zoom) || DEFAULT_MAP_ZOOM));
+    mapViewport.zoom = clampedZ;
+    if (state.settings.leaveMapZoomedIn !== false) {
+      if (Math.abs((state.settings.savedMapZoom || DEFAULT_MAP_ZOOM) - clampedZ) > 0.005) {
+        state.settings.savedMapZoom = clampedZ;
+        saveSettings();
+      }
+    } else {
+      if (mapZoomIdleTimer) clearTimeout(mapZoomIdleTimer);
+      const timeoutMs = Math.max(60, Number(state.settings.idleReturnSeconds) || 60) * 1000;
+      mapZoomIdleTimer = setTimeout(() => {
+        if (state.settings.leaveMapZoomedIn === false) {
+          const slot = lastRenderedMapArgs ? lastRenderedMapArgs.slot : null;
+          mapViewport = { locationId: slot ? slot.id : "", lat: null, lon: null, zoom: DEFAULT_MAP_ZOOM };
+          updateMapViewportBadges();
+          if (lastRenderedMapArgs) {
+            refreshAndDrawPrecipitationMap(lastRenderedMapArgs.slot, lastRenderedMapArgs.w, false);
+          }
+        }
+      }, timeoutMs);
+    }
     updateMapViewportBadges();
     if (lastRenderedMapArgs) {
-      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, effectiveTheme(state.settings.theme) !== "light", ((performance.now() / 1000) % 2.3) / 2.3);
+      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isEffectiveDarkAppearance(), ((performance.now() / 1000) % 2.3) / 2.3);
     }
     if (mapViewportDebounce) clearTimeout(mapViewportDebounce);
     mapViewportDebounce = setTimeout(() => {
@@ -2451,7 +2553,7 @@
 
   async function refreshAndDrawPrecipitationMap(slot, w, force) {
     const token = ++activeMapRenderToken;
-    const isDarkStyle = effectiveTheme(state.settings.theme) !== "light";
+    const isDarkStyle = isEffectiveDarkAppearance();
     updateMapViewportBadges();
     syncMapOverlayControlsUi(w);
 
@@ -2784,7 +2886,7 @@
     const gridExporting = !s.error && s.gridKw < -0.05;
     const evCharging = Boolean(showWallCharger && wc && wc.isCharging);
     const evPlugged = Boolean(showWallCharger && wc && wc.vehicleConnected);
-    const isLight = effectiveTheme(state.settings.theme) === "light";
+    const isLight = !isEffectiveDarkAppearance();
     const houseFill = isLight ? "#E6DFD2" : "#1A2130";
     const roofIdle = isLight ? "#D7CEBE" : "#242D40";
     const pwBody = isLight ? "#FFFFFF" : "#263042";
@@ -2957,14 +3059,15 @@
     document.getElementById("hazardsSubtitle").textContent = slot.isCurrent ? "Current Location alerts and air quality" : `${slot.region} alerts and air quality`;
     const body = document.getElementById("hazardsBody");
     const parts = [];
+    const isLightModal = !isEffectiveDarkAppearance();
     if (w && w.airQuality) {
       const a = w.airQuality;
-      const meta = aqiMeta(a.usAqi);
+      const meta = aqiMeta(a.usAqi, isLightModal);
       parts.push(`<div class="hazard-aqi-card" style="border-color:${meta.color}88;background:${meta.color}1A;"><div class="hazard-aqi-meta"><span class="hazard-aqi-label">AIR QUALITY</span><span class="hazard-aqi-cat">${escapeHtml(meta.label)}</span><span class="hazard-aqi-pm">PM2.5: ${escapeHtml(a.pm25.toFixed(1))} ug/m3 | PM10: ${escapeHtml(a.pm10.toFixed(1))} ug/m3</span></div><span class="hazard-aqi-val" style="color:${meta.color}">AQI ${escapeHtml(a.usAqi)}</span></div>`);
     }
     if (w && w.pollen) {
       const p = w.pollen;
-      const pMeta = pollenLevelMeta(p.levelIdx, effectiveTheme(state.settings.theme) === "light");
+      const pMeta = pollenLevelMeta(p.levelIdx, isLightModal);
       const grainsNote = (p.isMeasured && p.peakGrains != null) ? ` (${Math.round(p.peakGrains)} grains/m3)` : "";
       const summary = `Tree: ${pollenIndexLabel(p.treeIndex)} | Grass: ${pollenIndexLabel(p.grassIndex)} | Weed: ${pollenIndexLabel(p.weedIndex)}${grainsNote}`;
       parts.push(`<div class="hazard-aqi-card" style="border-color:${pMeta.color}88;background:${pMeta.color}1A;"><div class="hazard-aqi-meta"><span class="hazard-aqi-label">${p.isMeasured ? "POLLEN &amp; ALLERGENS (CAMS)" : "POLLEN &amp; ALLERGENS (SEASONAL EST.)"}</span><span class="hazard-aqi-cat">${escapeHtml(pMeta.label)} (Primary: ${escapeHtml(p.dominantType)})</span><span class="hazard-aqi-pm">${escapeHtml(summary)}</span></div><span class="hazard-aqi-val" style="color:${pMeta.color};font-size:18px;">Pollen ${escapeHtml(pMeta.short)}</span></div>`);
@@ -3104,6 +3207,7 @@
     document.getElementById("chkPollen").checked = state.settings.metrics.pollen !== false;
     document.getElementById("chkSolarOutlook").checked = state.settings.metrics.solarOutlook !== false;
     document.getElementById("chkSunMoon").checked = state.settings.metrics.sunMoon !== false;
+    document.getElementById("chkLeaveMapZoomed").checked = state.settings.leaveMapZoomedIn !== false;
     document.getElementById("chkMapClouds").checked = state.settings.showMapClouds !== false;
     document.getElementById("chkMapWind").checked = state.settings.showMapWind === true;
     document.getElementById("chkRadarLoop").checked = state.settings.showRadarLoop !== false;
@@ -3229,9 +3333,10 @@
     const cur = effectiveTheme(state.settings.theme);
     state.settings.theme = cur === "dark"
       ? "black"
-      : (cur === "black" ? "light" : "dark");
+      : (cur === "black" ? "light" : (cur === "light" ? "feels-like" : "dark"));
     saveSettings();
     applyDisplayState();
+    renderCenterWeather();
     if (state.pwStats) renderPowerwall();
   };
   let wasNativeFullscreen = false;
@@ -3350,7 +3455,13 @@
   document.getElementById("feedSelect").addEventListener("change", (e) => { state.settings.feed = e.target.value; saveSettings(); refreshAllWeather(true); });
   document.getElementById("layoutSelect").addEventListener("change", (e) => { state.settings.layout = e.target.value; saveSettings(); applyDisplayState(); });
   document.getElementById("unitSelect").addEventListener("change", (e) => { state.settings.unit = e.target.value; saveSettings(); applyDisplayState(); renderLocations(); renderCenterWeather(); });
-  document.getElementById("themeSelect").addEventListener("change", (e) => { state.settings.theme = e.target.value; saveSettings(); applyDisplayState(); });
+  document.getElementById("themeSelect").addEventListener("change", (e) => {
+    state.settings.theme = e.target.value;
+    saveSettings();
+    applyDisplayState();
+    renderCenterWeather();
+    if (state.pwStats) renderPowerwall();
+  });
   document.getElementById("fullScreenToggle").addEventListener("change", (e) => {
     state.settings.fullScreen = e.target.checked;
     saveSettings();
@@ -3415,7 +3526,7 @@
     saveSettings();
     if (lastRenderedMapArgs) {
       syncMapOverlayControlsUi(lastRenderedMapArgs.w);
-      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, effectiveTheme(state.settings.theme) !== "light", ((performance.now() / 1000) % 2.3) / 2.3);
+      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isEffectiveDarkAppearance(), ((performance.now() / 1000) % 2.3) / 2.3);
     }
   };
   const toggleMapWind = () => {
@@ -3423,18 +3534,34 @@
     saveSettings();
     if (lastRenderedMapArgs) {
       syncMapOverlayControlsUi(lastRenderedMapArgs.w);
-      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, effectiveTheme(state.settings.theme) !== "light", ((performance.now() / 1000) % 2.3) / 2.3);
+      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isEffectiveDarkAppearance(), ((performance.now() / 1000) % 2.3) / 2.3);
       syncWindAnimationLoop();
     }
   };
   document.getElementById("btnMapClouds").addEventListener("click", toggleMapClouds);
   document.getElementById("btnMapWind").addEventListener("click", toggleMapWind);
+  document.getElementById("chkLeaveMapZoomed").addEventListener("change", (e) => {
+    if (mapZoomIdleTimer) { clearTimeout(mapZoomIdleTimer); mapZoomIdleTimer = 0; }
+    state.settings.leaveMapZoomedIn = e.target.checked;
+    if (e.target.checked) {
+      state.settings.savedMapZoom = Math.max(4, Math.min(10, Number(mapViewport.zoom) || DEFAULT_MAP_ZOOM));
+      saveSettings();
+    } else {
+      state.settings.savedMapZoom = DEFAULT_MAP_ZOOM;
+      const slot = lastRenderedMapArgs ? lastRenderedMapArgs.slot : null;
+      mapViewport = { locationId: slot ? slot.id : "", lat: null, lon: null, zoom: DEFAULT_MAP_ZOOM };
+      saveSettings();
+      if (lastRenderedMapArgs) {
+        refreshAndDrawPrecipitationMap(lastRenderedMapArgs.slot, lastRenderedMapArgs.w, false);
+      }
+    }
+  });
   document.getElementById("chkMapClouds").addEventListener("change", (e) => {
     state.settings.showMapClouds = e.target.checked;
     saveSettings();
     if (lastRenderedMapArgs) {
       syncMapOverlayControlsUi(lastRenderedMapArgs.w);
-      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, effectiveTheme(state.settings.theme) !== "light", ((performance.now() / 1000) % 2.3) / 2.3);
+      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isEffectiveDarkAppearance(), ((performance.now() / 1000) % 2.3) / 2.3);
     }
   });
   document.getElementById("chkMapWind").addEventListener("change", (e) => {
@@ -3442,7 +3569,7 @@
     saveSettings();
     if (lastRenderedMapArgs) {
       syncMapOverlayControlsUi(lastRenderedMapArgs.w);
-      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, effectiveTheme(state.settings.theme) !== "light", ((performance.now() / 1000) % 2.3) / 2.3);
+      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isEffectiveDarkAppearance(), ((performance.now() / 1000) % 2.3) / 2.3);
       syncWindAnimationLoop();
     }
   });
@@ -3452,7 +3579,7 @@
     if (!e.target.checked) stopRadarLoopTimer();
     if (lastRenderedMapArgs) {
       updateRadarHeaderAndLoopUi(lastResolvedMapState);
-      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, effectiveTheme(state.settings.theme) !== "light", ((performance.now() / 1000) % 2.3) / 2.3);
+      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isEffectiveDarkAppearance(), ((performance.now() / 1000) % 2.3) / 2.3);
       syncRadarLoopTimer();
     }
   });
@@ -3550,8 +3677,25 @@
       scheduleMapViewportFetch();
     });
     document.getElementById("btnMapRecenter").addEventListener("click", () => {
+      if (mapZoomIdleTimer) { clearTimeout(mapZoomIdleTimer); mapZoomIdleTimer = 0; }
       const slot = lastRenderedMapArgs ? lastRenderedMapArgs.slot : null;
-      mapViewport = { locationId: slot ? slot.id : "", lat: null, lon: null, zoom: DEFAULT_MAP_ZOOM };
+      const isPanned = Boolean(
+        slot && (
+          (mapViewport.lat !== null && Math.abs(mapViewport.lat - slot.latitude) > 0.04) ||
+          (mapViewport.lon !== null && Math.abs(mapViewport.lon - slot.longitude) > 0.04)
+        )
+      );
+      const keepZoom = state.settings.leaveMapZoomedIn !== false && isPanned;
+      if (!keepZoom && state.settings.leaveMapZoomedIn !== false) {
+        state.settings.savedMapZoom = DEFAULT_MAP_ZOOM;
+        saveSettings();
+      }
+      mapViewport = {
+        locationId: slot ? slot.id : "",
+        lat: null,
+        lon: null,
+        zoom: keepZoom ? Math.max(4, Math.min(10, Number(mapViewport.zoom) || DEFAULT_MAP_ZOOM)) : DEFAULT_MAP_ZOOM
+      };
       scheduleMapViewportFetch();
     });
   })();

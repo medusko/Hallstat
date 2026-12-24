@@ -25,6 +25,7 @@ public final class HallstatViewModel: ObservableObject {
     @Published public var showMapClouds: Bool
     @Published public var showMapWind: Bool
     @Published public var showRadarLoop: Bool
+    @Published public var leaveMapZoomedIn: Bool
     @Published public var mapCenterLat: Double? = nil
     @Published public var mapCenterLon: Double? = nil
     @Published public var mapZoom: Double = HallstatDefaults.defaultMapZoom
@@ -52,6 +53,7 @@ public final class HallstatViewModel: ObservableObject {
     private var idleTask: Task<Void, Never>?
     private var mapTask: Task<Void, Never>?
     private var mapViewportDebounceTask: Task<Void, Never>?
+    private var mapZoomIdleTask: Task<Void, Never>?
     private var refreshInFlight = false
     private var pendingForcedRefresh = false
     private var weatherStale = true
@@ -80,6 +82,9 @@ public final class HallstatViewModel: ObservableObject {
         self.showMapClouds = store.showMapClouds
         self.showMapWind = store.showMapWind
         self.showRadarLoop = store.showRadarLoop
+        let keepZoom = store.leaveMapZoomedIn
+        self.leaveMapZoomedIn = keepZoom
+        self.mapZoom = keepZoom ? store.savedMapZoom : HallstatDefaults.defaultMapZoom
         self.idleReturnSeconds = store.idleReturnSeconds
     }
 
@@ -102,6 +107,8 @@ public final class HallstatViewModel: ObservableObject {
         pollTask = nil
         idleTask?.cancel()
         idleTask = nil
+        mapZoomIdleTask?.cancel()
+        mapZoomIdleTask = nil
     }
 
     public func restartPolling() {
@@ -249,6 +256,7 @@ public final class HallstatViewModel: ObservableObject {
             switch themeMode {
             case .dark, .black: return true
             case .light: return false
+            case .feelsLike: return FeelsLikeMood.resolve(for: weather).isDark
             case .system: return systemIsDark
             }
         }()
@@ -281,6 +289,9 @@ public final class HallstatViewModel: ObservableObject {
         mapCenterLat = clampedLat
         mapCenterLon = clampedLon
         mapZoom = clampedZoom
+        if leaveMapZoomedIn {
+            store.savedMapZoom = clampedZoom
+        }
         resetIdleTimer()
         mapViewportDebounceTask?.cancel()
         mapViewportDebounceTask = Task {
@@ -288,14 +299,47 @@ public final class HallstatViewModel: ObservableObject {
             guard !Task.isCancelled else { return }
             refreshActiveMapIfNeeded(force: false, systemIsDark: systemIsDark)
         }
+        mapZoomIdleTask?.cancel()
+        if !leaveMapZoomedIn {
+            let secs = idleReturnSeconds > 0 ? idleReturnSeconds : 60
+            mapZoomIdleTask = Task {
+                try? await Task.sleep(nanoseconds: UInt64(secs) * 1_000_000_000)
+                guard !Task.isCancelled, !leaveMapZoomedIn else { return }
+                mapCenterLat = nil
+                mapCenterLon = nil
+                mapZoom = HallstatDefaults.defaultMapZoom
+                refreshActiveMapIfNeeded(force: false, systemIsDark: systemIsDark)
+            }
+        }
     }
 
-    public func resetMapViewport(systemIsDark: Bool = true) {
+    public func resetMapViewport(resetZoom: Bool = true, systemIsDark: Bool = true) {
         mapViewportDebounceTask?.cancel()
+        mapZoomIdleTask?.cancel()
         mapCenterLat = nil
         mapCenterLon = nil
-        mapZoom = HallstatDefaults.defaultMapZoom
+        if resetZoom {
+            mapZoom = HallstatDefaults.defaultMapZoom
+            if leaveMapZoomedIn {
+                store.savedMapZoom = HallstatDefaults.defaultMapZoom
+            }
+        }
         refreshActiveMapIfNeeded(force: false, systemIsDark: systemIsDark)
+    }
+
+    public func setLeaveMapZoomedIn(_ enabled: Bool, systemIsDark: Bool = true) {
+        mapZoomIdleTask?.cancel()
+        leaveMapZoomedIn = enabled
+        store.leaveMapZoomedIn = enabled
+        if enabled {
+            store.savedMapZoom = mapZoom
+        } else {
+            store.savedMapZoom = HallstatDefaults.defaultMapZoom
+            mapCenterLat = nil
+            mapCenterLon = nil
+            mapZoom = HallstatDefaults.defaultMapZoom
+            refreshActiveMapIfNeeded(force: false, systemIsDark: systemIsDark)
+        }
     }
 
     /// Publishes and persists locations only when they actually changed.
@@ -312,9 +356,12 @@ public final class HallstatViewModel: ObservableObject {
             return
         }
         selectedLocationId = id
+        mapZoomIdleTask?.cancel()
         mapCenterLat = nil
         mapCenterLon = nil
-        mapZoom = HallstatDefaults.defaultMapZoom
+        if !leaveMapZoomedIn {
+            mapZoom = HallstatDefaults.defaultMapZoom
+        }
         resetIdleTimer()
         refreshActiveMapIfNeeded(force: false)
     }
@@ -327,6 +374,11 @@ public final class HallstatViewModel: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(secs) * 1_000_000_000)
             guard !Task.isCancelled else { return }
             selectedLocationId = HallstatDefaults.currentLocationId
+            mapCenterLat = nil
+            mapCenterLon = nil
+            if !leaveMapZoomedIn {
+                mapZoom = HallstatDefaults.defaultMapZoom
+            }
             refreshActiveMapIfNeeded(force: false)
         }
     }
@@ -486,6 +538,7 @@ public final class HallstatViewModel: ObservableObject {
         store.showMapClouds = showMapClouds
         store.showMapWind = showMapWind
         store.showRadarLoop = showRadarLoop
+        store.leaveMapZoomedIn = leaveMapZoomedIn
         store.idleReturnSeconds = idleReturnSeconds
     }
 }

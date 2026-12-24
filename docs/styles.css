@@ -104,6 +104,7 @@
 [data-theme="light"] {
   --bg: #F6F1E8;
   --surface: #FFFDF9;
+  --modal-surface: #FFFDF9;
   --surface-var: #ECE5D9;
   --border: #DCD4C6;
   --text: #1E1A16;
@@ -111,13 +112,13 @@
   --section-header: #736B5E;
   --accent: #2E6BD9;
   --accent-solid: #2563EB;
-  --solar: #D97706;
+  --solar: #B45309;
   --cloud: #64748B;
-  --snow: #0284C7;
-  --battery: #059669;
-  --house: #0284C7;
+  --snow: #0369A1;
+  --battery: #047857;
+  --house: #0369A1;
   --grid: #7E22CE;
-  --ev: #0D9488;
+  --ev: #0F766E;
   --danger: #DC2626;
   --selected-bg: rgba(46, 107, 217, 0.10);
   --pill-light-bg: #E7DFD1;
@@ -126,6 +127,288 @@
   --tab-track-bg: #E6DEC8;
   --tab-inactive-bg: #EFE8D8;
   --card-border-w: 1px;
+}
+
+/* "Feels Like" Blurred Weather Background Theme Palettes */
+[data-theme="feels-like"],
+[data-theme="feels-like"][data-feels-mood="cloudy-gray"] {
+  --fl-sky-top: #A6B1BE;
+  --fl-sky-mid: #BAC4CF;
+  --fl-sky-bot: #CDD5DE;
+  --fl-orb-1: rgba(138, 151, 166, 0.58);
+  --fl-orb-2: rgba(223, 229, 236, 0.66);
+  --fl-orb-3: rgba(151, 164, 179, 0.52);
+  --bg: #BAC4CF;
+  --surface: rgba(241, 244, 248, 0.76);
+  --modal-surface: rgba(241, 244, 248, 0.96);
+  --surface-var: rgba(214, 221, 230, 0.82);
+  --border: #9CA8B7;
+  --text: #111822;
+  --text-muted: #2D3846;
+  --section-header: #2D3846;
+  --accent: #1D4ED8;
+  --accent-solid: #1D4ED8;
+  --solar: #B45309;
+  --cloud: #64748B;
+  --snow: #0369A1;
+  --battery: #047857;
+  --house: #0369A1;
+  --grid: #7E22CE;
+  --ev: #0F766E;
+  --danger: #DC2626;
+  --selected-bg: rgba(29, 78, 216, 0.12);
+  --pill-light-bg: rgba(241, 244, 248, 0.86);
+  --pill-light-border: #9CA8B7;
+  --pill-light-text: #111822;
+  --tab-track-bg: rgba(202, 210, 220, 0.85);
+  --tab-inactive-bg: rgba(228, 233, 240, 0.9);
+  --card-border-w: 1px;
+}
+
+[data-theme="feels-like"][data-feels-mood="sunny-warm"] {
+  --fl-sky-top: #F6CB52;
+  --fl-sky-mid: #FCE38A;
+  --fl-sky-bot: #FFF2BE;
+  --fl-orb-1: rgba(255, 174, 0, 0.56);
+  --fl-orb-2: rgba(255, 251, 235, 0.72);
+  --fl-orb-3: rgba(245, 158, 11, 0.36);
+  --bg: #FCE38A;
+  --surface: rgba(255, 253, 244, 0.78);
+  --modal-surface: rgba(255, 253, 244, 0.96);
+  --surface-var: rgba(245, 229, 179, 0.80);
+  --border: #D2B870;
+  --text: #1E170B;
+  --text-muted: #4E3D20;
+  --section-header: #4E3D20;
+  --accent: #1D4ED8;
+  --accent-solid: #1D4ED8;
+  --solar: #B45309;
+  --cloud: #64748B;
+  --snow: #0369A1;
+  --battery: #047857;
+  --house: #0369A1;
+  --grid: #7E22CE;
+  --ev: #0F766E;
+  --danger: #DC2626;
+  --selected-bg: rgba(29, 78, 216, 0.12);
+  --pill-light-bg: rgba(255, 253, 244, 0.86);
+  --pill-light-border: #D2B870;
+  --pill-light-text: #1E170B;
+  --tab-track-bg: rgba(238, 216, 152, 0.85);
+  --tab-inactive-bg: rgba(250, 239, 198, 0.9);
+}
+
+[data-theme="feels-like"][data-feels-mood="sunny-warm"][data-feels-hot="true"] {
+  --fl-sky-top: #F4BC3C;
+  --fl-sky-mid: #FAD974;
+  --bg: #FAD974;
+}
+
+[data-theme="feels-like"][data-feels-mood="partly-sunny"] {
+  --fl-sky-top: #F2D680;
+  --fl-sky-mid: #E5E3DA;
+  --fl-sky-bot: #D1DAE4;
+  --fl-orb-1: rgba(251, 191, 36, 0.50);
+  --fl-orb-2: rgba(170, 183, 198, 0.55);
+  --fl-orb-3: rgba(248, 250, 252, 0.68);
+  --bg: #E2E1DA;
+  --surface: rgba(252, 251, 248, 0.78);
+  --modal-surface: rgba(252, 251, 248, 0.96);
+  --surface-var: rgba(227, 231, 237, 0.82);
+  --border: #B5C0CD;
+  --text: #151C24;
+  --text-muted: #3A4656;
+  --section-header: #3A4656;
+  --pill-light-bg: rgba(252, 251, 248, 0.86);
+  --pill-light-border: #B5C0CD;
+  --pill-light-text: #151C24;
+}
+
+[data-theme="feels-like"][data-feels-mood="snowy-frost"] {
+  --fl-sky-top: #C4DDF2;
+  --fl-sky-mid: #DCEBF8;
+  --fl-sky-bot: #EEF6FC;
+  --fl-orb-1: rgba(154, 194, 230, 0.52);
+  --fl-orb-2: rgba(255, 255, 255, 0.74);
+  --fl-orb-3: rgba(180, 211, 238, 0.50);
+  --bg: #D8E9F7;
+  --surface: rgba(247, 251, 255, 0.78);
+  --modal-surface: rgba(247, 251, 255, 0.96);
+  --surface-var: rgba(220, 234, 247, 0.82);
+  --border: #A2C0DC;
+  --text: #0F1D2E;
+  --text-muted: #334B63;
+  --section-header: #334B63;
+  --pill-light-bg: rgba(247, 251, 255, 0.86);
+  --pill-light-border: #A2C0DC;
+  --pill-light-text: #0F1D2E;
+}
+
+[data-theme="feels-like"][data-feels-mood="rainy-slate"] {
+  --fl-sky-top: #1C2C3E;
+  --fl-sky-mid: #283E54;
+  --fl-sky-bot: #192737;
+  --fl-orb-1: rgba(59, 90, 122, 0.52);
+  --fl-orb-2: rgba(75, 109, 142, 0.42);
+  --fl-orb-3: rgba(18, 29, 42, 0.58);
+  --bg: #233649;
+  --surface: rgba(17, 29, 42, 0.74);
+  --modal-surface: rgba(17, 29, 42, 0.96);
+  --surface-var: rgba(27, 45, 65, 0.78);
+  --border: #3D5673;
+  --text: #F3F7FC;
+  --text-muted: #BBD0E4;
+  --section-header: #BBD0E4;
+  --accent: #7DD3FC;
+  --accent-solid: #2563EB;
+  --solar: #FBBF24;
+  --cloud: #CBD5E1;
+  --snow: #E0F2FE;
+  --battery: #10B981;
+  --house: #38BDF8;
+  --grid: #C084FC;
+  --ev: #2DD4BF;
+  --danger: #EF4444;
+  --selected-bg: rgba(125, 211, 252, 0.16);
+  --pill-light-bg: rgba(27, 45, 65, 0.88);
+  --pill-light-border: #3D5673;
+  --pill-light-text: #F3F7FC;
+  --tab-track-bg: #162433;
+  --tab-inactive-bg: #213448;
+}
+
+[data-theme="feels-like"][data-feels-mood="stormy-dusk"] {
+  --fl-sky-top: #161A28;
+  --fl-sky-mid: #24233A;
+  --fl-sky-bot: #192131;
+  --fl-orb-1: rgba(62, 51, 94, 0.52);
+  --fl-orb-2: rgba(40, 56, 79, 0.48);
+  --fl-orb-3: rgba(217, 119, 6, 0.18);
+  --bg: #1D2032;
+  --surface: rgba(19, 23, 36, 0.76);
+  --modal-surface: rgba(19, 23, 36, 0.96);
+  --surface-var: rgba(31, 37, 56, 0.80);
+  --border: #434C6B;
+  --text: #F5F7FC;
+  --text-muted: #BDC5DC;
+  --section-header: #BDC5DC;
+  --accent: #93C5FD;
+  --accent-solid: #2563EB;
+  --solar: #FBBF24;
+  --cloud: #CBD5E1;
+  --snow: #E0F2FE;
+  --battery: #10B981;
+  --house: #38BDF8;
+  --grid: #C084FC;
+  --ev: #2DD4BF;
+  --danger: #EF4444;
+  --selected-bg: rgba(147, 197, 253, 0.16);
+  --pill-light-bg: rgba(31, 37, 56, 0.88);
+  --pill-light-border: #434C6B;
+  --pill-light-text: #F5F7FC;
+  --tab-track-bg: #181C2B;
+  --tab-inactive-bg: #252B40;
+}
+
+[data-theme="feels-like"][data-feels-mood="night-clear"] {
+  --fl-sky-top: #0E1628;
+  --fl-sky-mid: #18253E;
+  --fl-sky-bot: #111B2E;
+  --fl-orb-1: rgba(50, 77, 122, 0.46);
+  --fl-orb-2: rgba(30, 50, 82, 0.44);
+  --fl-orb-3: rgba(71, 85, 105, 0.30);
+  --bg: #141F35;
+  --surface: rgba(15, 23, 40, 0.75);
+  --modal-surface: rgba(15, 23, 40, 0.96);
+  --surface-var: rgba(26, 39, 64, 0.78);
+  --border: #35496B;
+  --text: #F1F5F9;
+  --text-muted: #B6C5DA;
+  --section-header: #B6C5DA;
+  --accent: #7DD3FC;
+  --accent-solid: #2563EB;
+  --solar: #FBBF24;
+  --cloud: #CBD5E1;
+  --snow: #E0F2FE;
+  --battery: #10B981;
+  --house: #38BDF8;
+  --grid: #C084FC;
+  --ev: #2DD4BF;
+  --danger: #EF4444;
+  --selected-bg: rgba(125, 211, 252, 0.16);
+  --pill-light-bg: rgba(26, 39, 64, 0.88);
+  --pill-light-border: #35496B;
+  --pill-light-text: #F1F5F9;
+  --tab-track-bg: #131E33;
+  --tab-inactive-bg: #1E2E4C;
+}
+
+[data-theme="feels-like"][data-feels-mood="night-cloudy"] {
+  --fl-sky-top: #232931;
+  --fl-sky-mid: #303843;
+  --fl-sky-bot: #20262E;
+  --fl-orb-1: rgba(75, 86, 102, 0.50);
+  --fl-orb-2: rgba(59, 69, 83, 0.46);
+  --fl-orb-3: rgba(24, 29, 36, 0.50);
+  --bg: #29303A;
+  --surface: rgba(23, 28, 35, 0.75);
+  --modal-surface: rgba(23, 28, 35, 0.96);
+  --surface-var: rgba(35, 42, 52, 0.78);
+  --border: #434E5E;
+  --text: #F3F6FA;
+  --text-muted: #BCC5D1;
+  --section-header: #BCC5D1;
+  --accent: #93C5FD;
+  --accent-solid: #2563EB;
+  --solar: #FBBF24;
+  --cloud: #CBD5E1;
+  --snow: #E0F2FE;
+  --battery: #10B981;
+  --house: #38BDF8;
+  --grid: #C084FC;
+  --ev: #2DD4BF;
+  --danger: #EF4444;
+  --selected-bg: rgba(147, 197, 253, 0.16);
+  --pill-light-bg: rgba(35, 42, 52, 0.88);
+  --pill-light-border: #434E5E;
+  --pill-light-text: #F3F6FA;
+  --tab-track-bg: #1B2129;
+  --tab-inactive-bg: #28303B;
+}
+
+.feels-like-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--fl-sky-top, var(--bg)), var(--fl-sky-mid, var(--bg)), var(--fl-sky-bot, var(--bg)));
+  transition: opacity 0.45s ease, background 0.55s ease;
+}
+
+[data-theme="feels-like"] .feels-like-backdrop {
+  opacity: 1;
+}
+
+.feels-like-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: -12%;
+  background:
+    radial-gradient(circle at 80% 16%, var(--fl-orb-1, transparent) 0%, transparent 56%),
+    radial-gradient(circle at 18% 24%, var(--fl-orb-3, transparent) 0%, transparent 62%),
+    radial-gradient(circle at 50% 62%, var(--fl-orb-2, transparent) 0%, transparent 68%),
+    radial-gradient(circle at 15% 86%, var(--fl-orb-1, transparent) 0%, transparent 50%);
+  filter: blur(52px);
+  transform: translateZ(0);
+}
+
+[data-theme="feels-like"] .surface-card,
+[data-theme="feels-like"] .top-bar,
+[data-theme="feels-like"] .cities-pull-tab {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -153,6 +436,7 @@ button, input, select, textarea {
   width: 100%;
   height: 100%;
   position: relative;
+  z-index: 1;
 }
 
 /* Full Screen Mode hides top bar and Powerwall Setup button (Edit stays inside Cities drawer) */
@@ -290,7 +574,7 @@ button, input, select, textarea {
   max-height: calc(100vh - 20px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--surface);
+  background: var(--modal-surface, var(--surface));
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 10px;
@@ -374,7 +658,7 @@ button, input, select, textarea {
   bottom: 0;
   left: 0;
   width: min(calc(284px * min(var(--fs, 1), 1.22)), 86vw);
-  background: var(--surface);
+  background: var(--modal-surface, var(--surface));
   border-right: var(--card-border-w) solid var(--border);
   border-radius: 0 16px 16px 0;
   padding: max(12px, env(safe-area-inset-top)) 11px max(12px, env(safe-area-inset-bottom)) max(11px, env(safe-area-inset-left));
@@ -483,7 +767,7 @@ button, input, select, textarea {
 }
 
 .section-label { font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--section-header); }
-.pillar-header .section-label { font-size: 9px; font-weight: 600; letter-spacing: 0.06em; color: var(--section-header); }
+.pillar-header .section-label { font-size: 9px; font-weight: 700; letter-spacing: 0.06em; color: var(--section-header); }
 
 .header-pill-btn {
   border: 1px solid var(--pill-light-border);
@@ -928,7 +1212,8 @@ button, input, select, textarea {
   background: #0E1522;
 }
 
-[data-theme="light"] .rain-map-viewport {
+[data-theme="light"] .rain-map-viewport,
+[data-feels-dark="false"] .rain-map-viewport {
   background: #DCE5F0;
 }
 
@@ -1276,7 +1561,7 @@ button, input, select, textarea {
 
 /* Modals */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 100; }
-.modal-card { width: min(760px, 100%); max-height: 90vh; background: var(--surface); border: var(--card-border-w) solid var(--border); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.modal-card { width: min(760px, 100%); max-height: 90vh; background: var(--modal-surface, var(--surface)); border: var(--card-border-w) solid var(--border); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .modal-md { width: min(600px, 100%); }
 .modal-header { display: flex; align-items: center; justify-content: space-between; }
 .modal-header h2 { font-size: 20px; font-weight: 900; }
