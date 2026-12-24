@@ -88,7 +88,9 @@ import com.medusko.hallstat.model.WeatherMetricToggles
 import com.medusko.hallstat.ui.HallstatUiState
 import com.medusko.hallstat.ui.theme.AlertRed
 import com.medusko.hallstat.ui.theme.BatteryEmerald
+import com.medusko.hallstat.ui.theme.BatteryEmeraldDark
 import com.medusko.hallstat.ui.theme.SolarAmber
+import com.medusko.hallstat.ui.theme.SolarAmberLight
 import com.medusko.hallstat.ui.theme.appFontFamily
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -125,6 +127,7 @@ fun HallstatSettingsDialog(
     onSetShowMapClouds: (Boolean) -> Unit,
     onSetShowMapWind: (Boolean) -> Unit,
     onSetShowRadarLoop: (Boolean) -> Unit,
+    onSetLeaveMapZoomedIn: (Boolean) -> Unit,
     onClearCredentials: () -> Unit
 ) {
     // Tab order: 0 = Locations, 1 = Display & Feeds (middle), 2 = Powerwall & EV (last)
@@ -144,6 +147,9 @@ fun HallstatSettingsDialog(
     var subnetPrefix by remember(defaultSubnetPrefix) { mutableStateOf(defaultSubnetPrefix) }
 
     val bodyScroll = rememberScrollState()
+    val dialogSurface = MaterialTheme.colorScheme.surface.let {
+        if (it.alpha < 0.95f) it.copy(alpha = 0.96f) else it
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -154,7 +160,7 @@ fun HallstatSettingsDialog(
                 .fillMaxWidth(if (isPortrait) 0.94f else 0.86f)
                 .fillMaxHeight(if (isPortrait) 0.86f else 0.90f),
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = dialogSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
@@ -430,7 +436,7 @@ fun HallstatSettingsDialog(
                             }
 
                             Text(
-                                text = "Precipitation Map Overlays (Clouds, Wind & Radar Scrubber)",
+                                text = "Precipitation Map (Overlays & Zoom)",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -439,6 +445,9 @@ fun HallstatSettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                SelectableChip("Leave Map Zoomed In", state.leaveMapZoomedIn) {
+                                    onSetLeaveMapZoomedIn(!state.leaveMapZoomedIn)
+                                }
                                 SelectableChip("Cloud Coverage", state.showMapClouds) {
                                     onSetShowMapClouds(!state.showMapClouds)
                                 }
@@ -470,7 +479,22 @@ fun HallstatSettingsDialog(
                             }
 
                             Text(
-                                text = "Display Mode, Orientation, Clock, Theme & Units",
+                                text = "Theme (Feels Like blurs live weather conditions)",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ThemeMode.entries.forEach { mode ->
+                                    SelectableChip(mode.label, state.themeMode == mode) { onSetThemeMode(mode) }
+                                }
+                            }
+
+                            Text(
+                                text = "Display Mode, Orientation, Clock & Units",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -488,9 +512,6 @@ fun HallstatSettingsDialog(
                                 SelectableChip("24-Hour", state.use24HourTime) { onSetUse24HourTime(true) }
                                 TempUnit.entries.forEach { unit ->
                                     SelectableChip(unit.symbol, state.tempUnit == unit) { onSetTempUnit(unit) }
-                                }
-                                ThemeMode.entries.forEach { mode ->
-                                    SelectableChip(mode.label, state.themeMode == mode) { onSetThemeMode(mode) }
                                 }
                             }
 
@@ -859,6 +880,9 @@ private fun PowerwallSetupInstructionsDialog(
     onDismiss: () -> Unit
 ) {
     val uriHandler = LocalUriHandler.current
+    val dialogSurface = MaterialTheme.colorScheme.surface.let {
+        if (it.alpha < 0.95f) it.copy(alpha = 0.96f) else it
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -868,7 +892,7 @@ private fun PowerwallSetupInstructionsDialog(
                 .fillMaxWidth(if (isPortrait) 0.94f else 0.80f)
                 .fillMaxHeight(if (isPortrait) 0.82f else 0.86f),
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = dialogSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -1324,10 +1348,15 @@ private fun DiscoveredDeviceRow(device: DiscoveredTeslaDevice, onClick: () -> Un
 fun LocationHazardsDialog(
     location: LocationSlot,
     weather: LocationWeather?,
+    isDarkTheme: Boolean = true,
     onDismiss: () -> Unit
 ) {
     val hazards = weather?.hazards.orEmpty()
     val aqi = weather?.airQuality
+    val dialogSurface = MaterialTheme.colorScheme.surface.let {
+        if (it.alpha < 0.95f) it.copy(alpha = 0.96f) else it
+    }
+    val clearColor = if (isDarkTheme) BatteryEmerald else BatteryEmeraldDark
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1338,7 +1367,7 @@ fun LocationHazardsDialog(
                 .fillMaxWidth(0.84f)
                 .fillMaxHeight(0.82f),
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = dialogSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -1378,7 +1407,7 @@ fun LocationHazardsDialog(
                 ) {
                     // Air Quality Card (6-tier US EPA AirNow color coding)
                     if (aqi != null) {
-                        val aqiColor = Color(aqi.severity.darkHex)
+                        val aqiColor = Color(if (isDarkTheme) aqi.severity.darkHex else aqi.severity.lightHex)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = aqiColor.copy(alpha = 0.12f),
@@ -1425,7 +1454,7 @@ fun LocationHazardsDialog(
                     // Pollen Dispersal & Allergen Breakdown Card
                     val pollen = weather?.pollen
                     if (pollen != null) {
-                        val pollenColor = Color(pollen.level.darkHex)
+                        val pollenColor = Color(if (isDarkTheme) pollen.level.darkHex else pollen.level.lightHex)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = pollenColor.copy(alpha = 0.12f),
@@ -1472,8 +1501,8 @@ fun LocationHazardsDialog(
                     if (hazards.isEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = BatteryEmerald.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, BatteryEmerald.copy(alpha = 0.45f)),
+                            color = clearColor.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, clearColor.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -1484,7 +1513,7 @@ fun LocationHazardsDialog(
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
                                     contentDescription = "Clear",
-                                    tint = BatteryEmerald,
+                                    tint = clearColor,
                                     modifier = Modifier.size(24.dp)
                                 )
                                 Column {
@@ -1505,7 +1534,7 @@ fun LocationHazardsDialog(
                         }
                     } else {
                         hazards.forEach { hazard ->
-                            HazardCard(hazard)
+                            HazardCard(hazard, isDarkTheme)
                         }
                     }
                 }
@@ -1530,10 +1559,10 @@ fun LocationHazardsDialog(
 }
 
 @Composable
-private fun HazardCard(hazard: WeatherHazard) {
+private fun HazardCard(hazard: WeatherHazard, isDarkTheme: Boolean = true) {
     val accent = when (hazard.severity) {
         HazardSeverity.EXTREME, HazardSeverity.SEVERE -> AlertRed
-        HazardSeverity.MODERATE, HazardSeverity.ADVISORY -> SolarAmber
+        HazardSeverity.MODERATE, HazardSeverity.ADVISORY -> if (isDarkTheme) SolarAmber else SolarAmberLight
     }
     Surface(
         shape = RoundedCornerShape(11.dp),
@@ -1643,6 +1672,9 @@ private fun SelectableChip(
 @Composable
 fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
     val uriHandler = LocalUriHandler.current
+    val dialogSurface = MaterialTheme.colorScheme.surface.let {
+        if (it.alpha < 0.95f) it.copy(alpha = 0.96f) else it
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1652,7 +1684,7 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
                 .fillMaxWidth(if (isPortrait) 0.92f else 0.72f)
                 .fillMaxHeight(if (isPortrait) 0.84f else 0.88f),
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = dialogSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {

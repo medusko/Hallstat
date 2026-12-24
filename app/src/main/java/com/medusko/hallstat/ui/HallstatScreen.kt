@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.CircularProgressIndicator
@@ -163,6 +164,8 @@ import com.medusko.hallstat.ui.components.weatherVisualForCode
 import com.medusko.hallstat.ui.theme.AlertRed
 import com.medusko.hallstat.ui.theme.BatteryEmerald
 import com.medusko.hallstat.ui.theme.BatteryEmeraldDark
+import com.medusko.hallstat.ui.theme.FeelsLikeBlurredBackdrop
+import com.medusko.hallstat.ui.theme.FeelsLikePalette
 import com.medusko.hallstat.ui.theme.GridViolet
 import com.medusko.hallstat.ui.theme.GridVioletDark
 import com.medusko.hallstat.ui.theme.HouseSky
@@ -188,7 +191,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val EvTealDark = Color(0xFF2DD4BF)
-private val EvTealLight = Color(0xFF0D9488)
+private val EvTealLight = Color(0xFF0F766E)
 private val CLOCK_12H_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 private val CLOCK_24H_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 private val CLOCK_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
@@ -197,6 +200,7 @@ private val CLOCK_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE
 fun HallstatScreen(
     state: HallstatUiState,
     isDarkTheme: Boolean,
+    feelsLikePalette: FeelsLikePalette? = null,
     isPortraitScreen: Boolean,
     onLocationTapped: (String) -> Unit,
     onMoveLocation: (Int, Int) -> Unit,
@@ -210,7 +214,7 @@ fun HallstatScreen(
     onToggleMapClouds: () -> Unit,
     onToggleMapWind: () -> Unit,
     onMapViewportChanged: (Double, Double, Double) -> Unit,
-    onResetMapViewport: () -> Unit,
+    onResetMapViewport: (Boolean) -> Unit,
     onToggleTheme: () -> Unit,
     onRefreshAll: () -> Unit,
     onOpenSettings: (Int) -> Unit,
@@ -243,9 +247,17 @@ fun HallstatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding()
-                .navigationBarsPadding()
         ) {
+            if (feelsLikePalette != null) {
+                FeelsLikeBlurredBackdrop(palette = feelsLikePalette)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (!state.isFullScreenMode) {
                     HallstatTopBar(
@@ -337,6 +349,7 @@ fun HallstatScreen(
                                 showMapClouds = state.showMapClouds,
                                 showMapWind = state.showMapWind,
                                 showRadarLoop = state.showRadarLoop,
+                                leaveMapZoomedIn = state.leaveMapZoomedIn,
                                 mapCenterLat = state.mapCenterLat,
                                 mapCenterLon = state.mapCenterLon,
                                 mapZoom = state.mapZoom,
@@ -532,6 +545,7 @@ fun HallstatScreen(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -561,9 +575,12 @@ private fun FullScreenControlDrawer(
         else -> if (isDarkTheme) BatteryEmerald else BatteryEmeraldDark
     }
     val maxDrawerHeight = (LocalConfiguration.current.screenHeightDp.dp - 20.dp).coerceAtLeast(180.dp)
+    val drawerSurface = MaterialTheme.colorScheme.surface.let {
+        if (it.alpha < 0.95f) it.copy(alpha = 0.96f) else it
+    }
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = drawerSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         shadowElevation = 10.dp,
         modifier = Modifier
@@ -612,14 +629,16 @@ private fun FullScreenControlDrawer(
                 val nextThemeIcon = when (themeMode) {
                     ThemeMode.DARK -> Icons.Rounded.Brightness2
                     ThemeMode.BLACK -> Icons.Rounded.LightMode
-                    ThemeMode.LIGHT -> Icons.Rounded.DarkMode
-                    ThemeMode.SYSTEM -> Icons.Rounded.Brightness2
+                    ThemeMode.LIGHT -> Icons.Rounded.WbCloudy
+                    ThemeMode.FEELS_LIKE -> Icons.Rounded.DarkMode
+                    ThemeMode.SYSTEM -> Icons.Rounded.WbCloudy
                 }
                 val nextThemeLabel = when (themeMode) {
                     ThemeMode.DARK -> "Black Theme (OLED)"
                     ThemeMode.BLACK -> "Light Theme"
-                    ThemeMode.LIGHT -> "Dark Theme"
-                    ThemeMode.SYSTEM -> "Black Theme (OLED)"
+                    ThemeMode.LIGHT -> "Feels Like Theme"
+                    ThemeMode.FEELS_LIKE -> "Dark Theme"
+                    ThemeMode.SYSTEM -> "Feels Like Theme"
                 }
                 DrawerActionRow(
                     nextThemeIcon,
@@ -678,7 +697,7 @@ private fun HallstatPortraitLayout(
     onToggleMapClouds: () -> Unit,
     onToggleMapWind: () -> Unit,
     onMapViewportChanged: (Double, Double, Double) -> Unit,
-    onResetMapViewport: () -> Unit,
+    onResetMapViewport: (Boolean) -> Unit,
     onOpenHazards: () -> Unit,
     onUserScrollInteraction: () -> Unit,
     onOpenSettings: (Int) -> Unit
@@ -739,6 +758,7 @@ private fun HallstatPortraitLayout(
                 showMapClouds = state.showMapClouds,
                 showMapWind = state.showMapWind,
                 showRadarLoop = state.showRadarLoop,
+                leaveMapZoomedIn = state.leaveMapZoomedIn,
                 mapCenterLat = state.mapCenterLat,
                 mapCenterLon = state.mapCenterLon,
                 mapZoom = state.mapZoom,
@@ -857,9 +877,12 @@ private fun CitiesLeftSideDrawer(
     onClose: () -> Unit
 ) {
     val drawerWidth = (272f * textScale.coerceAtMost(1.22f)).dp
+    val drawerSurface = MaterialTheme.colorScheme.surface.let {
+        if (it.alpha < 0.95f) it.copy(alpha = 0.96f) else it
+    }
     Surface(
         shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = drawerSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         shadowElevation = 14.dp,
         modifier = Modifier
@@ -1167,8 +1190,9 @@ private fun TopControlButtons(
         val themeIcon = when (themeMode) {
             ThemeMode.DARK -> Icons.Rounded.Brightness2
             ThemeMode.BLACK -> Icons.Rounded.LightMode
-            ThemeMode.LIGHT -> Icons.Rounded.DarkMode
-            ThemeMode.SYSTEM -> if (isDarkTheme) Icons.Rounded.Brightness2 else Icons.Rounded.DarkMode
+            ThemeMode.LIGHT -> Icons.Rounded.WbCloudy
+            ThemeMode.FEELS_LIKE -> Icons.Rounded.DarkMode
+            ThemeMode.SYSTEM -> if (isDarkTheme) Icons.Rounded.Brightness2 else Icons.Rounded.WbCloudy
         }
         TopBarIconPill(
             themeIcon,
@@ -1247,9 +1271,23 @@ private fun LighterHeaderPillButton(
     isDarkTheme: Boolean,
     onClick: () -> Unit
 ) {
-    val bg = if (isDarkTheme) Color(0xFF2B3242) else Color(0xFFE7DFD1)
-    val border = if (isDarkTheme) Color(0xFF475569) else Color(0xFFC5B9A5)
-    val textColor = if (isDarkTheme) Color(0xFFE2E8F0) else Color(0xFF1E1A16)
+    val surfaceNow = MaterialTheme.colorScheme.surface
+    val isTranslucentTheme = surfaceNow.alpha < 0.95f
+    val bg = when {
+        isTranslucentTheme -> surfaceNow.copy(alpha = 0.86f)
+        isDarkTheme -> Color(0xFF2B3242)
+        else -> Color(0xFFE7DFD1)
+    }
+    val border = when {
+        isTranslucentTheme -> MaterialTheme.colorScheme.outline
+        isDarkTheme -> Color(0xFF475569)
+        else -> Color(0xFFC5B9A5)
+    }
+    val textColor = when {
+        isTranslucentTheme -> MaterialTheme.colorScheme.onSurface
+        isDarkTheme -> Color(0xFFE2E8F0)
+        else -> Color(0xFF1E1A16)
+    }
 
     Surface(
         shape = RoundedCornerShape(7.dp),
@@ -1617,6 +1655,7 @@ private fun WeatherWorkspacePillar(
     showMapClouds: Boolean,
     showMapWind: Boolean,
     showRadarLoop: Boolean,
+    leaveMapZoomedIn: Boolean,
     mapCenterLat: Double?,
     mapCenterLon: Double?,
     mapZoom: Double,
@@ -1632,7 +1671,7 @@ private fun WeatherWorkspacePillar(
     onToggleMapClouds: () -> Unit,
     onToggleMapWind: () -> Unit,
     onMapViewportChanged: (Double, Double, Double) -> Unit,
-    onResetMapViewport: () -> Unit,
+    onResetMapViewport: (Boolean) -> Unit,
     onOpenHazards: () -> Unit,
     onUserInteract: () -> Unit
 ) {
@@ -1692,6 +1731,7 @@ private fun WeatherWorkspacePillar(
                         showMapClouds = showMapClouds,
                         showMapWind = showMapWind,
                         showRadarLoop = showRadarLoop,
+                        leaveMapZoomedIn = leaveMapZoomedIn,
                         mapCenterLat = mapCenterLat,
                         mapCenterLon = mapCenterLon,
                         mapZoom = mapZoom,
@@ -2537,6 +2577,7 @@ private fun PrecipitationWeatherMapCard(
     showMapClouds: Boolean,
     showMapWind: Boolean,
     showRadarLoop: Boolean,
+    leaveMapZoomedIn: Boolean,
     mapCenterLat: Double?,
     mapCenterLon: Double?,
     mapZoom: Double,
@@ -2546,7 +2587,7 @@ private fun PrecipitationWeatherMapCard(
     onToggleMapClouds: () -> Unit,
     onToggleMapWind: () -> Unit,
     onMapViewportChanged: (Double, Double, Double) -> Unit,
-    onResetMapViewport: () -> Unit
+    onResetMapViewport: (Boolean) -> Unit
 ) {
     val tileSet = remember(mapData) { decodeMapTileSet(mapData) }
     val outlineCol = MaterialTheme.colorScheme.outline
@@ -2642,9 +2683,9 @@ private fun PrecipitationWeatherMapCard(
         0f
     }
 
-    val isPannedOrZoomed = abs(localLat - anchorLat) > 0.04 ||
-        abs(localLon - anchorLon) > 0.04 ||
-        abs(localZoom - HallstatDefaults.DEFAULT_MAP_ZOOM) > 0.15
+    val isPanned = abs(localLat - anchorLat) > 0.04 || abs(localLon - anchorLon) > 0.04
+    val isZoomed = abs(localZoom - HallstatDefaults.DEFAULT_MAP_ZOOM) > 0.15
+    val isPannedOrZoomed = isPanned || isZoomed
 
     Surface(
         modifier = modifier,
@@ -3060,11 +3101,15 @@ private fun PrecipitationWeatherMapCard(
                         )
                     }
                     if (isPannedOrZoomed) {
-                        MapZoomActionButton(icon = Icons.Rounded.MyLocation, contentDesc = "Recenter map") {
+                        val keepZoomOnRecenter = leaveMapZoomedIn && isPanned
+                        val resetDesc = if (keepZoomOnRecenter) "Recenter map" else "Reset map zoom"
+                        MapZoomActionButton(icon = Icons.Rounded.MyLocation, contentDesc = resetDesc) {
                             localLat = anchorLat
                             localLon = anchorLon
-                            localZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
-                            onResetMapViewport()
+                            if (!keepZoomOnRecenter) {
+                                localZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
+                            }
+                            onResetMapViewport(!keepZoomOnRecenter)
                         }
                     }
                     MapZoomActionButton(icon = Icons.Rounded.Remove, contentDesc = "Zoom out") {
@@ -3942,7 +3987,7 @@ private fun PowerwallPillar(
                 Text(
                     text = if (metricToggles.showSolarOutlook) "SOLAR OUTLOOK" else "DAYLIGHT ARC",
                     fontSize = 9.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     letterSpacing = 0.6.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -3974,7 +4019,7 @@ private fun PowerwallPillar(
             Text(
                 text = "POWERWALL",
                 fontSize = 9.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 letterSpacing = 0.6.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

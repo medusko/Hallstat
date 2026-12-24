@@ -26,6 +26,7 @@ enum class ThemeMode(val label: String) {
     DARK("Dark"),
     BLACK("Black"),
     LIGHT("Light"),
+    FEELS_LIKE("Feels Like"),
     SYSTEM("System")
 }
 
@@ -245,11 +246,11 @@ data class WeatherHazard(
 )
 
 enum class AqiSeverity(val label: String, val darkHex: Long, val lightHex: Long) {
-    GOOD("Good", 0xFF10B981, 0xFF059669),
-    MODERATE("Moderate", 0xFFF59E0B, 0xFFD97706),
-    SENSITIVE("Sensitive", 0xFFF97316, 0xFFEA580C),
-    UNHEALTHY("Unhealthy", 0xFFEF4444, 0xFFDC2626),
-    VERY_UNHEALTHY("Very Unhealthy", 0xFFE11D48, 0xFFB91C1C),
+    GOOD("Good", 0xFF10B981, 0xFF047857),
+    MODERATE("Moderate", 0xFFF59E0B, 0xFFB45309),
+    SENSITIVE("Sensitive", 0xFFF97316, 0xFFC2410C),
+    UNHEALTHY("Unhealthy", 0xFFEF4444, 0xFFB91C1C),
+    VERY_UNHEALTHY("Very Unhealthy", 0xFFE11D48, 0xFF9F1239),
     HAZARDOUS("Hazardous", 0xFF9F1239, 0xFF7F1D1D);
 
     companion object {
@@ -275,10 +276,10 @@ data class AirQualitySnapshot(
 }
 
 enum class PollenLevel(val label: String, val shortLabel: String, val darkHex: Long, val lightHex: Long) {
-    LOW("Low", "Low", 0xFF10B981, 0xFF059669),
-    MODERATE("Moderate", "Mod", 0xFFF59E0B, 0xFFD97706),
-    HIGH("High", "High", 0xFFF97316, 0xFFEA580C),
-    VERY_HIGH("Very High", "V.High", 0xFFEF4444, 0xFFDC2626);
+    LOW("Low", "Low", 0xFF10B981, 0xFF047857),
+    MODERATE("Moderate", "Mod", 0xFFF59E0B, 0xFFB45309),
+    HIGH("High", "High", 0xFFF97316, 0xFFC2410C),
+    VERY_HIGH("Very High", "V.High", 0xFFEF4444, 0xFFB91C1C);
 
     companion object {
         fun fromIndex(idx: Int): PollenLevel = when {

@@ -14,6 +14,12 @@ import com.medusko.hallstat.model.TempUnit
 import com.medusko.hallstat.model.ThemeMode
 import com.medusko.hallstat.model.WeatherMetricToggles
 import com.medusko.hallstat.model.WmoWeatherCodes
+import com.medusko.hallstat.ui.HallstatUiState
+import com.medusko.hallstat.ui.theme.FeelsLikeMood
+import com.medusko.hallstat.ui.theme.FeelsLikeTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -672,5 +678,88 @@ class HallstatParsingTest {
         val gridCoords = WeatherRepository.buildRegionalGridCoords(37.33, -121.89, gridSize = 5)
         val synthCells = WeatherRepository.synthesizeRegionalCells(gridCoords, parsed)
         assertEquals(25, synthCells.size)
+    }
+
+    @Test
+    fun leaveMapZoomedInAndFeelsLikeTheme_meetContrastAndMoodRules() {
+        assertTrue(HallstatUiState().leaveMapZoomedIn)
+        assertEquals("Feels Like", ThemeMode.FEELS_LIKE.label)
+
+        // Midday local time (12:15 PM PST) vs midnight local time (02:00 AM PST)
+        val middayMs = java.time.Instant.parse("2026-12-24T20:15:00Z").toEpochMilli()
+        val nightMs = java.time.Instant.parse("2026-12-24T10:00:00Z").toEpochMilli()
+
+        fun sampleWeather(code: Int, cloud: Int, feelsF: Double = 72.0): com.medusko.hallstat.model.LocationWeather {
+            return com.medusko.hallstat.model.LocationWeather(
+                locationId = "test",
+                tempF = feelsF,
+                feelsLikeF = feelsF,
+                highF = feelsF + 4.0,
+                lowF = feelsF - 8.0,
+                humidityPercent = 50,
+                windSpeedMph = 6.0,
+                windCardinal = "W",
+                uvIndex = 4.0,
+                precipProbPercent = 0,
+                weatherCode = code,
+                conditionLabel = WmoWeatherCodes.labelFor(code),
+                sunrise = "7:20 AM",
+                sunset = "4:55 PM",
+                providerLabel = "Test",
+                updatedEpochMs = middayMs,
+                hourlyRestOfDay = emptyList(),
+                dailyForecast = emptyList(),
+                sunriseIso = "2026-12-24T07:20",
+                sunsetIso = "2026-12-24T16:55",
+                timezoneId = "America/Los_Angeles",
+                utcOffsetSeconds = -28800,
+                cloudCoverPercent = cloud
+            )
+        }
+
+        val sunnyPalette = FeelsLikeTheme.paletteForWeather(sampleWeather(0, 5, 76.0), middayMs)
+        assertEquals(FeelsLikeMood.SUNNY_WARM, sunnyPalette.mood)
+        assertFalse(sunnyPalette.isDark)
+        // Warm yellow sky: red and green channels dominate blue
+        assertTrue(sunnyPalette.skyMid.red > sunnyPalette.skyMid.blue + 0.25f)
+        assertTrue(sunnyPalette.skyMid.green > sunnyPalette.skyMid.blue + 0.20f)
+
+        val grayCloudyPalette = FeelsLikeTheme.paletteForWeather(sampleWeather(3, 92, 54.0), middayMs)
+        assertEquals(FeelsLikeMood.CLOUDY_GRAY, grayCloudyPalette.mood)
+        assertFalse(grayCloudyPalette.isDark)
+        // Gray cloudish sky: neutral balanced RGB channels
+        assertTrue(kotlin.math.abs(grayCloudyPalette.skyMid.red - grayCloudyPalette.skyMid.blue) < 0.15f)
+
+        assertEquals(FeelsLikeMood.RAINY_SLATE, FeelsLikeTheme.resolveMood(sampleWeather(63, 95), middayMs))
+        assertEquals(FeelsLikeMood.SNOWY_FROST, FeelsLikeTheme.resolveMood(sampleWeather(73, 90, 28.0), middayMs))
+        assertEquals(FeelsLikeMood.STORMY_DUSK, FeelsLikeTheme.resolveMood(sampleWeather(95, 98), middayMs))
+        assertEquals(FeelsLikeMood.NIGHT_CLEAR, FeelsLikeTheme.resolveMood(sampleWeather(0, 10), nightMs))
+        assertEquals(FeelsLikeMood.NIGHT_CLOUDY, FeelsLikeTheme.resolveMood(sampleWeather(3, 90), nightMs))
+
+        fun contrastRatio(fg: Color, bg: Color): Float {
+            val l1 = fg.luminance()
+            val l2 = bg.luminance()
+            val lighter = maxOf(l1, l2)
+            val darker = minOf(l1, l2)
+            return (lighter + 0.05f) / (darker + 0.05f)
+        }
+
+        // Verify WCAG readability across all 8 Feels Like weather palettes
+        for (mood in FeelsLikeMood.entries) {
+            val pal = FeelsLikeTheme.paletteFor(mood)
+            val cs = pal.colorScheme
+            for (sky in listOf(pal.skyTop, pal.skyMid, pal.skyBottom)) {
+                val compositedCard = cs.surface.compositeOver(sky)
+                val primaryTextContrast = contrastRatio(cs.onSurface, compositedCard)
+                val secondaryTextContrast = contrastRatio(cs.onSurfaceVariant, compositedCard)
+                val accentContrast = contrastRatio(cs.primary, compositedCard)
+                val bareSkyHeaderContrast = contrastRatio(cs.onSurfaceVariant, sky)
+
+                assertTrue("Primary text contrast too low for $mood: $primaryTextContrast", primaryTextContrast >= 10.0f)
+                assertTrue("Secondary text contrast too low for $mood: $secondaryTextContrast", secondaryTextContrast >= 5.5f)
+                assertTrue("Primary accent contrast too low for $mood: $accentContrast", accentContrast >= 4.5f)
+                assertTrue("Bare sky header contrast too low for $mood: $bareSkyHeaderContrast", bareSkyHeaderContrast >= 4.5f)
+            }
+        }
     }
 }

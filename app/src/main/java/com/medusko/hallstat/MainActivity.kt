@@ -25,7 +25,9 @@ import com.medusko.hallstat.ui.HallstatViewModel
 import com.medusko.hallstat.ui.components.AboutHallstatDialog
 import com.medusko.hallstat.ui.components.HallstatSettingsDialog
 import com.medusko.hallstat.ui.components.LocationHazardsDialog
+import com.medusko.hallstat.ui.theme.FeelsLikeTheme
 import com.medusko.hallstat.ui.theme.HallstatTheme
+import com.medusko.hallstat.ui.theme.rememberAnimatedFeelsLikePalette
 
 class MainActivity : ComponentActivity() {
 
@@ -64,17 +66,30 @@ class MainActivity : ComponentActivity() {
             }
 
             val systemDark = isSystemInDarkTheme()
+            val targetFeelsLike = if (state.themeMode == ThemeMode.FEELS_LIKE) {
+                FeelsLikeTheme.paletteForWeather(state.activeWeather)
+            } else {
+                null
+            }
+            val animatedFeelsLike = targetFeelsLike?.let { rememberAnimatedFeelsLikePalette(it) }
             val isPureBlack = state.themeMode == ThemeMode.BLACK
             val isDark = when (state.themeMode) {
                 ThemeMode.DARK, ThemeMode.BLACK -> true
                 ThemeMode.LIGHT -> false
+                ThemeMode.FEELS_LIKE -> animatedFeelsLike?.isDark ?: false
                 ThemeMode.SYSTEM -> systemDark
             }
 
-            HallstatTheme(darkTheme = isDark, pureBlack = isPureBlack, appFont = state.appFont) {
+            HallstatTheme(
+                darkTheme = isDark,
+                pureBlack = isPureBlack,
+                feelsLikePalette = animatedFeelsLike,
+                appFont = state.appFont
+            ) {
                 HallstatScreen(
                     state = state,
                     isDarkTheme = isDark,
+                    feelsLikePalette = animatedFeelsLike,
                     isPortraitScreen = isPortraitScreen,
                     onLocationTapped = viewModel::onLocationTapped,
                     onMoveLocation = viewModel::moveLocation,
@@ -126,6 +141,7 @@ class MainActivity : ComponentActivity() {
                         onSetShowMapClouds = viewModel::setShowMapClouds,
                         onSetShowMapWind = viewModel::setShowMapWind,
                         onSetShowRadarLoop = viewModel::setShowRadarLoop,
+                        onSetLeaveMapZoomedIn = viewModel::setLeaveMapZoomedIn,
                         onClearCredentials = viewModel::clearSavedPowerwallCredentials
                     )
                 }
@@ -136,6 +152,7 @@ class MainActivity : ComponentActivity() {
                         LocationHazardsDialog(
                             location = activeLoc,
                             weather = state.activeWeather,
+                            isDarkTheme = isDark,
                             onDismiss = viewModel::dismissHazardsDialog
                         )
                     }

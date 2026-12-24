@@ -189,6 +189,22 @@ class HallstatPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_SHOW_RADAR_LOOP, value).apply()
         }
 
+    var leaveMapZoomedIn: Boolean
+        get() = prefs.getBoolean(KEY_LEAVE_MAP_ZOOMED_IN, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LEAVE_MAP_ZOOMED_IN, value).apply()
+        }
+
+    var savedMapZoom: Double
+        get() {
+            val raw = prefs.getFloat(KEY_SAVED_MAP_ZOOM, HallstatDefaults.DEFAULT_MAP_ZOOM.toFloat()).toDouble()
+            return if (raw.isNaN()) HallstatDefaults.DEFAULT_MAP_ZOOM else raw.coerceIn(4.0, 10.0)
+        }
+        set(value) {
+            val clamped = value.coerceIn(4.0, 10.0).toFloat()
+            prefs.edit().putFloat(KEY_SAVED_MAP_ZOOM, clamped).apply()
+        }
+
     var metricToggles: WeatherMetricToggles
         get() {
             val sunArcDefault = prefs.getBoolean(KEY_METRIC_SUN_MOON, true)
@@ -446,6 +462,8 @@ class HallstatPreferences(context: Context) {
         private const val KEY_SHOW_MAP_CLOUDS = "show_map_clouds"
         private const val KEY_SHOW_MAP_WIND = "show_map_wind"
         private const val KEY_SHOW_RADAR_LOOP = "show_radar_loop"
+        private const val KEY_LEAVE_MAP_ZOOMED_IN = "leave_map_zoomed_in"
+        private const val KEY_SAVED_MAP_ZOOM = "saved_map_zoom"
         private const val KEY_METRIC_SUNRISE = "metric_sunrise"
         private const val KEY_METRIC_FEELS = "metric_feels"
         private const val KEY_METRIC_WIND = "metric_wind"

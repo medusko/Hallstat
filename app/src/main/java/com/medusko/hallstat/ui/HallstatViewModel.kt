@@ -24,6 +24,7 @@ import com.medusko.hallstat.model.ThemeMode
 import com.medusko.hallstat.model.WallConnectorStats
 import com.medusko.hallstat.model.WeatherFeedProvider
 import com.medusko.hallstat.model.WeatherMetricToggles
+import com.medusko.hallstat.ui.theme.FeelsLikeTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -64,6 +65,7 @@ data class HallstatUiState(
     val showMapClouds: Boolean = true,
     val showMapWind: Boolean = false,
     val showRadarLoop: Boolean = true,
+    val leaveMapZoomedIn: Boolean = true,
     val mapCenterLat: Double? = null,
     val mapCenterLon: Double? = null,
     val mapZoom: Double = HallstatDefaults.DEFAULT_MAP_ZOOM,
@@ -114,6 +116,8 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             showMapClouds = prefs.showMapClouds,
             showMapWind = prefs.showMapWind,
             showRadarLoop = prefs.showRadarLoop,
+            leaveMapZoomedIn = prefs.leaveMapZoomedIn,
+            mapZoom = if (prefs.leaveMapZoomedIn) prefs.savedMapZoom else HallstatDefaults.DEFAULT_MAP_ZOOM,
             weatherProvider = prefs.weatherFeedProvider
         )
     )
@@ -130,6 +134,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     private var refreshJob: Job? = null
     private var mapJob: Job? = null
     private var mapGestureDebounceJob: Job? = null
+    private var mapZoomIdleJob: Job? = null
 
     /**
      * Records the permission state. Polling is started by [onAppForegrounded] (called from onStart,
@@ -159,6 +164,8 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         pollingJob = null
         idleTimerJob?.cancel()
         idleTimerJob = null
+        mapZoomIdleJob?.cancel()
+        mapZoomIdleJob = null
     }
 
     fun onLocationPermissionUpdated(granted: Boolean) {
@@ -297,6 +304,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         return when (mode) {
             ThemeMode.DARK, ThemeMode.BLACK -> true
             ThemeMode.LIGHT -> false
+            ThemeMode.FEELS_LIKE -> FeelsLikeTheme.isDarkForWeather(_uiState.value.activeWeather)
             ThemeMode.SYSTEM -> {
                 val uiMode = getApplication<Application>().resources.configuration.uiMode
                 (uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -344,6 +352,10 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         val clampedLat = newLat.coerceIn(-82.0, 82.0)
         val wrappedLon = (((newLon + 180.0) % 360.0) + 360.0) % 360.0 - 180.0
         val clampedZoom = newZoom.coerceIn(4.0, 10.0)
+        val keepZoom = _uiState.value.leaveMapZoomedIn
+        if (keepZoom) {
+            prefs.savedMapZoom = clampedZoom
+        }
         _uiState.update {
             it.copy(
                 mapCenterLat = clampedLat,
@@ -356,14 +368,35 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             delay(280L)
             refreshActivePrecipitationMap(force = false)
         }
+        mapZoomIdleJob?.cancel()
+        if (!keepZoom) {
+            val timeoutSec = _uiState.value.idleReturnConfiguredSeconds.let { if (it > 0) it else HallstatPreferences.DEFAULT_IDLE_RETURN_SECONDS }
+            mapZoomIdleJob = viewModelScope.launch {
+                delay(timeoutSec * 1000L)
+                if (isActive && !_uiState.value.leaveMapZoomedIn) {
+                    _uiState.update {
+                        it.copy(
+                            mapCenterLat = null,
+                            mapCenterLon = null,
+                            mapZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
+                        )
+                    }
+                    refreshActivePrecipitationMap(force = false)
+                }
+            }
+        }
     }
 
-    fun resetMapViewport() {
+    fun resetMapViewport(resetZoom: Boolean = true) {
+        mapZoomIdleJob?.cancel()
+        if (resetZoom && _uiState.value.leaveMapZoomedIn) {
+            prefs.savedMapZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
+        }
         _uiState.update {
             it.copy(
                 mapCenterLat = null,
                 mapCenterLon = null,
-                mapZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
+                mapZoom = if (resetZoom) HallstatDefaults.DEFAULT_MAP_ZOOM else it.mapZoom
             )
         }
         refreshActivePrecipitationMap(force = false)
@@ -398,12 +431,13 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectLocation(locationId: String) {
+        mapZoomIdleJob?.cancel()
         _uiState.update {
             it.copy(
                 selectedLocationId = locationId,
                 mapCenterLat = null,
                 mapCenterLon = null,
-                mapZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
+                mapZoom = if (it.leaveMapZoomedIn) it.mapZoom else HallstatDefaults.DEFAULT_MAP_ZOOM
             )
         }
         val homeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
@@ -508,7 +542,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                         idleSecondsRemaining = 0,
                         mapCenterLat = null,
                         mapCenterLon = null,
-                        mapZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
+                        mapZoom = if (it.leaveMapZoomedIn) it.mapZoom else HallstatDefaults.DEFAULT_MAP_ZOOM
                     )
                 }
                 refreshActivePrecipitationMap(force = false)
@@ -537,8 +571,9 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         val next = when (_uiState.value.themeMode) {
             ThemeMode.DARK -> ThemeMode.BLACK
             ThemeMode.BLACK -> ThemeMode.LIGHT
-            ThemeMode.LIGHT -> ThemeMode.DARK
-            ThemeMode.SYSTEM -> ThemeMode.BLACK
+            ThemeMode.LIGHT -> ThemeMode.FEELS_LIKE
+            ThemeMode.FEELS_LIKE -> ThemeMode.DARK
+            ThemeMode.SYSTEM -> ThemeMode.FEELS_LIKE
         }
         prefs.themeMode = next
         _uiState.update { it.copy(themeMode = next) }
@@ -641,6 +676,26 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         prefs.showRadarLoop = enabled
         _uiState.update { it.copy(showRadarLoop = enabled) }
         if (enabled) {
+            refreshActivePrecipitationMap(force = false)
+        }
+    }
+
+    fun setLeaveMapZoomedIn(enabled: Boolean) {
+        mapZoomIdleJob?.cancel()
+        prefs.leaveMapZoomedIn = enabled
+        if (enabled) {
+            prefs.savedMapZoom = _uiState.value.mapZoom
+            _uiState.update { it.copy(leaveMapZoomedIn = true) }
+        } else {
+            prefs.savedMapZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
+            _uiState.update {
+                it.copy(
+                    leaveMapZoomedIn = false,
+                    mapCenterLat = null,
+                    mapCenterLon = null,
+                    mapZoom = HallstatDefaults.DEFAULT_MAP_ZOOM
+                 )
+            }
             refreshActivePrecipitationMap(force = false)
         }
     }
