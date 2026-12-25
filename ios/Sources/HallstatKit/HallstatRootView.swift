@@ -579,14 +579,13 @@ public struct HallstatRootView: View {
 
                         if isPortrait {
                             ZStack(alignment: .leading) {
-                                HStack(spacing: 0) {
-                                    citiesDrawerPullTab
-                                    portraitBody(
-                                        leadPad: 4,
-                                        trailPad: trailPad,
-                                        bottomPad: max(bottomPad, 10)
-                                    )
-                                }
+                                portraitBody(
+                                    leadPad: max(8, leadPad),
+                                    trailPad: trailPad,
+                                    bottomPad: max(bottomPad, 10)
+                                )
+                                citiesDrawerPullTab
+                                    .opacity(0.60)
                                 citiesDrawerOverlay(maxHeight: geo.size.height)
                             }
                         } else {
@@ -745,7 +744,8 @@ public struct HallstatRootView: View {
                         dateSize: compact ? 13.2 : 15.4,
                         palette: palette,
                         appFont: viewModel.appFont,
-                        spacing: compact ? 6 : 8
+                        spacing: compact ? 6 : 8,
+                        timeZone: viewModel.activeWeather?.resolvedTimeZone() ?? .current
                     )
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -786,7 +786,8 @@ public struct HallstatRootView: View {
                     timeSize: 22.0,
                     dateSize: 14.85,
                     palette: palette,
-                    appFont: viewModel.appFont
+                    appFont: viewModel.appFont,
+                    timeZone: viewModel.activeWeather?.resolvedTimeZone() ?? .current
                 )
             }
         }
@@ -921,18 +922,22 @@ public struct HallstatRootView: View {
         let colSpacing: CGFloat = isPhoneIdiom ? 7 : 10
         let sideFraction: CGFloat = isPhoneIdiom ? 0.24 : 0.215
         let sideW = max(isPhoneIdiom ? 154 : 182, (usableWidth - colSpacing * 2 - 22) * sideFraction)
-        return HStack(alignment: .top, spacing: colSpacing) {
+        return ZStack(alignment: .leading) {
+            HStack(alignment: .top, spacing: colSpacing) {
+                weatherWorkspacePillar(colSpacing: colSpacing)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                powerwallPillar(isPortrait: false)
+                    .frame(width: sideW)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+            .padding(.top, topPad)
+            .padding(.leading, max(6, leadPad))
+            .padding(.trailing, trailPad)
+            .padding(.bottom, bottomPad)
+
             citiesDrawerPullTab
-            weatherWorkspacePillar(colSpacing: colSpacing)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            powerwallPillar(isPortrait: false)
-                .frame(width: sideW)
-                .frame(maxHeight: .infinity, alignment: .top)
+                .opacity(0.60)
         }
-        .padding(.top, topPad)
-        .padding(.leading, leadPad)
-        .padding(.trailing, trailPad)
-        .padding(.bottom, bottomPad)
     }
 
     private func portraitBody(
@@ -943,7 +948,7 @@ public struct HallstatRootView: View {
         ScrollView {
             VStack(spacing: 10) {
                 centerWeatherPillar(isPortrait: true, twoColumnDaily: false)
-                if let w = viewModel.activeWeather, w.willRainToday {
+                if let w = viewModel.activeWeather, (w.willRainToday || viewModel.showPrecipitationMap) {
                     precipitationTimelineCard(w)
                     precipitationWeatherMapCard(w)
                         .frame(height: isPhoneIdiom ? 216 : 264)
@@ -982,7 +987,7 @@ public struct HallstatRootView: View {
                         .frame(width: 5.5, height: 5.5)
                 }
             }
-            .frame(width: 21, height: isPhoneIdiom ? 78 : 94)
+            .frame(width: 19, height: isPhoneIdiom ? 72 : 84)
             .background(
                 UnevenRoundedRectangle(
                     topLeadingRadius: 0,
@@ -1100,12 +1105,12 @@ public struct HallstatRootView: View {
 
     private var locationsPillarContent: some View {
         GeometryReader { colGeo in
-            let spacing: CGFloat = isPhoneIdiom ? 5 : 8
+            let spacing: CGFloat = isPhoneIdiom ? 4 : 6
             let count = max(1, viewModel.locations.count)
-            let visibleSlots = min(5, count)
+            let visibleSlots = min(8, count)
             let naturalH = (colGeo.size.height - spacing * CGFloat(visibleSlots - 1)) / CGFloat(visibleSlots)
-            let minCardH: CGFloat = (isPhoneIdiom ? 50 : 72) * min(fontScale, 1.65)
-            let maxCardH: CGFloat = isPhoneIdiom ? 92 * fontScale : 132 * fontScale
+            let minCardH: CGFloat = (isPhoneIdiom ? 46 : 56) * min(fontScale, 1.45)
+            let maxCardH: CGFloat = (isPhoneIdiom ? 66 : 78) * min(fontScale, 1.35)
             let targetH = min(maxCardH, max(minCardH, naturalH))
             let totalNeeded = targetH * CGFloat(count) + spacing * CGFloat(count - 1)
             let needsScroll = totalNeeded > colGeo.size.height + 1
@@ -1197,7 +1202,7 @@ public struct HallstatRootView: View {
 
     @ViewBuilder
     private func weatherWorkspacePillar(colSpacing: CGFloat) -> some View {
-        if let w = viewModel.activeWeather, w.willRainToday {
+        if let w = viewModel.activeWeather, (w.willRainToday || viewModel.showPrecipitationMap) {
             GeometryReader { wsGeo in
                 let leftW = max(200, (wsGeo.size.width - colSpacing) * 0.53)
                 let wideEnoughForFullTwoCol = leftW >= 680 * min(fontScale, 1.25)
@@ -1242,7 +1247,8 @@ public struct HallstatRootView: View {
                             dateSize: fs(12.65, pad: 17.6),
                             palette: palette,
                             appFont: viewModel.appFont,
-                            spacing: 9
+                            spacing: 9,
+                            timeZone: viewModel.activeWeather?.resolvedTimeZone() ?? .current
                         )
                         .frame(maxWidth: .infinity)
                         .padding(.bottom, 2)
@@ -1686,8 +1692,15 @@ public struct HallstatRootView: View {
         @ViewBuilder
         func solarSectionView() -> some View {
             if showSolarWidget, let w {
-                HStack {
-                    sectionHeaderTitle(t.showSolarOutlook ? "SOLAR OUTLOOK" : "DAYLIGHT ARC")
+                HStack(spacing: 4) {
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: fs(9.5, pad: 10.5, maxScale: 1.25), weight: .bold))
+                        .foregroundColor(palette.solar)
+                    Text(t.showSolarOutlook ? "SOLAR OUTLOOK" : "DAYLIGHT ARC")
+                        .font(uiFont(fs(9.0, pad: 9.8, maxScale: 1.25), weight: .black))
+                        .tracking(0.7)
+                        .foregroundColor(palette.solar)
+                        .lineLimit(1)
                     Spacer()
                 }
                 .padding(.trailing, (viewModel.isFullScreenMode && !isPortrait) ? (isPhoneIdiom ? 66 : 74) : 0)
@@ -1699,8 +1712,15 @@ public struct HallstatRootView: View {
 
         @ViewBuilder
         func powerwallHeaderView() -> some View {
-            HStack {
-                sectionHeaderTitle("POWERWALL")
+            HStack(spacing: 4) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: fs(9.5, pad: 10.5, maxScale: 1.25), weight: .bold))
+                    .foregroundColor(palette.battery)
+                Text("POWERWALL")
+                    .font(uiFont(fs(9.0, pad: 9.8, maxScale: 1.25), weight: .black))
+                    .tracking(0.7)
+                    .foregroundColor(palette.battery)
+                    .lineLimit(1)
                 Spacer()
                 if !viewModel.isFullScreenMode {
                     headerPill("Setup") {
@@ -2063,34 +2083,31 @@ struct HallstatClockView: View {
     let palette: HallstatPalette
     var appFont: AppFont = .sans
     var spacing: CGFloat = 8
+    var timeZone: TimeZone = .current
 
-    private static let time12Formatter: DateFormatter = {
+    private func formattedTime(_ date: Date) -> String {
         let f = DateFormatter()
-        f.dateFormat = "h:mm a"
-        return f
-    }()
+        f.timeZone = timeZone
+        f.dateFormat = use24Hour ? "HH:mm" : "h:mm a"
+        return f.string(from: date)
+    }
 
-    private static let time24Formatter: DateFormatter = {
+    private func formattedDate(_ date: Date) -> String {
         let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
+        f.timeZone = timeZone
         f.dateFormat = "EEE, MMM d"
-        return f
-    }()
+        return f.string(from: date)
+    }
 
     var body: some View {
         TimelineView(.everyMinute) { context in
             HStack(spacing: spacing) {
-                Text((use24Hour ? Self.time24Formatter : Self.time12Formatter).string(from: context.date))
+                Text(formattedTime(context.date))
                     .font(appFont.font(size: timeSize, weight: .black, tabularDigits: true))
                     .foregroundColor(palette.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                Text(Self.dateFormatter.string(from: context.date))
+                Text(formattedDate(context.date))
                     .font(appFont.font(size: dateSize, weight: .semibold))
                     .foregroundColor(palette.textSecondary)
                     .lineLimit(1)
@@ -2929,6 +2946,7 @@ private struct HallstatInteractiveWeatherMapCard: View {
         guard sec > 0 else { return "Precip Field" }
         let dt = Date(timeIntervalSince1970: TimeInterval(sec))
         let fmt = DateFormatter()
+        fmt.timeZone = viewModel.activeWeather?.resolvedTimeZone() ?? .current
         fmt.dateFormat = viewModel.use24HourTime ? "HH:mm" : "h:mm a"
         let prefix = activeFrame?.isNowcast == true ? "Forecast" : "Radar"
         return "\(prefix) \(fmt.string(from: dt))"
@@ -3428,9 +3446,25 @@ private struct HallstatInteractiveWeatherMapCard: View {
             activeFrameIdx = defaultObservedFrameIdx
         }
         .onChange(of: viewModel.selectedLocationId) { _, _ in
-            localLat = anchorLat
-            localLon = anchorLon
+            let nextLat = viewModel.activeLocation?.latitude ?? anchorLat
+            let nextLon = viewModel.activeLocation?.longitude ?? anchorLon
+            localLat = nextLat
+            localLon = nextLon
             localZoom = viewModel.leaveMapZoomedIn ? min(10.0, max(4.0, viewModel.mapZoom)) : HallstatDefaults.defaultMapZoom
+        }
+        .onChange(of: viewModel.activeMapData?.cityLat) { _, _ in
+            if viewModel.mapCenterLat == nil && viewModel.mapCenterLon == nil {
+                localLat = anchorLat
+                localLon = anchorLon
+                localZoom = min(10.0, max(4.0, viewModel.mapZoom))
+            }
+        }
+        .onChange(of: viewModel.activeMapData?.cityLon) { _, _ in
+            if viewModel.mapCenterLat == nil && viewModel.mapCenterLon == nil {
+                localLat = anchorLat
+                localLon = anchorLon
+                localZoom = min(10.0, max(4.0, viewModel.mapZoom))
+            }
         }
         .onChange(of: viewModel.mapZoom) { _, newZoom in
             if viewModel.mapCenterLat == nil && viewModel.mapCenterLon == nil {

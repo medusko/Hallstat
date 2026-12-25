@@ -62,6 +62,7 @@ data class HallstatUiState(
     val appFont: AppFont = AppFont.SANS,
     val showFullScreenDrawer: Boolean = false,
     val showLocationsDrawer: Boolean = false,
+    val showPrecipitationMap: Boolean = true,
     val showMapClouds: Boolean = true,
     val showMapWind: Boolean = false,
     val showRadarLoop: Boolean = true,
@@ -113,6 +114,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
             metricToggles = prefs.metricToggles,
             allowIpLocationFallback = prefs.allowIpLocationFallback,
             approximateLocationPrivacy = prefs.approximateLocationPrivacy,
+            showPrecipitationMap = prefs.showPrecipitationMap,
             showMapClouds = prefs.showMapClouds,
             showMapWind = prefs.showMapWind,
             showRadarLoop = prefs.showRadarLoop,
@@ -317,7 +319,7 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         val state = _uiState.value
         val slot = state.activeLocation
         val weather = state.activeWeather
-        if (slot == null || weather == null || !weather.willRainToday) {
+        if (slot == null || weather == null || !state.showPrecipitationMap) {
             _uiState.update { it.copy(activeMapData = null, isLoadingMap = false) }
             return
         }
@@ -432,12 +434,14 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
 
     fun selectLocation(locationId: String) {
         mapZoomIdleJob?.cancel()
+        val prevId = _uiState.value.selectedLocationId
         _uiState.update {
             it.copy(
                 selectedLocationId = locationId,
                 mapCenterLat = null,
                 mapCenterLon = null,
-                mapZoom = if (it.leaveMapZoomedIn) it.mapZoom else HallstatDefaults.DEFAULT_MAP_ZOOM
+                mapZoom = if (it.leaveMapZoomedIn) it.mapZoom else HallstatDefaults.DEFAULT_MAP_ZOOM,
+                activeMapData = if (locationId != prevId) null else it.activeMapData
             )
         }
         val homeId = _uiState.value.locations.firstOrNull()?.id ?: HallstatDefaults.CURRENT_LOCATION_ID
@@ -542,7 +546,8 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
                         idleSecondsRemaining = 0,
                         mapCenterLat = null,
                         mapCenterLon = null,
-                        mapZoom = if (it.leaveMapZoomedIn) it.mapZoom else HallstatDefaults.DEFAULT_MAP_ZOOM
+                        mapZoom = if (it.leaveMapZoomedIn) it.mapZoom else HallstatDefaults.DEFAULT_MAP_ZOOM,
+                        activeMapData = null
                     )
                 }
                 refreshActivePrecipitationMap(force = false)
@@ -652,6 +657,12 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
     fun setMetricToggles(toggles: WeatherMetricToggles) {
         prefs.metricToggles = toggles
         _uiState.update { it.copy(metricToggles = toggles) }
+    }
+
+    fun setShowPrecipitationMap(enabled: Boolean) {
+        prefs.showPrecipitationMap = enabled
+        _uiState.update { it.copy(showPrecipitationMap = enabled) }
+        refreshActivePrecipitationMap(force = false)
     }
 
     fun setShowMapClouds(enabled: Boolean) {

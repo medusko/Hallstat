@@ -124,6 +124,7 @@ fun HallstatSettingsDialog(
     onSetIdleReturnSeconds: (Int) -> Unit,
     onSetAllowIpFallback: (Boolean) -> Unit,
     onSetApproximateLocationPrivacy: (Boolean) -> Unit,
+    onSetShowPrecipitationMap: (Boolean) -> Unit,
     onSetShowMapClouds: (Boolean) -> Unit,
     onSetShowMapWind: (Boolean) -> Unit,
     onSetShowRadarLoop: (Boolean) -> Unit,
@@ -445,6 +446,9 @@ fun HallstatSettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                SelectableChip("Show Precipitation Map", state.showPrecipitationMap) {
+                                    onSetShowPrecipitationMap(!state.showPrecipitationMap)
+                                }
                                 SelectableChip("Leave Map Zoomed In", state.leaveMapZoomedIn) {
                                     onSetLeaveMapZoomedIn(!state.leaveMapZoomedIn)
                                 }

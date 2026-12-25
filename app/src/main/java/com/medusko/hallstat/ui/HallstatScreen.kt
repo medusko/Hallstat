@@ -220,20 +220,24 @@ fun HallstatScreen(
     onOpenSettings: (Int) -> Unit,
     onOpenAbout: () -> Unit
 ) {
-    var now by remember { mutableStateOf(LocalDateTime.now()) }
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
-            now = LocalDateTime.now()
             nowEpochMs = System.currentTimeMillis()
             val rem = 60_000L - (nowEpochMs % 60_000L)
             delay(rem.coerceIn(500L, 60_050L) + 50L)
         }
     }
+    val activeZone = remember(state.activeWeather?.timezoneId, state.activeWeather?.utcOffsetSeconds) {
+        state.activeWeather?.resolvedZoneId() ?: ZoneId.systemDefault()
+    }
+    val now = remember(nowEpochMs / 60_000L, activeZone) {
+        Instant.ofEpochMilli(nowEpochMs).atZone(activeZone)
+    }
     val timeText = remember(now.minute, now.hour, state.use24HourTime) {
         now.format(if (state.use24HourTime) CLOCK_24H_FMT else CLOCK_12H_FMT)
     }
-    val dateText = remember(now.dayOfYear) {
+    val dateText = remember(now.dayOfYear, now.year) {
         now.format(CLOCK_DATE_FMT)
     }
     val textScale = (state.fontScalePercent / 100f).coerceIn(1f, 2f)
@@ -294,18 +298,9 @@ fun HallstatScreen(
                         .fillMaxWidth()
                 ) {
                     if (isPortraitScreen) {
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            CitiesDrawerPullTab(
-                                hasAnyHazard = state.locations.any { loc ->
-                                    state.weatherById[loc.id]?.hazards?.isNotEmpty() == true
-                                },
-                                isDarkTheme = isDarkTheme,
-                                onOpenDrawer = { onSetLocationsDrawerOpen(true) }
-                            )
+                        Box(modifier = Modifier.fillMaxSize()) {
                             HallstatPortraitLayout(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
+                                modifier = Modifier.fillMaxSize(),
                                 state = state,
                                 isDarkTheme = isDarkTheme,
                                 timeText = timeText,
@@ -320,15 +315,6 @@ fun HallstatScreen(
                                 onUserScrollInteraction = onUserScrollInteraction,
                                 onOpenSettings = onOpenSettings
                             )
-                        }
-                    } else {
-                        // Landscape Layout: Left Cities Pull Tab + Expanded Weather Space (78%) + Powerwall (22%)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(end = 8.dp, top = 6.dp, bottom = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
                             CitiesDrawerPullTab(
                                 hasAnyHazard = state.locations.any { loc ->
                                     state.weatherById[loc.id]?.hazards?.isNotEmpty() == true
@@ -336,58 +322,76 @@ fun HallstatScreen(
                                 isDarkTheme = isDarkTheme,
                                 onOpenDrawer = { onSetLocationsDrawerOpen(true) }
                             )
-
-                            WeatherWorkspacePillar(
+                        }
+                    } else {
+                        // Landscape Layout: Expanded Weather Space (78%) + Powerwall (22%) with faded pull-tab overlay
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Row(
                                 modifier = Modifier
-                                    .weight(0.78f)
-                                    .fillMaxHeight(),
-                                location = state.activeLocation,
-                                weather = state.activeWeather,
-                                referenceWeather = state.weatherById[HallstatDefaults.CURRENT_LOCATION_ID],
-                                mapData = state.activeMapData,
-                                isLoadingMap = state.isLoadingMap,
-                                showMapClouds = state.showMapClouds,
-                                showMapWind = state.showMapWind,
-                                showRadarLoop = state.showRadarLoop,
-                                leaveMapZoomedIn = state.leaveMapZoomedIn,
-                                mapCenterLat = state.mapCenterLat,
-                                mapCenterLon = state.mapCenterLon,
-                                mapZoom = state.mapZoom,
-                                tempUnit = state.tempUnit,
-                                metricToggles = state.metricToggles,
-                                use24HourTime = state.use24HourTime,
-                                isDarkTheme = isDarkTheme,
-                                showEmbeddedClock = state.isFullScreenMode,
-                                timeText = timeText,
-                                dateText = dateText,
-                                nowEpochMs = nowEpochMs,
-                                textScale = textScale,
-                                onToggleMapClouds = onToggleMapClouds,
-                                onToggleMapWind = onToggleMapWind,
-                                onMapViewportChanged = onMapViewportChanged,
-                                onResetMapViewport = onResetMapViewport,
-                                onOpenHazards = onOpenHazards,
-                                onUserInteract = onUserScrollInteraction
-                            )
+                                    .fillMaxSize()
+                                    .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                WeatherWorkspacePillar(
+                                    modifier = Modifier
+                                        .weight(0.78f)
+                                        .fillMaxHeight(),
+                                    location = state.activeLocation,
+                                    weather = state.activeWeather,
+                                    referenceWeather = state.weatherById[HallstatDefaults.CURRENT_LOCATION_ID],
+                                    mapData = state.activeMapData,
+                                    isLoadingMap = state.isLoadingMap,
+                                    showPrecipitationMap = state.showPrecipitationMap,
+                                    showMapClouds = state.showMapClouds,
+                                    showMapWind = state.showMapWind,
+                                    showRadarLoop = state.showRadarLoop,
+                                    leaveMapZoomedIn = state.leaveMapZoomedIn,
+                                    mapCenterLat = state.mapCenterLat,
+                                    mapCenterLon = state.mapCenterLon,
+                                    mapZoom = state.mapZoom,
+                                    tempUnit = state.tempUnit,
+                                    metricToggles = state.metricToggles,
+                                    use24HourTime = state.use24HourTime,
+                                    isDarkTheme = isDarkTheme,
+                                    showEmbeddedClock = state.isFullScreenMode,
+                                    timeText = timeText,
+                                    dateText = dateText,
+                                    nowEpochMs = nowEpochMs,
+                                    textScale = textScale,
+                                    onToggleMapClouds = onToggleMapClouds,
+                                    onToggleMapWind = onToggleMapWind,
+                                    onMapViewportChanged = onMapViewportChanged,
+                                    onResetMapViewport = onResetMapViewport,
+                                    onOpenHazards = onOpenHazards,
+                                    onUserInteract = onUserScrollInteraction
+                                )
 
-                            PowerwallPillar(
-                                modifier = Modifier
-                                    .weight(0.22f)
-                                    .fillMaxHeight(),
-                                weather = state.activeWeather,
-                                metricToggles = state.metricToggles,
-                                use24HourTime = state.use24HourTime,
-                                nowEpochMs = nowEpochMs,
-                                stats = state.powerwallStats,
-                                wallConnector = state.wallConnectorStats,
-                                showWallCharger = state.powerwallConfig.showWallCharger,
+                                PowerwallPillar(
+                                    modifier = Modifier
+                                        .weight(0.22f)
+                                        .fillMaxHeight(),
+                                    weather = state.activeWeather,
+                                    metricToggles = state.metricToggles,
+                                    use24HourTime = state.use24HourTime,
+                                    nowEpochMs = nowEpochMs,
+                                    stats = state.powerwallStats,
+                                    wallConnector = state.wallConnectorStats,
+                                    showWallCharger = state.powerwallConfig.showWallCharger,
+                                    isDarkTheme = isDarkTheme,
+                                    compactFill = true,
+                                    isPortraitMode = false,
+                                    hideSetupButton = state.isFullScreenMode,
+                                    textScale = textScale,
+                                    onUserInteract = onUserScrollInteraction,
+                                    onSetupClick = { onOpenSettings(2) }
+                                )
+                            }
+                            CitiesDrawerPullTab(
+                                hasAnyHazard = state.locations.any { loc ->
+                                    state.weatherById[loc.id]?.hazards?.isNotEmpty() == true
+                                },
                                 isDarkTheme = isDarkTheme,
-                                compactFill = true,
-                                isPortraitMode = false,
-                                hideSetupButton = state.isFullScreenMode,
-                                textScale = textScale,
-                                onUserInteract = onUserScrollInteraction,
-                                onSetupClick = { onOpenSettings(2) }
+                                onOpenDrawer = { onSetLocationsDrawerOpen(true) }
                             )
                         }
                     }
@@ -738,8 +742,9 @@ private fun HallstatPortraitLayout(
             onUserInteract = onUserScrollInteraction
         )
 
-        // 2. Conditional Rain Elements: Current-Day Precipitation Timeline & Cloud/Rain Weather Map
-        if (activeWeather != null && activeWeather.willRainToday) {
+        // 2. Precipitation Timeline + Weather Map (always paired together when shown)
+        val showPrecipSection = activeWeather != null && (activeWeather.willRainToday || state.showPrecipitationMap)
+        if (activeWeather != null && showPrecipSection) {
             PrecipitationTimelineCard(
                 modifier = Modifier.fillMaxWidth(),
                 weather = activeWeather,
@@ -823,12 +828,13 @@ private fun CitiesDrawerPullTab(
     ) {
         Surface(
             shape = RoundedCornerShape(topEnd = 11.dp, bottomEnd = 11.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            shadowElevation = 4.dp,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            shadowElevation = 2.dp,
             modifier = Modifier
-                .width(21.dp)
-                .height(92.dp)
+                .width(19.dp)
+                .height(82.dp)
+                .graphicsLayer { alpha = 0.62f }
                 .clickable { onOpenDrawer() }
         ) {
             Column(
@@ -1371,12 +1377,13 @@ private fun LocationsPillar(
         }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val spacing = 6.dp
+            val spacing = 5.dp
             val spacingPx = with(density) { spacing.toPx() }
-            val slotCount = locations.size.coerceIn(1, 5)
+            val slotCount = locations.size.coerceIn(1, 8)
             val naturalHeight = (maxHeight - spacing * (slotCount - 1)) / slotCount.toFloat()
-            val minHeight = (54f * textScale.coerceAtMost(1.5f)).dp
-            val targetCardHeight = if (naturalHeight > minHeight) naturalHeight else minHeight
+            val minHeight = (48f * textScale.coerceAtMost(1.5f)).dp
+            val maxCardHeight = (68f * textScale.coerceAtMost(1.4f)).dp
+            val targetCardHeight = naturalHeight.coerceIn(minHeight, maxCardHeight)
             val totalHeight = targetCardHeight * locations.size + spacing * (locations.size - 1).coerceAtLeast(0)
             val needsScroll = totalHeight > maxHeight + 1.dp
             val stepPx = with(density) { targetCardHeight.toPx() } + spacingPx
@@ -1519,7 +1526,7 @@ private fun LocationCard(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = if (slot.isCurrentLocation) 10.dp else 4.dp, end = 9.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = if (slot.isCurrentLocation) 10.dp else 4.dp, end = 9.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (!slot.isCurrentLocation) {
@@ -1652,6 +1659,7 @@ private fun WeatherWorkspacePillar(
     referenceWeather: LocationWeather?,
     mapData: PrecipitationMapData?,
     isLoadingMap: Boolean,
+    showPrecipitationMap: Boolean,
     showMapClouds: Boolean,
     showMapWind: Boolean,
     showRadarLoop: Boolean,
@@ -1675,7 +1683,8 @@ private fun WeatherWorkspacePillar(
     onOpenHazards: () -> Unit,
     onUserInteract: () -> Unit
 ) {
-    if (weather != null && weather.willRainToday) {
+    val showPrecipColumn = weather != null && (weather.willRainToday || showPrecipitationMap)
+    if (weather != null && showPrecipColumn) {
         BoxWithConstraints(modifier = modifier) {
             val leftW = (maxWidth - 8.dp) * 0.53f
             val wideTwoCol = leftW >= (680f * textScale.coerceAtMost(1.25f)).dp
@@ -1721,28 +1730,28 @@ private fun WeatherWorkspacePillar(
                         isDarkTheme = isDarkTheme
                     )
                     PrecipitationWeatherMapCard(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        location = location,
-                        weather = weather,
-                        mapData = mapData,
-                        isLoadingMap = isLoadingMap,
-                        showMapClouds = showMapClouds,
-                        showMapWind = showMapWind,
-                        showRadarLoop = showRadarLoop,
-                        leaveMapZoomedIn = leaveMapZoomedIn,
-                        mapCenterLat = mapCenterLat,
-                        mapCenterLon = mapCenterLon,
-                        mapZoom = mapZoom,
-                        tempUnit = tempUnit,
-                        use24HourTime = use24HourTime,
-                        isDarkTheme = isDarkTheme,
-                        onToggleMapClouds = onToggleMapClouds,
-                        onToggleMapWind = onToggleMapWind,
-                        onMapViewportChanged = onMapViewportChanged,
-                        onResetMapViewport = onResetMapViewport
-                    )
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            location = location,
+                            weather = weather,
+                            mapData = mapData,
+                            isLoadingMap = isLoadingMap,
+                            showMapClouds = showMapClouds,
+                            showMapWind = showMapWind,
+                            showRadarLoop = showRadarLoop,
+                            leaveMapZoomedIn = leaveMapZoomedIn,
+                            mapCenterLat = mapCenterLat,
+                            mapCenterLon = mapCenterLon,
+                            mapZoom = mapZoom,
+                            tempUnit = tempUnit,
+                            use24HourTime = use24HourTime,
+                            isDarkTheme = isDarkTheme,
+                            onToggleMapClouds = onToggleMapClouds,
+                            onToggleMapWind = onToggleMapWind,
+                            onMapViewportChanged = onMapViewportChanged,
+                            onResetMapViewport = onResetMapViewport
+                        )
                 }
             }
         }
@@ -2605,7 +2614,7 @@ private fun PrecipitationWeatherMapCard(
     var localLon by remember(location?.id) { mutableStateOf(mapCenterLon ?: anchorLon) }
     var localZoom by remember(location?.id) { mutableStateOf(mapZoom.coerceIn(4.0, 10.0)) }
 
-    LaunchedEffect(mapCenterLat, mapCenterLon, mapZoom, anchorLat, anchorLon) {
+    LaunchedEffect(location?.id, mapCenterLat, mapCenterLon, mapZoom, anchorLat, anchorLon) {
         if (mapCenterLat == null || mapCenterLon == null) {
             localLat = anchorLat
             localLon = anchorLon
@@ -2652,10 +2661,11 @@ private fun PrecipitationWeatherMapCard(
     }
 
     val activeEpochSec = activeFrame?.epochSec ?: mapData?.radarTimestampSec
-    val radarTimeLabel = remember(activeEpochSec, activeFrame?.isNowcast, use24HourTime) {
+    val radarZone = remember(weather.timezoneId, weather.utcOffsetSeconds) { weather.resolvedZoneId() }
+    val radarTimeLabel = remember(activeEpochSec, activeFrame?.isNowcast, use24HourTime, radarZone) {
         if (activeEpochSec != null && activeEpochSec > 0L) {
             try {
-                val zdt = Instant.ofEpochSecond(activeEpochSec).atZone(ZoneId.systemDefault())
+                val zdt = Instant.ofEpochSecond(activeEpochSec).atZone(radarZone)
                 val fmt = if (use24HourTime) CLOCK_24H_FMT else CLOCK_12H_FMT
                 val prefix = if (activeFrame?.isNowcast == true) "Forecast" else "Radar"
                 "$prefix ${zdt.format(fmt)}"
@@ -3975,21 +3985,32 @@ private fun PowerwallPillar(
 
     val showSolarWidget = weather != null && (metricToggles.showSolarOutlook || metricToggles.showSunArcMoon)
 
+    val solarHeaderColor = if (isDarkTheme) SolarAmber else SolarAmberLight
     val solarSectionContent: @Composable () -> Unit = {
         if (showSolarWidget && weather != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = if (hideSetupButton && !isPortraitMode) 28.dp else 0.dp)
-                    .padding(start = 2.dp, end = if (hideSetupButton && !isPortraitMode) 74.dp else 2.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(start = 2.dp, end = if (hideSetupButton && !isPortraitMode) 68.dp else 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.WbSunny,
+                    contentDescription = null,
+                    tint = solarHeaderColor,
+                    modifier = Modifier.size(12.dp)
+                )
                 Text(
                     text = if (metricToggles.showSolarOutlook) "SOLAR OUTLOOK" else "DAYLIGHT ARC",
                     fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.5.sp,
+                    color = solarHeaderColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             SolarOutlookCard(
@@ -4016,13 +4037,27 @@ private fun PowerwallPillar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "POWERWALL",
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    tint = batteryColor,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "POWERWALL",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.5.sp,
+                    color = batteryColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             if (!hideSetupButton) {
                 LighterHeaderPillButton(
                     label = "Setup",

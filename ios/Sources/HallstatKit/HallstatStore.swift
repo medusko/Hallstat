@@ -97,6 +97,14 @@ public final class HallstatStore {
         set { defaults.set(newValue, forKey: "approx_location_privacy") }
     }
 
+    public var showPrecipitationMap: Bool {
+        get {
+            if defaults.object(forKey: "show_precipitation_map") == nil { return true }
+            return defaults.bool(forKey: "show_precipitation_map")
+        }
+        set { defaults.set(newValue, forKey: "show_precipitation_map") }
+    }
+
     public var showMapClouds: Bool {
         get {
             if defaults.object(forKey: "show_map_clouds") == nil { return true }

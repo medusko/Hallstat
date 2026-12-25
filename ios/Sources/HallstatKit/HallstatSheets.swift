@@ -320,6 +320,10 @@ struct HallstatSettingsSheet: View {
             }
 
             Section("Precipitation Map (Overlays & Zoom)") {
+                Toggle("Show Precipitation Map", isOn: Binding(
+                    get: { viewModel.showPrecipitationMap },
+                    set: { viewModel.setShowPrecipitationMap($0) }
+                ))
                 Toggle("Leave Map Zoomed In", isOn: Binding(
                     get: { viewModel.leaveMapZoomedIn },
                     set: { viewModel.setLeaveMapZoomedIn($0) }
@@ -329,27 +333,35 @@ struct HallstatSettingsSheet: View {
                 Toggle("Radar Loop Scrubber", isOn: $viewModel.showRadarLoop)
             }
 
-            Section {
-                Picker("Weather Feed", selection: $viewModel.weatherProvider) {
-                    ForEach(WeatherFeedProvider.allCases) { feed in
-                        Text(feed.label).tag(feed)
-                    }
-                }
-                Toggle("Full Screen Mode", isOn: $viewModel.isFullScreenMode)
-                Toggle("24-Hour Clock", isOn: $viewModel.use24HourTime)
-                Toggle("Portrait Layout", isOn: $viewModel.isPortraitOverride)
-                Picker("Units", selection: $viewModel.tempUnit) {
-                    ForEach(TempUnit.allCases) { unit in
-                        Text(unit.symbol).tag(unit)
-                    }
-                }
+            Section("Appearance & Layout") {
                 Picker("Theme", selection: $viewModel.themeMode) {
                     ForEach(ThemeMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
                     }
                 }
+                Toggle("Full Screen Mode", isOn: $viewModel.isFullScreenMode)
+                Toggle("Portrait Layout", isOn: $viewModel.isPortraitOverride)
+            }
+
+            Section("Clock, Units & Weather Feed") {
+                Toggle("24-Hour Clock", isOn: $viewModel.use24HourTime)
+                Picker("Units", selection: $viewModel.tempUnit) {
+                    ForEach(TempUnit.allCases) { unit in
+                        Text(unit.symbol).tag(unit)
+                    }
+                }
+                Picker("Weather Feed", selection: $viewModel.weatherProvider) {
+                    ForEach(WeatherFeedProvider.allCases) { feed in
+                        Text(feed.label).tag(feed)
+                    }
+                }
+            }
+
+            Section {
                 Toggle("Approximate Location Privacy (~1 km)", isOn: $viewModel.approximateLocationPrivacy)
                 Toggle("IP-Based Current Location", isOn: $viewModel.allowIpFallback)
+            } header: {
+                Text("Privacy & Location")
             } footer: {
                 Text("IP-based location is off by default. When on, Hallstat sends your public IP address to geojs.io (at most once per hour) to estimate your city. Off keeps the last saved current location.")
             }

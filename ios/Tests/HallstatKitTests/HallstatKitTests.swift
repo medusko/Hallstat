@@ -351,7 +351,7 @@ final class HallstatKitTests: XCTestCase {
         XCTAssertTrue(decodedToggles.showMoonPhase)
         XCTAssertTrue(decodedToggles.showSolarOutlook)
         XCTAssertTrue(decodedToggles.showSunArcMoon)
-        XCTAssertEqual(HallstatDefaults.defaultMapZoom, 7.3, accuracy: 0.001)
+        XCTAssertEqual(HallstatDefaults.defaultMapZoom, 7.9, accuracy: 0.001)
 
         let rvTimeline = #"""
         {"host":"https://tilecache.rainviewer.com","radar":{"past":[{"time":1797817800,"path":"/v2/radar/f1"},{"time":1797818400,"path":"/v2/radar/f2"}],"nowcast":[{"time":1797819000,"path":"/v2/radar/n1"}]}}
@@ -523,7 +523,7 @@ final class HallstatKitTests: XCTestCase {
         vm.resetMapViewport(resetZoom: false)
         XCTAssertEqual(vm.mapZoom, 8.9, accuracy: 0.001)
 
-        // Explicit zoom reset returns to default 7.3
+        // Explicit zoom reset returns to default 7.9
         vm.resetMapViewport(resetZoom: true)
         XCTAssertEqual(vm.mapZoom, HallstatDefaults.defaultMapZoom, accuracy: 0.001)
 

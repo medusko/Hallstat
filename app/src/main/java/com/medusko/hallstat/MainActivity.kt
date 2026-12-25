@@ -138,6 +138,7 @@ class MainActivity : ComponentActivity() {
                         onSetIdleReturnSeconds = viewModel::setIdleReturnSeconds,
                         onSetAllowIpFallback = viewModel::setAllowIpLocationFallback,
                         onSetApproximateLocationPrivacy = viewModel::setApproximateLocationPrivacy,
+                        onSetShowPrecipitationMap = viewModel::setShowPrecipitationMap,
                         onSetShowMapClouds = viewModel::setShowMapClouds,
                         onSetShowMapWind = viewModel::setShowMapWind,
                         onSetShowRadarLoop = viewModel::setShowRadarLoop,

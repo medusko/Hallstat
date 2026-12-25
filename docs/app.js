@@ -8,7 +8,7 @@
   const LOGIN_BACKOFF_MS = 5 * 60 * 1000;
   const IP_GEO_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
   const MAX_LOCATIONS = 20;
-  const DEFAULT_MAP_ZOOM = 7.3;
+  const DEFAULT_MAP_ZOOM = 7.9;
 
   const DEFAULT_LOCATIONS = [
     { id: "current", isCurrent: true, name: "Current Location", region: "Detecting...", latitude: 37.7749, longitude: -122.4194 },
@@ -32,6 +32,7 @@
     idleReturnSeconds: 60,
     allowIpFallback: false,
     approximateLocationPrivacy: true,
+    showPrecipitationMap: true,
     showMapClouds: true,
     showMapWind: false,
     showRadarLoop: true,
@@ -247,6 +248,7 @@
         hideCurrentLocation: hideCurrent,
         allowIpFallback: parsed.allowIpFallback === true,
         approximateLocationPrivacy: parsed.approximateLocationPrivacy !== false,
+        showPrecipitationMap: parsed.showPrecipitationMap !== false,
         showMapClouds: parsed.showMapClouds !== false,
         showMapWind: parsed.showMapWind === true,
         showRadarLoop: parsed.showRadarLoop !== false,
@@ -955,6 +957,7 @@
     }
     const total = effectiveTodayPrecipMm(w);
     if (total >= 0.05) return `Earlier precipitation tapering off \u2022 ${fmtPrecip(total)} today`;
+    if (maxProb <= 0) return "No precipitation expected today";
     return `Scattered rain chance (${maxProb}% peak)`;
   }
 
@@ -1596,6 +1599,7 @@
     }
     if (mapZoomIdleTimer) { clearTimeout(mapZoomIdleTimer); mapZoomIdleTimer = 0; }
     state.selectedId = locId;
+    lastResolvedMapState = null;
     const keepZoom = state.settings.leaveMapZoomedIn !== false;
     mapViewport = {
       locationId: locId,
@@ -1618,6 +1622,7 @@
     if (ms <= 0 || state.selectedId === "current") return;
     state.idleTimer = setTimeout(() => {
       state.selectedId = "current";
+      lastResolvedMapState = null;
       const keepZoom = state.settings.leaveMapZoomedIn !== false;
       mapViewport = {
         locationId: "current",
@@ -1632,12 +1637,54 @@
 
   function renderClock() {
     const now = new Date();
-    const t = now.toLocaleTimeString("en-US", {
-      hour: state.settings.use24Hour ? "2-digit" : "numeric",
-      minute: "2-digit",
-      hour12: !state.settings.use24Hour
-    });
-    const d = now.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+    const w = activeWeatherSnapshot();
+    const tzId = w && w.timezoneId ? String(w.timezoneId) : "";
+    let t = "";
+    let d = "";
+    if (tzId) {
+      try {
+        t = now.toLocaleTimeString("en-US", {
+          timeZone: tzId,
+          hour: state.settings.use24Hour ? "2-digit" : "numeric",
+          minute: "2-digit",
+          hour12: !state.settings.use24Hour
+        });
+        d = now.toLocaleDateString("en-US", {
+          timeZone: tzId,
+          weekday: "short",
+          month: "short",
+          day: "numeric"
+        });
+      } catch {
+        t = "";
+        d = "";
+      }
+    }
+    if (!t) {
+      const offsetSec = (w && Number.isFinite(Number(w.utcOffsetSeconds))) ? Number(w.utcOffsetSeconds) : null;
+      if (offsetSec !== null) {
+        const shifted = new Date(now.getTime() + offsetSec * 1000);
+        t = shifted.toLocaleTimeString("en-US", {
+          timeZone: "UTC",
+          hour: state.settings.use24Hour ? "2-digit" : "numeric",
+          minute: "2-digit",
+          hour12: !state.settings.use24Hour
+        });
+        d = shifted.toLocaleDateString("en-US", {
+          timeZone: "UTC",
+          weekday: "short",
+          month: "short",
+          day: "numeric"
+        });
+      } else {
+        t = now.toLocaleTimeString("en-US", {
+          hour: state.settings.use24Hour ? "2-digit" : "numeric",
+          minute: "2-digit",
+          hour12: !state.settings.use24Hour
+        });
+        d = now.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+      }
+    }
     document.getElementById("clockTime").textContent = t;
     document.getElementById("clockDate").textContent = d;
     document.getElementById("fsClockTime").textContent = t;
@@ -1931,12 +1978,22 @@
     renderSolarAndAstronomyCards(w, srVal, ssVal);
 
     const raining = computeWillRainToday(w);
+    const showMap = state.settings.showPrecipitationMap !== false;
+    const showSideColumn = raining || showMap;
     const wsEl = document.getElementById("weatherWorkspace");
     const rainColEl = document.getElementById("rainColumn");
-    if (wsEl) wsEl.setAttribute("data-raining", String(raining));
-    if (rainColEl) rainColEl.classList.toggle("hidden", !raining);
+    const timelineCardEl = document.getElementById("rainTimelineCard");
+    const mapCardEl = document.getElementById("rainMapCard");
+    if (wsEl) wsEl.setAttribute("data-raining", String(showSideColumn));
+    if (rainColEl) rainColEl.classList.toggle("hidden", !showSideColumn);
+    if (timelineCardEl) timelineCardEl.classList.toggle("hidden", !showSideColumn);
+    if (mapCardEl) mapCardEl.classList.toggle("hidden", !showSideColumn);
 
-    if (raining) {
+    if (showSideColumn) {
+      renderPrecipitationTimeline(w);
+    }
+
+    if (showMap) {
       if (mapViewport.locationId !== slot.id) {
         const keepZoom = state.settings.leaveMapZoomedIn !== false;
         mapViewport = {
@@ -1946,7 +2003,6 @@
           zoom: keepZoom ? Math.max(4, Math.min(10, Number(mapViewport.zoom) || Number(state.settings.savedMapZoom) || DEFAULT_MAP_ZOOM)) : DEFAULT_MAP_ZOOM
         };
       }
-      renderPrecipitationTimeline(w);
       lastRenderedMapArgs = { slot, w };
       syncMapOverlayControlsUi(w);
       refreshAndDrawPrecipitationMap(slot, w, false);
@@ -3207,6 +3263,7 @@
     document.getElementById("chkPollen").checked = state.settings.metrics.pollen !== false;
     document.getElementById("chkSolarOutlook").checked = state.settings.metrics.solarOutlook !== false;
     document.getElementById("chkSunMoon").checked = state.settings.metrics.sunMoon !== false;
+    document.getElementById("chkShowPrecipMap").checked = state.settings.showPrecipitationMap !== false;
     document.getElementById("chkLeaveMapZoomed").checked = state.settings.leaveMapZoomedIn !== false;
     document.getElementById("chkMapClouds").checked = state.settings.showMapClouds !== false;
     document.getElementById("chkMapWind").checked = state.settings.showMapWind === true;
@@ -3540,6 +3597,11 @@
   };
   document.getElementById("btnMapClouds").addEventListener("click", toggleMapClouds);
   document.getElementById("btnMapWind").addEventListener("click", toggleMapWind);
+  document.getElementById("chkShowPrecipMap").addEventListener("change", (e) => {
+    state.settings.showPrecipitationMap = e.target.checked;
+    saveSettings();
+    renderCenterWeather();
+  });
   document.getElementById("chkLeaveMapZoomed").addEventListener("change", (e) => {
     if (mapZoomIdleTimer) { clearTimeout(mapZoomIdleTimer); mapZoomIdleTimer = 0; }
     state.settings.leaveMapZoomedIn = e.target.checked;

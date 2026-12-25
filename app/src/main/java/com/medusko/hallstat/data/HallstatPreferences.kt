@@ -171,6 +171,12 @@ class HallstatPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_APPROX_LOCATION_PRIVACY, value).apply()
         }
 
+    var showPrecipitationMap: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_PRECIPITATION_MAP, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_PRECIPITATION_MAP, value).apply()
+        }
+
     var showMapClouds: Boolean
         get() = prefs.getBoolean(KEY_SHOW_MAP_CLOUDS, true)
         set(value) {
@@ -459,6 +465,7 @@ class HallstatPreferences(context: Context) {
         private const val KEY_IDLE_RETURN_SECONDS = "idle_return_seconds"
         private const val KEY_ALLOW_IP_FALLBACK = "allow_ip_fallback"
         private const val KEY_APPROX_LOCATION_PRIVACY = "approx_location_privacy"
+        private const val KEY_SHOW_PRECIPITATION_MAP = "show_precipitation_map"
         private const val KEY_SHOW_MAP_CLOUDS = "show_map_clouds"
         private const val KEY_SHOW_MAP_WIND = "show_map_wind"
         private const val KEY_SHOW_RADAR_LOOP = "show_radar_loop"

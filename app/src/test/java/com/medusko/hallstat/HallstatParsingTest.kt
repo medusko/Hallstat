@@ -204,7 +204,7 @@ class HallstatParsingTest {
         assertFalse(allOff.hasStripMetrics)
         assertTrue(WeatherMetricToggles().anyEnabled)
         assertTrue(WeatherMetricToggles().showMoonPhase)
-        assertEquals(7.3, com.medusko.hallstat.model.HallstatDefaults.DEFAULT_MAP_ZOOM, 0.001)
+        assertEquals(7.9, com.medusko.hallstat.model.HallstatDefaults.DEFAULT_MAP_ZOOM, 0.001)
         val sampleMoon = com.medusko.hallstat.model.AstronomyHelper.moonPhase(1_734_739_200_000L)
         assertTrue(sampleMoon.compactMetricLabel.contains("%"))
         assertEquals("68°", TempUnit.FAHRENHEIT.formatTemp(68.0))

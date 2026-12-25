@@ -150,7 +150,7 @@
 
         <!-- Conditional Rain Column: Current-Day Precipitation Timeline & Cloud/Rain Weather Map -->
         <section id="rainColumn" class="rain-column hidden" aria-label="Precipitation timeline and weather map">
-          <div class="surface-card rain-timeline-card">
+          <div id="rainTimelineCard" class="surface-card rain-timeline-card">
             <div class="rain-card-head">
               <span class="rain-card-title">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
@@ -168,7 +168,7 @@
             </div>
           </div>
 
-          <div class="surface-card rain-map-card">
+          <div id="rainMapCard" class="surface-card rain-map-card">
             <div class="rain-card-head">
               <span class="rain-card-title map-title">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="3" x2="12" y2="12"/></svg>
@@ -220,13 +220,24 @@
       <section class="pillar pillar-right" aria-label="Solar outlook and Tesla Powerwall telemetry">
         <div id="solarOutlookSection" class="solar-outlook-section hidden">
           <div class="pillar-header solar-pillar-header">
-            <span id="solarSectionLabel" class="section-label">SOLAR OUTLOOK</span>
+            <span class="rain-card-title solar-title">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="12" r="5"/>
+                <path d="M12 2v3M12 19v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M2 12h3M19 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              <span id="solarSectionLabel">SOLAR OUTLOOK</span>
+            </span>
           </div>
           <div id="solarOutlookCard" class="surface-card solar-outlook-card"></div>
         </div>
 
         <div id="pwSectionHeader" class="pillar-header">
-          <span class="section-label">POWERWALL</span>
+          <span class="rain-card-title powerwall-title">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+              <path d="M13 2 4 14h6l-1 8 9-12h-6z"/>
+            </svg>
+            <span>POWERWALL</span>
+          </span>
           <button id="btnPowerwallSetup" class="header-pill-btn" type="button">Setup</button>
         </div>
 
@@ -403,6 +414,7 @@
           <div class="field-group">
             <label>Precipitation Map (Overlays &amp; Zoom)</label>
             <div class="metric-checkbox-grid">
+              <label class="chip-check"><input id="chkShowPrecipMap" type="checkbox" checked>Show Precipitation Map</label>
               <label class="chip-check"><input id="chkLeaveMapZoomed" type="checkbox" checked>Leave Map Zoomed In</label>
               <label class="chip-check"><input id="chkMapClouds" type="checkbox" checked>Cloud Coverage</label>
               <label class="chip-check"><input id="chkMapWind" type="checkbox">Wind Overlay</label>

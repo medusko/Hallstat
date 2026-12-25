@@ -1144,7 +1144,8 @@ public struct LocationWeather: Codable, Equatable {
             if total >= 0.05 {
                 return "Earlier precipitation tapering off • \(tempUnit.formatPrecip(total)) today"
             }
-            return "Scattered rain chance (\(maxTodayPrecipProb())% peak)"
+            let peakProb = maxTodayPrecipProb()
+            return peakProb <= 0 ? "No precipitation expected today" : "Scattered rain chance (\(peakProb)% peak)"
         }
     }
 
@@ -1442,7 +1443,7 @@ public enum HallstatDefaults {
         LocationSlot(id: "custom_4", isCurrentLocation: false, name: "Hallstatt", region: "Upper Austria, AT", latitude: 47.5622, longitude: 13.6493)
     ]
 
-    public static let defaultMapZoom: Double = 7.3
+    public static let defaultMapZoom: Double = 7.9
 }
 
 public enum HallstatPrivacy {

@@ -812,7 +812,9 @@ data class LocationWeather(
                 if (total >= 0.05) {
                     "Earlier precipitation tapering off • ${tempUnit.formatPrecip(total)} today"
                 } else {
-                    "Scattered rain chance (${maxTodayPrecipProb()}% peak)"
+                    val peakProb = maxTodayPrecipProb()
+                    if (peakProb <= 0) "No precipitation expected today"
+                    else "Scattered rain chance ($peakProb% peak)"
                 }
             }
         }
@@ -1051,7 +1053,7 @@ object HallstatDefaults {
         )
     )
 
-    const val DEFAULT_MAP_ZOOM = 7.3
+    const val DEFAULT_MAP_ZOOM = 7.9
 }
 
 object HallstatPrivacy {

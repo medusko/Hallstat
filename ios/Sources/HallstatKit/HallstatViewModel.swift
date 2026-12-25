@@ -22,6 +22,7 @@ public final class HallstatViewModel: ObservableObject {
     @Published public var appFont: AppFont
     @Published public var allowIpFallback: Bool
     @Published public var approximateLocationPrivacy: Bool
+    @Published public var showPrecipitationMap: Bool
     @Published public var showMapClouds: Bool
     @Published public var showMapWind: Bool
     @Published public var showRadarLoop: Bool
@@ -79,6 +80,7 @@ public final class HallstatViewModel: ObservableObject {
         self.appFont = store.appFont
         self.allowIpFallback = store.allowIpFallback
         self.approximateLocationPrivacy = store.approximateLocationPrivacy
+        self.showPrecipitationMap = store.showPrecipitationMap
         self.showMapClouds = store.showMapClouds
         self.showMapWind = store.showMapWind
         self.showRadarLoop = store.showRadarLoop
@@ -247,7 +249,7 @@ public final class HallstatViewModel: ObservableObject {
 
     public func refreshActiveMapIfNeeded(force: Bool = false, systemIsDark: Bool = true) {
         mapTask?.cancel()
-        guard let slot = activeLocation, let weather = activeWeather, weather.willRainToday else {
+        guard let slot = activeLocation, let weather = activeWeather, showPrecipitationMap else {
             activeMapData = nil
             isLoadingMap = false
             return
@@ -327,6 +329,12 @@ public final class HallstatViewModel: ObservableObject {
         refreshActiveMapIfNeeded(force: false, systemIsDark: systemIsDark)
     }
 
+    public func setShowPrecipitationMap(_ enabled: Bool, systemIsDark: Bool = true) {
+        showPrecipitationMap = enabled
+        store.showPrecipitationMap = enabled
+        refreshActiveMapIfNeeded(force: false, systemIsDark: systemIsDark)
+    }
+
     public func setLeaveMapZoomedIn(_ enabled: Bool, systemIsDark: Bool = true) {
         mapZoomIdleTask?.cancel()
         leaveMapZoomedIn = enabled
@@ -359,6 +367,7 @@ public final class HallstatViewModel: ObservableObject {
         mapZoomIdleTask?.cancel()
         mapCenterLat = nil
         mapCenterLon = nil
+        activeMapData = nil
         if !leaveMapZoomedIn {
             mapZoom = HallstatDefaults.defaultMapZoom
         }
@@ -376,6 +385,7 @@ public final class HallstatViewModel: ObservableObject {
             selectedLocationId = HallstatDefaults.currentLocationId
             mapCenterLat = nil
             mapCenterLon = nil
+            activeMapData = nil
             if !leaveMapZoomedIn {
                 mapZoom = HallstatDefaults.defaultMapZoom
             }
@@ -535,6 +545,7 @@ public final class HallstatViewModel: ObservableObject {
         store.appFont = appFont
         store.allowIpFallback = allowIpFallback
         store.approximateLocationPrivacy = approximateLocationPrivacy
+        store.showPrecipitationMap = showPrecipitationMap
         store.showMapClouds = showMapClouds
         store.showMapWind = showMapWind
         store.showRadarLoop = showRadarLoop
