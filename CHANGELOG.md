@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.0.0-rc.5] - 2026-12-24 - Location-Synced Clock, Paired Precipitation Views, Map Switching Fix & UI Polish
+
+### Added
+- **Location-Synced Clock & Radar Timestamps:** Switching to a city in another timezone now updates the top-bar clock, full-screen embedded clock, and radar timestamp to that location's local time and date across Android, iOS, iPadOS, and Web.
+- **Matching Colored Section Headings:** Updated `POWERWALL` with a bold uppercase heading and bolt icon in light green and `SOLAR OUTLOOK` / `DAYLIGHT ARC` with a matching sun icon in amber to match the `PRECIPITATION TIMELINE` and `PRECIPITATION MAP` header style across all platforms.
+- **Organized iOS Settings Sections:** Split the Display settings group into clearly labeled `Appearance & Layout`, `Clock, Units & Weather Feed`, and `Privacy & Location` sections.
+
+### Changed
+- **Paired Precipitation Timeline & Map:** Always displays both `PRECIPITATION TIMELINE` and `PRECIPITATION MAP` together whenever the side column is shown (including dry cities such as Perth), with clear `"No precipitation expected today"` dry-day messaging when chance is `0%`.
+- **Higher Default Map Zoom (+50%):** Increased default map zoom from `z7.3` to `z7.9` (1.5x WebMercator scale) across Android, iOS, iPadOS, and Web.
+- **Faded Overlay Cities Pull-Tab:** Converted the left-edge `>` cities pull-tab into a translucent overlay positioned over the first column so it no longer reserves a vertical gutter.
+- **Compact Cities Drawer Cards:** Reduced city card height and spacing so more saved cities fit on screen while keeping comfortable padding.
+
+### Fixed
+- **Blank Map When Switching Cities:** Cleared stale map snapshots on city switch and idle auto-return and anchored viewport recentering directly to the newly active location so map tiles render reliably after switching cities or returning home.
+
 ## [1.0.0-rc.4] - 2026-12-24 - Feels Like Blurred Weather Theme, Persistent Map Zoom & Proxy OAuth Recovery
 
 ### Added

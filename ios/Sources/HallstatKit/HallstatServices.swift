@@ -1341,7 +1341,7 @@ public final class HallstatNetworkClient {
     private var openMeteoCooldownUntil: Date = .distantPast
     private var lastGoodWeatherByGrid: [String: LocationWeather] = [:]
     private static let openMeteoCooldownSec: TimeInterval = 15 * 60
-    private static let userAgentHeader = "HallstatApple/1.0-rc.4 (https://medusko.com; support@medusko.com)"
+    private static let userAgentHeader = "HallstatApple/1.0-rc.5 (https://medusko.com; support@medusko.com)"
 
     private static func privateConfiguration(_ base: URLSessionConfiguration, timeout: TimeInterval) -> URLSessionConfiguration {
         base.timeoutIntervalForRequest = timeout
@@ -1868,7 +1868,7 @@ public final class HallstatNetworkClient {
 
         guard let url = URL(string: urlStr) else { return nil }
         var req = URLRequest(url: url)
-        req.setValue("HallstatApple/1.0-rc.4 (https://medusko.com; support@medusko.com)", forHTTPHeaderField: "User-Agent")
+        req.setValue("HallstatApple/1.0-rc.5 (https://medusko.com; support@medusko.com)", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await wanSession.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               !data.isEmpty,

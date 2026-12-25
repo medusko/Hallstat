@@ -506,8 +506,8 @@ final class HallstatKitTests: XCTestCase {
         let (store, _) = makeStore()
         XCTAssertTrue(store.leaveMapZoomedIn)
         XCTAssertEqual(store.savedMapZoom, HallstatDefaults.defaultMapZoom, accuracy: 0.001)
-        XCTAssertEqual(HallstatDefaults.versionName, "1.0.0-rc.4")
-        XCTAssertEqual(HallstatDefaults.buildNumber, 7)
+        XCTAssertEqual(HallstatDefaults.versionName, "1.0.0-rc.5")
+        XCTAssertEqual(HallstatDefaults.buildNumber, 8)
 
         let vm = HallstatViewModel(store: store)
         XCTAssertTrue(vm.leaveMapZoomedIn)
