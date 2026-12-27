@@ -796,12 +796,23 @@ public struct PositionedTileData: Equatable {
     public let tileX: Int
     public let tileY: Int
     public let data: Data
+    /// Stable identity (source, epoch, zoom, x, y) used to reuse the decoded image across frames.
+    public let cacheKey: String
 
-    public init(zoom: Int, tileX: Int, tileY: Int, data: Data) {
+    public init(zoom: Int, tileX: Int, tileY: Int, data: Data, cacheKey: String = "") {
         self.zoom = zoom
         self.tileX = tileX
         self.tileY = tileY
         self.data = data
+        self.cacheKey = cacheKey
+    }
+
+    public static func == (lhs: PositionedTileData, rhs: PositionedTileData) -> Bool {
+        // Comparing keys avoids byte-comparing tile payloads whenever SwiftUI diffs map state.
+        if !lhs.cacheKey.isEmpty || !rhs.cacheKey.isEmpty {
+            return lhs.cacheKey == rhs.cacheKey && lhs.tileX == rhs.tileX && lhs.tileY == rhs.tileY && lhs.zoom == rhs.zoom
+        }
+        return lhs.zoom == rhs.zoom && lhs.tileX == rhs.tileX && lhs.tileY == rhs.tileY && lhs.data == rhs.data
     }
 }
 
@@ -1204,29 +1215,25 @@ public struct LocationWeather: Codable, Equatable {
 
     public func formattedCurrentTimeWithUtc(at now: Date = Date(), use24Hour: Bool) -> String {
         let tz = resolvedTimeZone()
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.amSymbol = "AM"
-        fmt.pmSymbol = "PM"
-        fmt.timeZone = tz
-        fmt.dateFormat = use24Hour ? "HH:mm" : "h:mm a"
+        let fmt = HallstatFormatterCache.formatter(
+            format: use24Hour ? "HH:mm" : "h:mm a",
+            timeZone: tz,
+            localeId: "en_US_POSIX",
+            uppercaseAmPm: true
+        )
         let timeStr = fmt.string(from: now)
         let offsetSecs = resolvedOffsetSeconds(at: now)
         return "Current time: \(timeStr) (\(Self.formatUtcOffset(offsetSecs)))"
     }
 
     public func formattedLastRefreshed(at now: Date = Date(), use24Hour: Bool) -> String {
-        let timeFmt = DateFormatter()
-        timeFmt.locale = Locale(identifier: "en_US_POSIX")
-        timeFmt.amSymbol = "AM"
-        timeFmt.pmSymbol = "PM"
-        timeFmt.timeZone = .current
-        timeFmt.dateFormat = use24Hour ? "HH:mm" : "h:mm a"
-
-        let dateFmt = DateFormatter()
-        dateFmt.locale = Locale(identifier: "en_US")
-        dateFmt.timeZone = .current
-        dateFmt.dateFormat = "MMMM d, yyyy"
+        let timeFmt = HallstatFormatterCache.formatter(
+            format: use24Hour ? "HH:mm" : "h:mm a",
+            timeZone: .current,
+            localeId: "en_US_POSIX",
+            uppercaseAmPm: true
+        )
+        let dateFmt = HallstatFormatterCache.formatter(format: "MMMM d, yyyy", timeZone: .current, localeId: "en_US")
 
         let mins = max(0, Int(now.timeIntervalSince(updatedAt) / 60.0))
         let agoLabel = mins == 0 ? "(<1 min ago)" : "(\(mins) min ago)"
@@ -1424,7 +1431,7 @@ public enum HallstatDefaults {
            !v.contains("$(") {
             return v
         }
-        return "1.0.0-rc.5"
+        return "1.0.0-rc.6"
     }
     public static var buildNumber: Int {
         if Bundle.main.bundleIdentifier?.hasPrefix("com.medusko.hallstat") == true,

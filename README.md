@@ -6,7 +6,7 @@
 
 - **Live Web App (GitHub Pages):** [medusko.github.io/Hallstat](https://medusko.github.io/Hallstat/)
 - **Releases:** [github.com/medusko/Hallstat/releases](https://github.com/medusko/Hallstat/releases)
-- **Latest Pre-Release:** [Hallstat v1.0.0-rc.5 (Build 8)](https://github.com/medusko/Hallstat/releases/tag/v1.0.0-rc.5)
+- **Latest Pre-Release:** [Hallstat v1.0.0-rc.6 (Build 9)](https://github.com/medusko/Hallstat/releases/tag/v1.0.0-rc.6)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **Privacy Policy:** [medusko.github.io/privacy/#hallstat](https://medusko.github.io/privacy/#hallstat)
 - **Security Policy:** [SECURITY.md](SECURITY.md)
@@ -35,7 +35,7 @@
 #### Overcast Slate (San Jose, CA)
 ![Hallstat on Android in Feels Like Overcast Theme showing San Jose](screenshots/android-feels-like-overcast.png)
 
-## Features (v1.0.0-rc.5)
+## Features (v1.0.0-rc.6)
 
 1. **"Feels Like" Blurred Weather Theme, OLED Black & Full Screen Kiosk Mode:**
    - Choose between **Feels Like** (a full-bleed blurred atmospheric sky backdrop and frosted glass cards matched to live weather conditions: warm golden yellow when sunny, overcast slate when cloudy or foggy, cool blue during rain, frosted ice during snow, deep storm slate for thunderstorms, and twilight indigo at night), **Dark Obsidian**, **Pure Black (OLED)**, **Warm Linen Light**, and **System**.
@@ -60,6 +60,7 @@
    - Categorized Settings (**Appearance & Layout**, **Clock, Units & Weather Feed**, **Privacy & Location**) with smooth `100%` to `200%` font scaling, a 5-family Font Picker (`Sans`, `Poppins`, `Courier`, `Mono`, `Serif`), and individual metric toggles.
    - Default **Approximate Location Privacy (~1 km)** rounds outgoing weather, AQI, and alert coordinates to `2` decimal places so exact GPS coordinates never leave the device.
    - Minute-aligned clock ticks, lifecycle-aware polling pause in background, gzip bounded reads, and coordinate grid-cell deduplication minimize battery, CPU, and network usage.
+   - Built for 24/7 wall-mounted tablets: decoded map tiles are cached once and reused, only the moving wind streaks redraw per frame, every tile and snapshot cache has a hard byte ceiling, and caches are purged on system memory warnings.
 
 ## Build & Run
 

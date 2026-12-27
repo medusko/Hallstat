@@ -204,6 +204,15 @@
   const weatherCache = new Map();
   const mapSnapshotCache = new Map();
   const tileImageCache = new Map();
+  // One map view needs about 90 tiles (9 base, 9 label, 8 radar frames x 9). Keep roughly two views
+  // of decoded tiles so long-running wall tablets stay within a fixed memory budget.
+  const TILE_IMAGE_CACHE_MAX = 200;
+  const TILE_FAILURE_RETRY_MS = 5 * 60 * 1000;
+  const MAP_SNAPSHOT_CACHE_MAX = 4;
+  // Offscreen copy of the static map layers (base, clouds, radar, labels) so the wind animation
+  // only blits one bitmap per frame instead of re-drawing every tile.
+  let mapStaticLayer = { canvas: null, key: "", mapState: null, w: null };
+  let lastEnergySvgMarkup = "";
   let radarTimelineCache = { ts: 0, frames: [] };
   let activeMapRenderToken = 0;
   let lastRenderedMapArgs = null;
@@ -2245,17 +2254,39 @@
   }
 
   function loadCachedTileImage(url) {
-    if (tileImageCache.has(url)) return tileImageCache.get(url);
-    const p = new Promise((resolve) => {
+    const hit = tileImageCache.get(url);
+    if (hit) {
+      if (!hit.failedAt || (Date.now() - hit.failedAt) < TILE_FAILURE_RETRY_MS) {
+        // Refresh recency so the least recently used tiles are evicted first.
+        tileImageCache.delete(url);
+        tileImageCache.set(url, hit);
+        return hit.promise;
+      }
+      tileImageCache.delete(url);
+    }
+    const entry = { promise: null, failedAt: 0 };
+    entry.promise = new Promise((resolve) => {
       const img = new Image();
       img.crossOrigin = "anonymous";
+      img.decoding = "async";
       img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
+      img.onerror = () => { entry.failedAt = Date.now(); resolve(null); };
       img.src = url;
     });
-    if (tileImageCache.size > 360) tileImageCache.clear();
-    tileImageCache.set(url, p);
-    return p;
+    tileImageCache.set(url, entry);
+    while (tileImageCache.size > TILE_IMAGE_CACHE_MAX) {
+      tileImageCache.delete(tileImageCache.keys().next().value);
+    }
+    return entry.promise;
+  }
+
+  function releaseMapStaticLayer() {
+    // Zeroing the size releases the backing store right away (Safari keeps it otherwise).
+    if (mapStaticLayer.canvas) {
+      mapStaticLayer.canvas.width = 0;
+      mapStaticLayer.canvas.height = 0;
+    }
+    mapStaticLayer = { canvas: null, key: "", mapState: null, w: null };
   }
 
   async function fetchRadarTimelineFrames(force) {
@@ -2330,6 +2361,8 @@
     const now = Date.now();
     const cached = mapSnapshotCache.get(cacheKey);
     if (!force && cached && (now - cached.ts) < MIN_WEATHER_REFRESH_MS) {
+      mapSnapshotCache.delete(cacheKey);
+      mapSnapshotCache.set(cacheKey, cached);
       return cached.data;
     }
 
@@ -2407,8 +2440,17 @@
       radarByEpoch,
       radarTimestampSec: latestPast ? latestPast.epochSec : 0
     };
-    if (mapSnapshotCache.size > 24) mapSnapshotCache.clear();
-    mapSnapshotCache.set(cacheKey, { ts: Date.now(), data });
+    // Snapshots hold references to every tile image, so drop expired ones and keep only the
+    // most recently used few; otherwise panning or zooming retains hundreds of decoded tiles.
+    const storedAt = Date.now();
+    for (const [key, entry] of mapSnapshotCache) {
+      if ((storedAt - entry.ts) >= MIN_WEATHER_REFRESH_MS) mapSnapshotCache.delete(key);
+    }
+    mapSnapshotCache.delete(cacheKey);
+    mapSnapshotCache.set(cacheKey, { ts: storedAt, data });
+    while (mapSnapshotCache.size > MAP_SNAPSHOT_CACHE_MAX) {
+      mapSnapshotCache.delete(mapSnapshotCache.keys().next().value);
+    }
     return data;
   }
 
@@ -2417,6 +2459,7 @@
       cancelAnimationFrame(windAnimRaf);
       windAnimRaf = 0;
     }
+    releaseMapStaticLayer();
   }
 
   function syncWindAnimationLoop() {
@@ -2516,24 +2559,26 @@
     if (!showBar) return;
 
     const safeIdx = Math.max(0, Math.min(frames.length - 1, activeRadarFrameIdx));
-    if (playBtn) playBtn.innerHTML = isRadarLoopPlaying ? "&#10074;&#10074;" : "&#9654;";
+    if (playBtn) {
+      const playState = isRadarLoopPlaying ? "playing" : "paused";
+      if (playBtn.dataset.playState !== playState) {
+        playBtn.dataset.playState = playState;
+        playBtn.innerHTML = isRadarLoopPlaying ? "&#10074;&#10074;" : "&#9654;";
+      }
+    }
     if (countEl) countEl.textContent = `${safeIdx + 1}/${frames.length}`;
     if (trackEl) {
-      trackEl.innerHTML = frames.map((f, idx) => {
+      // Build the segment buttons only when the frame count changes; each loop tick only swaps classes.
+      // Clicks are handled by one delegated listener registered at startup.
+      if (trackEl.children.length !== frames.length) {
+        trackEl.innerHTML = frames.map((f, idx) => `<button type="button" class="radar-scrub-seg" data-frame-idx="${idx}" aria-label="Radar frame ${idx + 1}"></button>`).join("");
+      }
+      const segs = trackEl.children;
+      for (let idx = 0; idx < segs.length; idx++) {
+        const f = frames[idx];
         const cls = idx === safeIdx ? `radar-scrub-seg active${f.isNowcast ? " nowcast" : ""}` : (idx < safeIdx ? "radar-scrub-seg past" : "radar-scrub-seg");
-        return `<button type="button" class="${cls}" data-frame-idx="${idx}" aria-label="Radar frame ${idx + 1}"></button>`;
-      }).join("");
-      trackEl.querySelectorAll(".radar-scrub-seg").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          isRadarLoopPlaying = false;
-          activeRadarFrameIdx = Number(btn.dataset.frameIdx) || 0;
-          stopRadarLoopTimer();
-          updateRadarHeaderAndLoopUi(lastResolvedMapState);
-          if (lastRenderedMapArgs) {
-            drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isEffectiveDarkAppearance(), ((performance.now() / 1000) % 2.3) / 2.3);
-          }
-        });
-      });
+        if (segs[idx].className !== cls) segs[idx].className = cls;
+      }
     }
   }
 
@@ -2645,9 +2690,6 @@
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    ctx.fillStyle = isDarkStyle ? "#0E1522" : "#DCE5F0";
-    ctx.fillRect(0, 0, cssW, cssH);
-
     const showClouds = state.settings.showMapClouds !== false;
     const showWind = state.settings.showMapWind === true;
     const slot = lastRenderedMapArgs ? lastRenderedMapArgs.slot : null;
@@ -2660,10 +2702,10 @@
     const centerWorldX = lonToWorldPx(viewLon, viewZoom);
     const centerWorldY = latToWorldPx(viewLat, viewZoom);
 
-    const drawTileLayer = (tiles, alpha = 1) => {
+    const drawTileLayer = (lctx, tiles, alpha = 1) => {
       if (!tiles || !tiles.length) return;
-      ctx.save();
-      ctx.globalAlpha = alpha;
+      lctx.save();
+      lctx.globalAlpha = alpha;
       for (const t of tiles) {
         const scale = Math.pow(2, viewZoom - t.zoom);
         const tilePx = 256 * scale;
@@ -2671,25 +2713,10 @@
         const sy = cssH * 0.5 + (t.tileY * tilePx - centerWorldY);
         const side = Math.ceil(tilePx);
         if (sx + side < 0 || sy + side < 0 || sx > cssW || sy > cssH) continue;
-        ctx.drawImage(t.img, sx, sy, side, side);
+        lctx.drawImage(t.img, sx, sy, side, side);
       }
-      ctx.restore();
+      lctx.restore();
     };
-
-    if (mapState && mapState.baseTiles && mapState.baseTiles.length > 0) {
-      drawTileLayer(mapState.baseTiles, 1);
-    } else {
-      ctx.strokeStyle = isDarkStyle ? "#233047" : "#B7C5D6";
-      ctx.lineWidth = 1;
-      for (let i = 1; i <= 4; i++) {
-        const gx = (cssW * i) / 5;
-        const gy = (cssH * i) / 5;
-        ctx.beginPath();
-        ctx.moveTo(gx, 0); ctx.lineTo(gx, cssH);
-        ctx.moveTo(0, gy); ctx.lineTo(cssW, gy);
-        ctx.stroke();
-      }
-    }
 
     const projected = [];
     if (mapState && mapState.cells && mapState.cells.length > 0) {
@@ -2714,55 +2741,113 @@
       ? (mapState.radarByEpoch.get(activeFrame.epochSec) || [])
       : [];
 
-    // Layer 2: Optional Cloud coverage & fallback precipitation field
-    const cloudRgb = isDarkStyle ? "203, 213, 225" : "71, 85, 105";
-    if (projected.length > 0) {
-      const blobR = Math.min(72, Math.max(26, Math.min(cssW, cssH) * 0.26));
-      for (const p of projected) {
-        if (showClouds && p.cloud >= 15) {
-          const alpha = Math.min(0.095, Math.max(0.015, (p.cloud / 100) * (isDarkStyle ? 0.085 : 0.075)));
-          const grad = ctx.createRadialGradient(p.sx, p.sy, 2, p.sx, p.sy, blobR);
-          grad.addColorStop(0, `rgba(${cloudRgb}, ${alpha.toFixed(3)})`);
-          grad.addColorStop(1, `rgba(${cloudRgb}, 0)`);
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(p.sx, p.sy, blobR, 0, Math.PI * 2);
-          ctx.fill();
-        }
+    // Static layers: background, base map, clouds / fallback precipitation, radar, labels.
+    // Drawn with whichever context is passed in (the visible canvas or the offscreen cache).
+    const drawStaticLayers = (lctx) => {
+      lctx.fillStyle = isDarkStyle ? "#0E1522" : "#DCE5F0";
+      lctx.fillRect(0, 0, cssW, cssH);
 
-        if (p.precipMm >= 0.06 && activeRadarTiles.length === 0) {
-          const rainRgb = p.precipMm >= 4.0
-            ? (isDarkStyle ? "192, 132, 252" : "126, 34, 206")
-            : (p.precipMm >= 1.2 ? "59, 130, 246" : "56, 189, 248");
-          const rAlpha = Math.min(0.48, Math.max(0.18, 0.18 + (p.precipMm / 6) * 0.28));
-          const rR = blobR * 0.82;
-          const rGrad = ctx.createRadialGradient(p.sx, p.sy, 2, p.sx, p.sy, rR);
-          rGrad.addColorStop(0, `rgba(${rainRgb}, ${rAlpha.toFixed(3)})`);
-          rGrad.addColorStop(1, `rgba(${rainRgb}, 0)`);
-          ctx.fillStyle = rGrad;
-          ctx.beginPath();
-          ctx.arc(p.sx, p.sy, rR, 0, Math.PI * 2);
-          ctx.fill();
+      if (mapState && mapState.baseTiles && mapState.baseTiles.length > 0) {
+        drawTileLayer(lctx, mapState.baseTiles, 1);
+      } else {
+        lctx.strokeStyle = isDarkStyle ? "#233047" : "#B7C5D6";
+        lctx.lineWidth = 1;
+        for (let i = 1; i <= 4; i++) {
+          const gx = (cssW * i) / 5;
+          const gy = (cssH * i) / 5;
+          lctx.beginPath();
+          lctx.moveTo(gx, 0); lctx.lineTo(gx, cssH);
+          lctx.moveTo(0, gy); lctx.lineTo(cssW, gy);
+          lctx.stroke();
         }
       }
-    } else if (showClouds && (w.cloudCoverPercent || 0) >= 15) {
-      const r = Math.max(cssW, cssH) * 0.55;
-      const alpha = ((w.cloudCoverPercent || 0) / 100) * 0.22;
-      const grad = ctx.createRadialGradient(cssW * 0.5, cssH * 0.5, 2, cssW * 0.5, cssH * 0.5, r);
-      grad.addColorStop(0, `rgba(${cloudRgb}, ${alpha.toFixed(3)})`);
-      grad.addColorStop(1, `rgba(${cloudRgb}, 0)`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, cssW, cssH);
-    }
 
-    // Layer 3: Live / Animated RainViewer Doppler radar tiles
-    if (activeRadarTiles.length > 0) {
-      drawTileLayer(activeRadarTiles, 0.80);
-    }
+      // Layer 2: Optional Cloud coverage & fallback precipitation field
+      const cloudRgb = isDarkStyle ? "203, 213, 225" : "71, 85, 105";
+      if (projected.length > 0) {
+        const blobR = Math.min(72, Math.max(26, Math.min(cssW, cssH) * 0.26));
+        for (const p of projected) {
+          if (showClouds && p.cloud >= 15) {
+            const alpha = Math.min(0.095, Math.max(0.015, (p.cloud / 100) * (isDarkStyle ? 0.085 : 0.075)));
+            const grad = lctx.createRadialGradient(p.sx, p.sy, 2, p.sx, p.sy, blobR);
+            grad.addColorStop(0, `rgba(${cloudRgb}, ${alpha.toFixed(3)})`);
+            grad.addColorStop(1, `rgba(${cloudRgb}, 0)`);
+            lctx.fillStyle = grad;
+            lctx.beginPath();
+            lctx.arc(p.sx, p.sy, blobR, 0, Math.PI * 2);
+            lctx.fill();
+          }
 
-    // Layer 4: Crisp Dark-Theme City Labels Above Radar
-    if (mapState && mapState.labelTiles && mapState.labelTiles.length > 0) {
-      drawTileLayer(mapState.labelTiles, 0.94);
+          if (p.precipMm >= 0.06 && activeRadarTiles.length === 0) {
+            const rainRgb = p.precipMm >= 4.0
+              ? (isDarkStyle ? "192, 132, 252" : "126, 34, 206")
+              : (p.precipMm >= 1.2 ? "59, 130, 246" : "56, 189, 248");
+            const rAlpha = Math.min(0.48, Math.max(0.18, 0.18 + (p.precipMm / 6) * 0.28));
+            const rR = blobR * 0.82;
+            const rGrad = lctx.createRadialGradient(p.sx, p.sy, 2, p.sx, p.sy, rR);
+            rGrad.addColorStop(0, `rgba(${rainRgb}, ${rAlpha.toFixed(3)})`);
+            rGrad.addColorStop(1, `rgba(${rainRgb}, 0)`);
+            lctx.fillStyle = rGrad;
+            lctx.beginPath();
+            lctx.arc(p.sx, p.sy, rR, 0, Math.PI * 2);
+            lctx.fill();
+          }
+        }
+      } else if (showClouds && (w.cloudCoverPercent || 0) >= 15) {
+        const r = Math.max(cssW, cssH) * 0.55;
+        const alpha = ((w.cloudCoverPercent || 0) / 100) * 0.22;
+        const grad = lctx.createRadialGradient(cssW * 0.5, cssH * 0.5, 2, cssW * 0.5, cssH * 0.5, r);
+        grad.addColorStop(0, `rgba(${cloudRgb}, ${alpha.toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${cloudRgb}, 0)`);
+        lctx.fillStyle = grad;
+        lctx.fillRect(0, 0, cssW, cssH);
+      }
+
+      // Layer 3: Live / Animated RainViewer Doppler radar tiles
+      if (activeRadarTiles.length > 0) {
+        drawTileLayer(lctx, activeRadarTiles, 0.80);
+      }
+
+      // Layer 4: Crisp Dark-Theme City Labels Above Radar
+      if (mapState && mapState.labelTiles && mapState.labelTiles.length > 0) {
+        drawTileLayer(lctx, mapState.labelTiles, 0.94);
+      }
+    };
+
+    if (showWind) {
+      // Wind frames run at about 22 fps; re-drawing every tile per frame forces the browser to
+      // re-rasterize (and on iPadOS often re-decode) all tile bitmaps. Cache the static layers
+      // offscreen and rebuild them only when the view, frame, theme, or data changes.
+      const layerKey = [canvas.width, canvas.height, dpr, isDarkStyle ? 1 : 0, showClouds ? 1 : 0,
+        viewLat, viewLon, viewZoom, activeFrame ? activeFrame.epochSec : 0].join("|");
+      if (!mapStaticLayer.canvas || mapStaticLayer.key !== layerKey || mapStaticLayer.mapState !== mapState || mapStaticLayer.w !== w) {
+        const off = mapStaticLayer.canvas || document.createElement("canvas");
+        if (off.width !== canvas.width || off.height !== canvas.height) {
+          off.width = canvas.width;
+          off.height = canvas.height;
+        }
+        const octx = off.getContext("2d");
+        if (octx) {
+          octx.setTransform(1, 0, 0, 1, 0, 0);
+          octx.clearRect(0, 0, off.width, off.height);
+          octx.save();
+          octx.scale(dpr, dpr);
+          drawStaticLayers(octx);
+          octx.restore();
+          mapStaticLayer = { canvas: off, key: layerKey, mapState, w };
+        }
+      }
+      if (mapStaticLayer.canvas && mapStaticLayer.key === layerKey) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(mapStaticLayer.canvas, 0, 0);
+        ctx.restore();
+      } else {
+        drawStaticLayers(ctx);
+      }
+    } else {
+      if (mapStaticLayer.canvas) releaseMapStaticLayer();
+      drawStaticLayers(ctx);
     }
 
     // Optional Animated Wind Streamlines & Vector Field (works with or without Clouds)
@@ -3068,7 +3153,14 @@
     const gridBadge = document.getElementById("pwGridBadge");
     const graphicEl = document.getElementById("pwEnergyGraphic");
     if (graphicEl) {
-      graphicEl.innerHTML = buildEnergyFlowSvg(s, state.wcStats, state.settings.powerwall.showWallCharger);
+      // Energy polls often return identical values; skip rebuilding the animated SVG (which also
+      // restarts its SMIL animations) when the markup has not changed.
+      const markup = buildEnergyFlowSvg(s, state.wcStats, state.settings.powerwall.showWallCharger);
+      if (markup !== lastEnergySvgMarkup || !graphicEl.firstElementChild) {
+        lastEnergySvgMarkup = markup;
+        graphicEl.innerHTML = markup;
+        if (document.hidden) setEnergySvgAnimationsPaused(true);
+      }
     }
     const boltPath = document.getElementById("pwHeroBoltPath");
     if (boltPath) {
@@ -3651,6 +3743,17 @@
     if (isRadarLoopPlaying) syncRadarLoopTimer();
     else stopRadarLoopTimer();
   });
+  document.getElementById("radarScrubTrack").addEventListener("click", (e) => {
+    const btn = e.target && typeof e.target.closest === "function" ? e.target.closest(".radar-scrub-seg") : null;
+    if (!btn) return;
+    isRadarLoopPlaying = false;
+    activeRadarFrameIdx = Number(btn.dataset.frameIdx) || 0;
+    stopRadarLoopTimer();
+    updateRadarHeaderAndLoopUi(lastResolvedMapState);
+    if (lastRenderedMapArgs) {
+      drawPrecipitationMapCanvas(lastRenderedMapArgs.w, lastResolvedMapState, isEffectiveDarkAppearance(), ((performance.now() / 1000) % 2.3) / 2.3);
+    }
+  });
 
   // Interactive Pan, Wheel Zoom, Pinch Zoom & Buttons on #precipMapCanvas
   (() => {
@@ -3762,13 +3865,24 @@
     });
   })();
 
+  function setEnergySvgAnimationsPaused(paused) {
+    const svg = document.querySelector("#pwEnergyGraphic svg");
+    if (!svg) return;
+    try {
+      if (paused && typeof svg.pauseAnimations === "function") svg.pauseAnimations();
+      else if (!paused && typeof svg.unpauseAnimations === "function") svg.unpauseAnimations();
+    } catch {}
+  }
+
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       stopPolling();
       stopWindAnimationLoop();
       stopRadarLoopTimer();
+      setEnergySvgAnimationsPaused(true);
       if (state.clockTimer) { clearTimeout(state.clockTimer); state.clockTimer = null; }
     } else {
+      setEnergySvgAnimationsPaused(false);
       scheduleNextClockTick();
       refreshAll(false);
       restartPolling();

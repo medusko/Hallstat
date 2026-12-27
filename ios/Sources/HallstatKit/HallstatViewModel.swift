@@ -188,8 +188,9 @@ public final class HallstatViewModel: ObservableObject {
         // A cancelled pass (app backgrounded) must not publish offline results.
         guard !Task.isCancelled else { return }
         if config == powerwallConfig {
-            powerwallStats = pw
-            wallConnectorStats = wc
+            // Publishing identical values still re-evaluates the whole dashboard, so skip no-op updates.
+            if powerwallStats != pw { powerwallStats = pw }
+            if wallConnectorStats != wc { wallConnectorStats = wc }
         }
         lastRefreshFinishedAt = Date()
     }
@@ -238,7 +239,7 @@ public final class HallstatViewModel: ObservableObject {
                     continue
                 }
             }
-            weatherById[id] = weather
+            if weatherById[id] != weather { weatherById[id] = weather }
         }
         if !hadFallbackOrFailure {
             weatherStale = false
@@ -266,6 +267,7 @@ public final class HallstatViewModel: ObservableObject {
         let cLat = mapCenterLat
         let cLon = mapCenterLon
         let zoom = mapZoom
+        let radarFrames = showRadarLoop ? 8 : 1
         if activeMapData == nil { isLoadingMap = true }
         mapTask = Task {
             let map = await client.fetchPrecipitationMapData(
@@ -276,11 +278,12 @@ public final class HallstatViewModel: ObservableObject {
                 centerLatOverride: cLat,
                 centerLonOverride: cLon,
                 displayZoom: zoom,
-                activeWeather: weather
+                activeWeather: weather,
+                radarFrameCount: radarFrames
             )
             guard !Task.isCancelled, activeLocation?.id == slot.id else { return }
-            activeMapData = map
-            isLoadingMap = false
+            if activeMapData != map { activeMapData = map }
+            if isLoadingMap { isLoadingMap = false }
         }
     }
 

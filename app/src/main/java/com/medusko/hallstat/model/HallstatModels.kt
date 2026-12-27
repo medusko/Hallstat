@@ -588,7 +588,9 @@ data class PositionedTileBytes(
     val zoom: Int,
     val tileX: Int,
     val tileY: Int,
-    val bytes: ByteArray
+    val bytes: ByteArray,
+    /** Stable identity of the tile image (layer, style, zoom, wrapped x/y, radar epoch). */
+    val cacheKey: String = ""
 )
 
 data class RadarTimelineFrame(

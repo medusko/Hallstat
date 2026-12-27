@@ -369,7 +369,11 @@ struct HallstatSettingsSheet: View {
         .onChange(of: viewModel.metricToggles) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.showMapClouds) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.showMapWind) { _, _ in viewModel.persistDisplayPrefs() }
-        .onChange(of: viewModel.showRadarLoop) { _, _ in viewModel.persistDisplayPrefs() }
+        .onChange(of: viewModel.showRadarLoop) { _, _ in
+            viewModel.persistDisplayPrefs()
+            // Radar frame count depends on the loop setting, so refetch the map snapshot.
+            viewModel.refreshActiveMapIfNeeded(force: false, systemIsDark: palette.isDark)
+        }
         .onChange(of: viewModel.isFullScreenMode) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.use24HourTime) { _, _ in viewModel.persistDisplayPrefs() }
         .onChange(of: viewModel.fontScalePercent) { _, _ in viewModel.persistDisplayPrefs() }

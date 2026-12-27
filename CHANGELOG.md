@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.0.0-rc.6] - 2026-12-26 - Always-On Stability: Crash, Memory & CPU Fixes for Wall Tablets
+
+### Fixed
+- **iPad App Disappearing After Hours On Screen (iOS / iPadOS):** Device logs from a hallway iPad (6th generation, 2 GB RAM) showed Hallstat growing to roughly 830 MB until iOS terminated it, plus sustained 61% CPU. The precipitation map was decoding every PNG tile again on each wind animation frame (about 22 fps) and handing the renderer a new image every frame. Decoded tiles are now cached once in a bounded shared cache (32 MB) and reused across frames.
+- **Snapshot Stack Overflow Crash (iOS / iPadOS):** Fixed an `EXC_BAD_ACCESS` crash during iPadOS app snapshots caused by an extremely deep SwiftUI view type in the weather metrics grid. The metric cells are now type-erased so the type stays shallow.
+- **Android Light/Dark Tile Mix-Up:** The basemap fallback cache key now includes the map style, so light and dark modes can no longer show each other's fallback tiles.
+
+### Changed
+- **Static Map Layers Redraw Only On Change (All Platforms):** The basemap, clouds, radar, labels, wind arrows, and city pin are drawn separately from the animated wind streaks, so each wind frame redraws only the streaks instead of every tile and gradient (iOS split Canvases, Android separate layered Canvases, Web offscreen canvas cache).
+- **Bounded Caches & Memory-Warning Purge:** iOS raw tile cache capped at 8 MB (was 360 entries with no byte limit) and map snapshots capped at 4 (was 24), Android tile bytes capped at 8 MB LRU with decoded tiles capped by memory class, Web tile images capped at 200 LRU and snapshots at 4. iOS clears map caches on memory warnings, and Android responds to `onTrimMemory` / `onLowMemory`.
+- **Fewer Radar Downloads:** With the radar loop turned off, iOS now fetches only the latest radar frame (9 tile requests instead of 72 per refresh).
+- **Lighter Animations:** iOS energy flow animates at 15 fps (was 24). Android wind and energy animations are capped at 30 fps (were display rate, up to 60 fps), redraw without recomposing the card, pause when the app is not in front, and the energy flow stops entirely when no power is moving.
+- **Cheaper Feels Like Backdrop:** iOS flattens the blurred backdrop into one rasterized layer so it is not re-blurred under animations. Web removes the full-screen `filter: blur` and card `backdrop-filter` layers, which were visually identical over the soft gradient but costly on older iPads.
+- **Fewer Redundant Updates:** iOS skips publishing unchanged Powerwall, Wall Connector, weather, and map values (each publish re-evaluated the whole dashboard) and reuses date formatters instead of creating new ones on every render. Android decodes tiles off the main thread. Web rebuilds the radar scrubber and energy-flow SVG only when their content actually changes and pauses SVG animations while the tab is hidden.
+- **Companion Servers:** `hallstat_server.py` shares Powerwall snapshots for 2 seconds across simultaneous clients and evicts its oldest cached operation instead of clearing everything. Both servers time out stalled client sockets after 30 seconds.
+- **Web Cache Busting:** `app.js` and `styles.css` are versioned so wall browsers pick up updates after a reload.
+
 ## [1.0.0-rc.5] - 2026-12-24 - Location-Synced Clock, Paired Precipitation Views, Map Switching Fix & UI Polish
 
 ### Added

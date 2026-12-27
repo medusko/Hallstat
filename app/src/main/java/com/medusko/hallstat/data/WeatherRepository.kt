@@ -61,15 +61,28 @@ class WeatherRepository(private val context: Context?) {
     private var ipLocationCache: IpLocationCacheEntry? = null
 
     private data class RadarTimelineCacheEntry(val frames: List<RadarTimelineFrame>, val fetchedMs: Long)
-    private data class GridCellsCacheEntry(val cells: List<RegionalWeatherCell>, val fetchedMs: Long)
 
     @Volatile
     private var radarTimelineCache: RadarTimelineCacheEntry? = null
     @Volatile
     private var openMeteoCooldownUntilMs: Long = 0L
-    private val tileByteCache = ConcurrentHashMap<String, ByteArray>()
-    private val gridCellsCache = ConcurrentHashMap<String, GridCellsCacheEntry>()
-    private val lastGoodWeatherByGrid = ConcurrentHashMap<String, LocationWeather>()
+    /**
+     * Raw PNG tile bytes, bounded by total bytes (LRU). Radar keys include the frame epoch, so the
+     * previous count-based map filled with stale frames and then dropped everything at once.
+     */
+    private val tileByteCache = BoundedLruCache<String, ByteArray>(TILE_BYTE_CACHE_MAX_BYTES) { _, bytes ->
+        bytes.size.toLong()
+    }
+
+    /** Last good forecast per rounded grid cell, capped so roaming locations cannot grow it forever. */
+    private val lastGoodWeatherByGrid = BoundedLruCache<String, LocationWeather>(LAST_GOOD_WEATHER_MAX_ENTRIES)
+
+    /** Releases tile memory in response to ComponentCallbacks2.onTrimMemory. */
+    fun trimMemory(level: Int) {
+        tileByteCache.trimToSize(
+            BoundedLruCache.trimTargetFor(level, TILE_BYTE_CACHE_MAX_BYTES, keepHalfWhenHidden = true)
+        )
+    }
 
     @SuppressLint("MissingPermission")
     suspend fun resolveCurrentLocation(
@@ -246,11 +259,11 @@ class WeatherRepository(private val context: Context?) {
                     latitude = safeLat,
                     pollen = pollen
                 )
-                lastGoodWeatherByGrid[gridKey] = resolved
+                lastGoodWeatherByGrid.put(gridKey, resolved)
                 resolved
             }
         } catch (_: Exception) {
-            lastGoodWeatherByGrid[gridKey]?.copy(locationId = slot.id)
+            lastGoodWeatherByGrid.get(gridKey)?.copy(locationId = slot.id)
                 ?: buildAstronomicalOfflineFallback(slot.id, safeLat, safeLon)
         }
     }
@@ -330,7 +343,7 @@ class WeatherRepository(private val context: Context?) {
         )
         val synthesizedCells = synthesizeRegionalCells(
             coords = gridCoords,
-            weather = activeWeather ?: lastGoodWeatherByGrid[HallstatPrivacy.gridKey(cityLat, cityLon, approximatePrivacy)]
+            weather = activeWeather ?: lastGoodWeatherByGrid.get(HallstatPrivacy.gridKey(cityLat, cityLon, approximatePrivacy))
         )
 
         coroutineScope {
@@ -355,13 +368,15 @@ class WeatherRepository(private val context: Context?) {
                     } else {
                         "https://tile.openstreetmap.org/$baseZoom/$tx/$ty.png"
                     }
-                    val bytes = fetchCachedTileBytes(cacheKey, primaryUrl)
+                    // Fallback key includes the style: dark and light fall back to different providers
+                    val fallbackKey = "base:fallback:$styleKey:$baseZoom:$tx:$ty"
+                    fetchCachedTileBytes(cacheKey, primaryUrl)
+                        ?.let { PositionedTileBytes(baseZoom, centerTileX + dx, ty, it, cacheKey) }
                         ?: fetchCachedTileBytes(
-                            "base:fallback:$baseZoom:$tx:$ty",
+                            fallbackKey,
                             if (isDarkStyle) "https://tile.openstreetmap.org/$baseZoom/$tx/$ty.png"
                             else "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/$baseZoom/$ty/$tx"
-                        )
-                    bytes?.let { PositionedTileBytes(baseZoom, centerTileX + dx, ty, it) }
+                        )?.let { PositionedTileBytes(baseZoom, centerTileX + dx, ty, it, fallbackKey) }
                 }
             }
 
@@ -372,7 +387,7 @@ class WeatherRepository(private val context: Context?) {
                         val ty = WebMercatorProjection.clampTileY(centerTileY + dy, baseZoom)
                         val cacheKey = "ref:esri_dark:$baseZoom:$tx:$ty"
                         val url = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/$baseZoom/$ty/$tx"
-                        fetchCachedTileBytes(cacheKey, url)?.let { PositionedTileBytes(baseZoom, centerTileX + dx, ty, it) }
+                        fetchCachedTileBytes(cacheKey, url)?.let { PositionedTileBytes(baseZoom, centerTileX + dx, ty, it, cacheKey) }
                     }
                 }
             } else {
@@ -391,7 +406,7 @@ class WeatherRepository(private val context: Context?) {
                             val cacheKey = "radar:${frame.epochSec}:$radarZoom:$tx:$ty"
                             val url = "${frame.baseUrl}/256/$radarZoom/$tx/$ty/2/1_1.png"
                             fetchCachedTileBytes(cacheKey, url)?.let {
-                                PositionedTileBytes(radarZoom, radarCenterX + dx, ty, it)
+                                PositionedTileBytes(radarZoom, radarCenterX + dx, ty, it, cacheKey)
                             }
                         }
                     }.awaitAll().filterNotNull()
@@ -439,12 +454,11 @@ class WeatherRepository(private val context: Context?) {
     }
 
     private fun fetchCachedTileBytes(cacheKey: String, urlStr: String): ByteArray? {
-        tileByteCache[cacheKey]?.let { return it }
+        tileByteCache.get(cacheKey)?.let { return it }
         return try {
             val bytes = httpGetBytes(urlStr, MAX_TILE_BYTES)
             if (bytes.isNotEmpty()) {
-                if (tileByteCache.size > 360) tileByteCache.clear()
-                tileByteCache[cacheKey] = bytes
+                tileByteCache.put(cacheKey, bytes)
                 bytes
             } else {
                 null
@@ -585,6 +599,9 @@ class WeatherRepository(private val context: Context?) {
         private const val MAP_CACHE_TTL_MS = 10L * 60L * 1000L
         private const val OPEN_METEO_COOLDOWN_MS = 15L * 60L * 1000L
         private const val MAX_TILE_BYTES = 256 * 1024
+        /** Roughly 3-4 full viewports of base, label, and 8-frame radar tiles. */
+        private const val TILE_BYTE_CACHE_MAX_BYTES = 8L * 1024 * 1024
+        private const val LAST_GOOD_WEATHER_MAX_ENTRIES = 16L
 
         fun synthesizeRegionalCells(
             coords: List<GridCoordSpec>,

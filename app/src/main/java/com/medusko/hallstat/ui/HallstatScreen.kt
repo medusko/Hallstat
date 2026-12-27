@@ -1,13 +1,6 @@
 package com.medusko.hallstat.ui
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -97,7 +90,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -107,6 +102,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -120,7 +116,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -141,6 +136,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.medusko.hallstat.model.AstronomyHelper
 import com.medusko.hallstat.model.DailyForecastItem
 import com.medusko.hallstat.model.HallstatDefaults
@@ -154,6 +151,7 @@ import com.medusko.hallstat.model.PowerwallActivityState
 import com.medusko.hallstat.model.PowerwallConnectionMode
 import com.medusko.hallstat.model.PowerwallStats
 import com.medusko.hallstat.model.PrecipitationMapData
+import com.medusko.hallstat.model.RegionalWeatherCell
 import com.medusko.hallstat.model.TempUnit
 import com.medusko.hallstat.model.ThemeMode
 import com.medusko.hallstat.model.WallConnectorStats
@@ -174,7 +172,9 @@ import com.medusko.hallstat.ui.theme.MeduskoCobalt
 import com.medusko.hallstat.ui.theme.MeduskoSky
 import com.medusko.hallstat.ui.theme.SolarAmber
 import com.medusko.hallstat.ui.theme.SolarAmberLight
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -2538,15 +2538,142 @@ private data class DecodedMapTileSet(
     val radarTilesByEpoch: Map<Long, List<DecodedPositionedTile>>
 )
 
+private val EMPTY_DECODED_TILE_SET = DecodedMapTileSet(emptyList(), emptyList(), emptyList(), emptyMap())
+
+/** Decoded tiles paired with the map data they came from, so frame lookups never mix two refreshes. */
+private data class DecodedMapState(
+    val source: PrecipitationMapData?,
+    val tileSet: DecodedMapTileSet
+)
+
+private data class ProjectedMapCell(
+    val sx: Float,
+    val sy: Float,
+    val cloud: Int,
+    val precipMm: Double,
+    val vx: Float,
+    val vy: Float,
+    val windMph: Float
+)
+
+private fun projectMapCells(
+    cells: List<RegionalWeatherCell>,
+    w: Float,
+    h: Float,
+    centerWorldX: Double,
+    centerWorldY: Double,
+    zoom: Double
+): List<ProjectedMapCell> {
+    if (cells.isEmpty()) return emptyList()
+    val projected = ArrayList<ProjectedMapCell>(cells.size)
+    for (cell in cells) {
+        val cellWx = WebMercatorProjection.lonToWorldPx(cell.longitude, zoom)
+        val cellWy = WebMercatorProjection.latToWorldPx(cell.latitude, zoom)
+        val (vx, vy) = WmoWeatherCodes.windFlowVector(cell.windDirectionDeg)
+        projected.add(
+            ProjectedMapCell(
+                sx = (w * 0.5 + (cellWx - centerWorldX)).toFloat(),
+                sy = (h * 0.5 + (cellWy - centerWorldY)).toFloat(),
+                cloud = cell.cloudCoverPercent,
+                precipMm = cell.precipitationMm,
+                vx = vx,
+                vy = vy,
+                windMph = cell.windSpeedMph.toFloat()
+            )
+        )
+    }
+    return projected
+}
+
+/** Inverse-distance weighted wind direction (unit vector) and speed at a screen point. */
+private fun sampleMapWind(
+    projected: List<ProjectedMapCell>,
+    px: Float,
+    py: Float,
+    fallbackVec: Pair<Float, Float>,
+    fallbackSpd: Float
+): Triple<Float, Float, Float> {
+    if (projected.isEmpty()) {
+        return Triple(fallbackVec.first, fallbackVec.second, fallbackSpd)
+    }
+    var sumW = 0f
+    var sumVx = 0f
+    var sumVy = 0f
+    var sumSpd = 0f
+    for (p in projected) {
+        val dx = px - p.sx
+        val dy = py - p.sy
+        val wt = 1f / (dx * dx + dy * dy + 850f)
+        sumW += wt
+        sumVx += p.vx * wt
+        sumVy += p.vy * wt
+        sumSpd += p.windMph * wt
+    }
+    if (sumW <= 0f) return Triple(fallbackVec.first, fallbackVec.second, fallbackSpd)
+    val rawVx = sumVx / sumW
+    val rawVy = sumVy / sumW
+    val mag = hypot(rawVx, rawVy)
+    val ux = if (mag > 0.001f) rawVx / mag else fallbackVec.first
+    val uy = if (mag > 0.001f) rawVy / mag else fallbackVec.second
+    return Triple(ux, uy, (sumSpd / sumW).coerceAtLeast(1.5f))
+}
+
+private fun mapWindColor(mph: Float, strong: Color, moderate: Color, light: Color): Color = when {
+    mph >= 22f -> strong
+    mph >= 11f -> moderate
+    else -> light
+}
+
+/** True only while the host lifecycle is RESUMED, so decorative loops stop when the app is not in front. */
+@Composable
+private fun rememberIsResumed(): Boolean {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val state by lifecycle.currentStateFlow.collectAsState()
+    return state.isAtLeast(Lifecycle.State.RESUMED)
+}
+
+/**
+ * Looping 0..1 phase for decorative animations, published at most [maxFps] times per second and
+ * only while [running] and the lifecycle is RESUMED. Read the returned state inside a draw lambda
+ * (not during composition) so each tick invalidates only that draw layer. Unlike an infinite
+ * transition, nothing ticks when there is nothing to animate, and a 30 fps cap halves the redraw
+ * work on 60 Hz panels for motion that does not need full refresh rate.
+ */
+@Composable
+private fun rememberThrottledLoopPhase(periodMs: Int, running: Boolean, maxFps: Int = 30): FloatState {
+    val phase = remember { mutableFloatStateOf(0f) }
+    val active = running && rememberIsResumed()
+    LaunchedEffect(active, periodMs, maxFps) {
+        if (!active) return@LaunchedEffect
+        val periodNanos = periodMs * 1_000_000L
+        // Small slack so vsync jitter does not drop every other target frame
+        val minFrameNanos = 1_000_000_000L / maxFps - 4_000_000L
+        val startOffsetNanos = (phase.floatValue * periodNanos).toLong()
+        var originNanos = 0L
+        var started = false
+        var lastPublishNanos = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (!started) {
+                    originNanos = now - startOffsetNanos
+                    lastPublishNanos = now - minFrameNanos
+                    started = true
+                }
+                if (now - lastPublishNanos >= minFrameNanos) {
+                    phase.floatValue = ((now - originNanos) % periodNanos).toFloat() / periodNanos
+                    lastPublishNanos = now
+                }
+            }
+        }
+    }
+    return phase
+}
+
 private fun decodeTileList(raw: List<PositionedTileBytes>): List<DecodedPositionedTile> {
     if (raw.isEmpty()) return emptyList()
     val out = ArrayList<DecodedPositionedTile>(raw.size)
     for (tile in raw) {
-        val bmp = try {
-            BitmapFactory.decodeByteArray(tile.bytes, 0, tile.bytes.size)?.asImageBitmap()
-        } catch (_: Throwable) {
-            null
-        }
+        val bmp = MapTileBitmapCache.decode(tile)
         if (bmp != null) {
             out.add(DecodedPositionedTile(tile.zoom, tile.tileX, tile.tileY, bmp))
         }
@@ -2555,9 +2682,7 @@ private fun decodeTileList(raw: List<PositionedTileBytes>): List<DecodedPosition
 }
 
 private fun decodeMapTileSet(mapData: PrecipitationMapData?): DecodedMapTileSet {
-    if (mapData == null) {
-        return DecodedMapTileSet(emptyList(), emptyList(), emptyList(), emptyMap())
-    }
+    if (mapData == null) return EMPTY_DECODED_TILE_SET
     val byEpoch = LinkedHashMap<Long, List<DecodedPositionedTile>>()
     for ((epoch, list) in mapData.radarTilesByEpoch) {
         val decoded = decodeTileList(list)
@@ -2598,7 +2723,21 @@ private fun PrecipitationWeatherMapCard(
     onMapViewportChanged: (Double, Double, Double) -> Unit,
     onResetMapViewport: (Boolean) -> Unit
 ) {
-    val tileSet = remember(mapData) { decodeMapTileSet(mapData) }
+    // Decode tiles off the main thread (previously ~90 PNG decodes ran inside composition on every
+    // refresh). The previous tiles stay on screen until the new set is ready, and unchanged tiles
+    // come straight from MapTileBitmapCache.
+    var decodedMap by remember { mutableStateOf(DecodedMapState(null, EMPTY_DECODED_TILE_SET)) }
+    LaunchedEffect(mapData) {
+        if (mapData == null) {
+            decodedMap = DecodedMapState(null, EMPTY_DECODED_TILE_SET)
+            return@LaunchedEffect
+        }
+        val decoded = withContext(Dispatchers.Default) { decodeMapTileSet(mapData) }
+        decodedMap = DecodedMapState(mapData, decoded)
+    }
+    val tileSet = decodedMap.tileSet
+    val isResumed = rememberIsResumed()
+    val streamPath = remember { Path() }
     val outlineCol = MaterialTheme.colorScheme.outline
     val rainLightCol = if (isDarkTheme) HouseSky else HouseSkyDark
     val rainModCol = if (isDarkTheme) MeduskoSky else MeduskoCobalt
@@ -2622,8 +2761,8 @@ private fun PrecipitationWeatherMapCard(
         }
     }
 
-    val playableFrames = remember(mapData?.radarFrames, tileSet.radarTilesByEpoch) {
-        mapData?.radarFrames.orEmpty().filter { tileSet.radarTilesByEpoch.containsKey(it.epochSec) }
+    val playableFrames = remember(decodedMap) {
+        decodedMap.source?.radarFrames.orEmpty().filter { tileSet.radarTilesByEpoch.containsKey(it.epochSec) }
     }
     val defaultObservedIdx = remember(playableFrames) {
         playableFrames.indexOfLast { !it.isNowcast }.takeIf { it >= 0 }
@@ -2634,8 +2773,10 @@ private fun PrecipitationWeatherMapCard(
         mutableIntStateOf(defaultObservedIdx)
     }
 
-    LaunchedEffect(showRadarLoop, isLoopPlaying, playableFrames.size) {
+    LaunchedEffect(showRadarLoop, isLoopPlaying, playableFrames.size, isResumed) {
         if (showRadarLoop && isLoopPlaying && playableFrames.size > 1) {
+            // Pause (keeping the current frame) while the app is not in front
+            if (!isResumed) return@LaunchedEffect
             while (true) {
                 val isLast = activeFrameIdx >= playableFrames.lastIndex
                 delay(if (isLast) 1250L else 620L)
@@ -2677,21 +2818,9 @@ private fun PrecipitationWeatherMapCard(
         }
     }
 
-    val windPhase = if (showMapWind) {
-        val transition = rememberInfiniteTransition(label = "windFlow")
-        val animated by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2300, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "windPhase"
-        )
-        animated
-    } else {
-        0f
-    }
+    // Read only inside the wind Canvas draw lambda; reading it here would recompose the whole card
+    // on every animation frame.
+    val windPhaseState = rememberThrottledLoopPhase(periodMs = 2300, running = showMapWind)
 
     val isPanned = abs(localLat - anchorLat) > 0.04 || abs(localLon - anchorLon) > 0.04
     val isZoomed = abs(localZoom - HallstatDefaults.DEFAULT_MAP_ZOOM) > 0.15
@@ -2776,6 +2905,7 @@ private fun PrecipitationWeatherMapCard(
                         }
                     }
             ) {
+                // Static layers 1-4 plus wind arrows. Redrawn only when data, theme, or viewport change.
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
@@ -2820,36 +2950,7 @@ private fun PrecipitationWeatherMapCard(
                         }
                     }
 
-                    data class ProjectedCell(
-                        val sx: Float,
-                        val sy: Float,
-                        val cloud: Int,
-                        val precipMm: Double,
-                        val vx: Float,
-                        val vy: Float,
-                        val windMph: Float
-                    )
-
-                    val cells = mapData?.cells.orEmpty()
-                    val projected = ArrayList<ProjectedCell>(cells.size)
-                    for (cell in cells) {
-                        val cellWx = WebMercatorProjection.lonToWorldPx(cell.longitude, localZoom)
-                        val cellWy = WebMercatorProjection.latToWorldPx(cell.latitude, localZoom)
-                        val sx = (w * 0.5 + (cellWx - centerWorldX)).toFloat()
-                        val sy = (h * 0.5 + (cellWy - centerWorldY)).toFloat()
-                        val (vx, vy) = WmoWeatherCodes.windFlowVector(cell.windDirectionDeg)
-                        projected.add(
-                            ProjectedCell(
-                                sx = sx,
-                                sy = sy,
-                                cloud = cell.cloudCoverPercent,
-                                precipMm = cell.precipitationMm,
-                                vx = vx,
-                                vy = vy,
-                                windMph = cell.windSpeedMph.toFloat()
-                            )
-                        )
-                    }
+                    val projected = projectMapCells(mapData?.cells.orEmpty(), w, h, centerWorldX, centerWorldY, localZoom)
 
                     // Layer 2: Optional Cloud Coverage & Fallback Spatial Precipitation Field
                     if (projected.isNotEmpty()) {
@@ -2916,51 +3017,19 @@ private fun PrecipitationWeatherMapCard(
                         drawTileLayer(tileSet.labelTiles, alpha = 0.94f)
                     }
 
-                    // Layer 5: Optional Animated Wind Streamlines & Vector Field
+                    // Layer 5a: Static Wind Vector Field (arrows do not move, so they stay out of the animated layer)
                     if (showMapWind) {
                         val fallbackVec = WmoWeatherCodes.windFlowVector(weather.windDirectionDeg)
                         val fallbackSpd = weather.windSpeedMph.toFloat().coerceAtLeast(2f)
-
-                        fun sampleWind(px: Float, py: Float): Triple<Float, Float, Float> {
-                            if (projected.isEmpty()) {
-                                return Triple(fallbackVec.first, fallbackVec.second, fallbackSpd)
-                            }
-                            var sumW = 0f
-                            var sumVx = 0f
-                            var sumVy = 0f
-                            var sumSpd = 0f
-                            for (p in projected) {
-                                val dx = px - p.sx
-                                val dy = py - p.sy
-                                val wt = 1f / (dx * dx + dy * dy + 850f)
-                                sumW += wt
-                                sumVx += p.vx * wt
-                                sumVy += p.vy * wt
-                                sumSpd += p.windMph * wt
-                            }
-                            if (sumW <= 0f) return Triple(fallbackVec.first, fallbackVec.second, fallbackSpd)
-                            val rawVx = sumVx / sumW
-                            val rawVy = sumVy / sumW
-                            val mag = hypot(rawVx, rawVy)
-                            val ux = if (mag > 0.001f) rawVx / mag else fallbackVec.first
-                            val uy = if (mag > 0.001f) rawVy / mag else fallbackVec.second
-                            return Triple(ux, uy, (sumSpd / sumW).coerceAtLeast(1.5f))
-                        }
-
-                        fun windColorForSpeed(mph: Float): Color = when {
-                            mph >= 22f -> pinAccent
-                            mph >= 11f -> rainLightCol
-                            else -> windCol
-                        }
-
                         val cols = 4
                         val rows = 3
                         for (r in 0 until rows) {
                             val gy = h * ((r + 0.55f) / rows.toFloat())
                             for (c in 0 until cols) {
                                 val gx = w * ((c + 0.5f) / cols.toFloat())
-                                val (ux, uy, spd) = sampleWind(gx, gy)
-                                val arrowCol = windColorForSpeed(spd).copy(alpha = if (isDarkTheme) 0.52f else 0.62f)
+                                val (ux, uy, spd) = sampleMapWind(projected, gx, gy, fallbackVec, fallbackSpd)
+                                val arrowCol = mapWindColor(spd, pinAccent, rainLightCol, windCol)
+                                    .copy(alpha = if (isDarkTheme) 0.52f else 0.62f)
                                 val halfLen = 6.5f
                                 val tail = Offset(gx - ux * halfLen, gy - uy * halfLen)
                                 val tip = Offset(gx + ux * halfLen, gy + uy * halfLen)
@@ -2973,6 +3042,28 @@ private fun PrecipitationWeatherMapCard(
                                 drawLine(arrowCol, tip, wing2, strokeWidth = 1.4f, cap = StrokeCap.Round)
                             }
                         }
+                    }
+                }
+
+                // Layer 5b: Animated Wind Streamlines. Own graphics layer and phase read only at draw time,
+                // so each animation frame re-records this small layer instead of recomposing the card and
+                // redrawing every tile.
+                if (showMapWind) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer()
+                    ) {
+                        val w = size.width
+                        val h = size.height
+                        if (w <= 20f || h <= 20f) return@Canvas
+
+                        val windPhase = windPhaseState.floatValue
+                        val centerWorldX = WebMercatorProjection.lonToWorldPx(localLon, localZoom)
+                        val centerWorldY = WebMercatorProjection.latToWorldPx(localLat, localZoom)
+                        val projected = projectMapCells(mapData?.cells.orEmpty(), w, h, centerWorldX, centerWorldY, localZoom)
+                        val fallbackVec = WmoWeatherCodes.windFlowVector(weather.windDirectionDeg)
+                        val fallbackSpd = weather.windSpeedMph.toFloat().coerceAtLeast(2f)
 
                         val streamCount = 28
                         for (idx in 0 until streamCount) {
@@ -2984,26 +3075,26 @@ private fun PrecipitationWeatherMapCard(
 
                             val baseX = w * (0.06f + seedX * 0.88f)
                             val baseY = h * (0.08f + seedY * 0.84f)
-                            val (ux0, uy0, spd0) = sampleWind(baseX, baseY)
+                            val (ux0, uy0, spd0) = sampleMapWind(projected, baseX, baseY, fallbackVec, fallbackSpd)
                             val travel = 24f + spd0.coerceAtMost(36f) * 1.15f
                             val tailLen = (14f + spd0.coerceAtMost(30f) * 0.55f)
 
                             val headX = baseX + ux0 * (localT - 0.5f) * travel
                             val headY = baseY + uy0 * (localT - 0.5f) * travel
-                            val (ux1, uy1, spd1) = sampleWind(headX, headY)
+                            val (ux1, uy1, spd1) = sampleMapWind(projected, headX, headY, fallbackVec, fallbackSpd)
                             val midX = headX - ux1 * (tailLen * 0.5f)
                             val midY = headY - uy1 * (tailLen * 0.5f)
                             val tailX = midX - ux0 * (tailLen * 0.5f)
                             val tailY = midY - uy0 * (tailLen * 0.5f)
 
-                            val streakCol = windColorForSpeed(spd1)
+                            val streakCol = mapWindColor(spd1, pinAccent, rainLightCol, windCol)
                             val headAlpha = (envAlpha * (if (isDarkTheme) 0.90f else 0.85f)).coerceIn(0f, 0.95f)
-                            val path = Path().apply {
-                                moveTo(tailX, tailY)
-                                quadraticTo(midX, midY, headX, headY)
-                            }
+                            // One reused Path instead of 28 allocations per animation frame
+                            streamPath.reset()
+                            streamPath.moveTo(tailX, tailY)
+                            streamPath.quadraticTo(midX, midY, headX, headY)
                             drawPath(
-                                path = path,
+                                path = streamPath,
                                 brush = Brush.linearGradient(
                                     colors = listOf(
                                         streakCol.copy(alpha = 0f),
@@ -3022,8 +3113,16 @@ private fun PrecipitationWeatherMapCard(
                             )
                         }
                     }
+                }
 
-                    // Layer 6: Geo-anchored Tactical Range Ring & Active City Pin
+                // Layer 6: Geo-anchored Tactical Range Ring & Active City Pin (above the wind layer)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 20f || h <= 20f) return@Canvas
+
+                    val centerWorldX = WebMercatorProjection.lonToWorldPx(localLon, localZoom)
+                    val centerWorldY = WebMercatorProjection.latToWorldPx(localLat, localZoom)
                     val cityWx = WebMercatorProjection.lonToWorldPx(anchorLon, localZoom)
                     val cityWy = WebMercatorProjection.latToWorldPx(anchorLat, localZoom)
                     val pinPos = Offset(
@@ -4576,19 +4675,15 @@ private fun PowerFlowHomeGraphic(
     val roofIdleFill = if (isDarkTheme) Color(0xFF242D40) else Color(0xFFD7CEBE)
     val pwBodyFill = if (isDarkTheme) Color(0xFF263042) else Color.White
 
-    val infiniteTransition = rememberInfiniteTransition(label = "energyFlow")
-    val flowPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "flowPhase"
-    )
-    val pulse by remember(flowPhase) {
-        mutableFloatStateOf((0.5f + 0.5f * sin(flowPhase * Math.PI * 2.0)).toFloat())
-    }
+    // Animate only when something actually moves: the sun pulse needs solar, and orbs travel only
+    // along active conduits (all of which need solar, grid flow, battery discharge, or EV charging).
+    // At night with an idle battery this stops the 60 fps loop entirely.
+    val telemetryOk = stats.errorMessage == null
+    val flowAnimating = (telemetryOk && stats.solarPowerKw > 0.05) ||
+        (telemetryOk && stats.gridConnected && (stats.gridFlowKw > 0.05 || stats.gridFlowKw < -0.05)) ||
+        (telemetryOk && stats.batteryFlowKw > 0.05) ||
+        (showWallCharger && wallConnector.isCharging)
+    val flowPhaseState = rememberThrottledLoopPhase(periodMs = 1600, running = flowAnimating)
 
     fun pointAlongPolyline(pts: List<Offset>, rawT: Float): Offset {
         if (pts.size < 2) return pts.firstOrNull() ?: Offset.Zero
@@ -4627,10 +4722,16 @@ private fun PowerFlowHomeGraphic(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 4.dp, vertical = 2.dp)
+                // Own layer: animation frames re-record only this graphic, not the whole energy panel
+                .graphicsLayer()
         ) {
             val w = size.width
             val h = size.height
             if (w <= 40f || h <= 24f) return@Canvas
+
+            // Phase is read here, in the draw phase, so ticks never trigger recomposition
+            val flowPhase = flowPhaseState.floatValue
+            val pulse = (0.5f + 0.5f * sin(flowPhase * Math.PI * 2.0)).toFloat()
 
             val solarActive = stats.errorMessage == null && stats.solarPowerKw > 0.05
             val houseActive = stats.errorMessage == null && stats.houseLoadKw > 0.05

@@ -100,6 +100,10 @@ POWERWALL_PORTS = frozenset({443})
 WALL_CONNECTOR_PORTS = frozenset({80})
 LOGIN_BACKOFF_SECONDS = 300
 OPERATION_CACHE_SECONDS = 300
+# Several wall tablets and phones often poll at the same moment; serve them one gateway read.
+SNAPSHOT_CACHE_SECONDS = 2.0
+SNAPSHOT_CACHE_MAX_ENTRIES = 8
+CLIENT_SOCKET_TIMEOUT_SECONDS = 30
 API_FLAG_HEADER = "X-Hallstat"
 API_TOKEN_HEADER = "X-Hallstat-Token"
 RFC1918_NETWORKS = (
@@ -124,6 +128,9 @@ login_blocked_until = 0.0
 
 operation_lock = threading.Lock()
 operation_cache = {}  # host -> (monotonic timestamp, payload)
+
+snapshot_lock = threading.Lock()
+snapshot_cache = {}  # (host, allow_cached_token) -> (monotonic timestamp, payload)
 
 discovery_lock = threading.Lock()
 UPSTREAM_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="hallstat-upstream")
@@ -340,9 +347,10 @@ def _get_operation(host: str, token: str):
     except Exception:
         return entry[1] if entry else None
     with operation_lock:
-        if len(operation_cache) > 16:
-            operation_cache.clear()
+        operation_cache.pop(host, None)
         operation_cache[host] = (now, operation)
+        while len(operation_cache) > 16:
+            operation_cache.pop(next(iter(operation_cache)))
     return operation
 
 
@@ -354,8 +362,25 @@ def _safe_result(future):
 
 
 def fetch_powerwall_snapshot(host: str, email: str, password: str, allow_cached_token: bool = True):
-    global cached_token
+    """Return a gateway snapshot, reusing one fetched within SNAPSHOT_CACHE_SECONDS."""
     validate_upstream(host, POWERWALL_PORTS, "Powerwall")
+    key = (host, bool(allow_cached_token))
+    now = time.monotonic()
+    with snapshot_lock:
+        entry = snapshot_cache.get(key)
+    if entry and now - entry[0] < SNAPSHOT_CACHE_SECONDS:
+        return entry[1]
+    snapshot = _fetch_powerwall_snapshot_uncached(host, email, password, allow_cached_token)
+    with snapshot_lock:
+        snapshot_cache.pop(key, None)
+        snapshot_cache[key] = (time.monotonic(), snapshot)
+        while len(snapshot_cache) > SNAPSHOT_CACHE_MAX_ENTRIES:
+            snapshot_cache.pop(next(iter(snapshot_cache)))
+    return snapshot
+
+
+def _fetch_powerwall_snapshot_uncached(host: str, email: str, password: str, allow_cached_token: bool):
+    global cached_token
 
     token = ""
     if allow_cached_token:
@@ -478,6 +503,9 @@ class ServerConfig:
 class HallstatHandler(http.server.SimpleHTTPRequestHandler):
     server_version = "Hallstat"
     sys_version = ""
+    # Drop idle or stalled client sockets (e.g. a tablet that slept mid-request) instead of
+    # pinning a handler thread forever.
+    timeout = CLIENT_SOCKET_TIMEOUT_SECONDS
 
     def __init__(self, *args, config: ServerConfig, **kwargs):
         self.cfg = config

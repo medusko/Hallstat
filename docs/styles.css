@@ -400,12 +400,13 @@
     radial-gradient(circle at 18% 24%, var(--fl-orb-3, transparent) 0%, transparent 62%),
     radial-gradient(circle at 50% 62%, var(--fl-orb-2, transparent) 0%, transparent 68%),
     radial-gradient(circle at 15% 86%, var(--fl-orb-1, transparent) 0%, transparent 50%);
-  filter: blur(52px);
-  transform: translateZ(0);
+  /* No filter: blur() or forced compositing layer here. These orbs already fade over hundreds of
+     pixels, so a full-screen 52px blur was visually identical but costly on older iPads. */
 }
 
-[data-theme="feels-like"] .surface-card,
-[data-theme="feels-like"] .top-bar,
+/* Cards and the top bar sit directly over the smooth backdrop gradient, where a backdrop blur is
+   visually a no-op yet forces a re-blur on every repaint (clock ticks, animated energy flow).
+   Keep the blur only on the small pull tab, which floats over content. */
 [data-theme="feels-like"] .cities-pull-tab {
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);

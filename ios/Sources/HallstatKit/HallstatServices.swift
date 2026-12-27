@@ -1,5 +1,8 @@
 import Foundation
 import Security
+#if os(iOS)
+import UIKit
+#endif
 
 #if canImport(CryptoKit)
 import CryptoKit
@@ -1332,16 +1335,21 @@ public final class HallstatNetworkClient {
     }
     private let mapCacheLock = NSLock()
     private var radarTimelineCache: RadarTimelineCacheEntry?
-    private var tileDataCache: [String: Data] = [:]
-    private var mapSnapshotCache: [String: MapSnapshotCacheEntry] = [:]
+    /// Raw tile bytes, bounded by count and bytes (previously up to 360 entries with no byte ceiling).
+    private let tileDataCache = HallstatLRUCache<Data>(maxEntries: 240, maxTotalCost: 8 * 1024 * 1024)
+    /// Recent map snapshots (previously up to 24, each pinning its own copy of every tile).
+    private let mapSnapshotCache = HallstatLRUCache<MapSnapshotCacheEntry>(maxEntries: 4, maxTotalCost: 24 * 1024 * 1024)
     private static let mapCacheTtl: TimeInterval = 600
     private static let maxTileBytes = 256 * 1024
+    #if os(iOS)
+    private var memoryWarningObserver: NSObjectProtocol?
+    #endif
 
     private let weatherStateLock = NSLock()
     private var openMeteoCooldownUntil: Date = .distantPast
     private var lastGoodWeatherByGrid: [String: LocationWeather] = [:]
     private static let openMeteoCooldownSec: TimeInterval = 15 * 60
-    private static let userAgentHeader = "HallstatApple/1.0-rc.5 (https://medusko.com; support@medusko.com)"
+    private static let userAgentHeader = "HallstatApple/1.0-rc.6 (https://medusko.com; support@medusko.com)"
 
     private static func privateConfiguration(_ base: URLSessionConfiguration, timeout: TimeInterval) -> URLSessionConfiguration {
         base.timeoutIntervalForRequest = timeout
@@ -1367,7 +1375,33 @@ public final class HallstatNetworkClient {
         let wanCfg = Self.privateConfiguration(.ephemeral, timeout: 8.0)
         wanCfg.httpShouldSetCookies = false
         wanSession = URLSession(configuration: wanCfg)
+
+        #if os(iOS)
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.purgeMapCaches()
+        }
+        #endif
     }
+
+    deinit {
+        #if os(iOS)
+        if let memoryWarningObserver { NotificationCenter.default.removeObserver(memoryWarningObserver) }
+        #endif
+    }
+
+    /// Drops every cached map tile, snapshot, and decoded image. Called on memory warnings.
+    public func purgeMapCaches() {
+        tileDataCache.removeAll()
+        mapSnapshotCache.removeAll()
+        HallstatTileImageCache.shared.removeAll()
+    }
+
+    var tileDataCacheCount: Int { tileDataCache.count }
+    var mapSnapshotCacheCount: Int { mapSnapshotCache.count }
 
     public func clearIpLocationCache() {
         writeIpLocationCache(nil)
@@ -1642,8 +1676,10 @@ public final class HallstatNetworkClient {
         centerLatOverride: Double? = nil,
         centerLonOverride: Double? = nil,
         displayZoom: Double = HallstatDefaults.defaultMapZoom,
-        activeWeather: LocationWeather? = nil
+        activeWeather: LocationWeather? = nil,
+        radarFrameCount: Int = 8
     ) async -> PrecipitationMapData {
+        let frameLimit = min(8, max(1, radarFrameCount))
         let cityLat = HallstatPrivacy.roundCoord(slot.latitude, approximate: approximatePrivacy)
         let cityLon = HallstatPrivacy.roundCoord(slot.longitude, approximate: approximatePrivacy)
         let viewLat = min(83.0, max(-83.0, HallstatPrivacy.roundCoord(centerLatOverride ?? slot.latitude, approximate: approximatePrivacy)))
@@ -1652,7 +1688,7 @@ public final class HallstatNetworkClient {
         let baseZoom = min(10, max(4, Int(floor(clampedZoom))))
         let radarZoom = min(7, baseZoom)
         let zoomBucket = Int((clampedZoom * 10.0).rounded())
-        let snapKey = "\(HallstatPrivacy.gridKey(lat: viewLat, lon: viewLon, approximate: approximatePrivacy))_\(zoomBucket)_\(isDarkStyle ? "dark" : "light")"
+        let snapKey = "\(HallstatPrivacy.gridKey(lat: viewLat, lon: viewLon, approximate: approximatePrivacy))_\(zoomBucket)_\(isDarkStyle ? "dark" : "light")_f\(frameLimit)"
 
         if !force, let cached = readCachedMapSnapshot(key: snapKey) {
             return cached
@@ -1693,21 +1729,25 @@ public final class HallstatNetworkClient {
                     if isDarkStyle {
                         let primaryUrl = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/\(baseZoom)/\(ty)/\(tx)"
                         let fallbackUrl = "https://tile.openstreetmap.org/\(baseZoom)/\(tx)/\(ty).png"
-                        if let d = await self.fetchCachedTileData(cacheKey: "esri_dark:\(baseZoom):\(tx):\(ty)", urlStr: primaryUrl) {
-                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: d)
+                        let pKey = "esri_dark:\(baseZoom):\(tx):\(ty)"
+                        if let d = await self.fetchCachedTileData(cacheKey: pKey, urlStr: primaryUrl) {
+                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: d, cacheKey: pKey)
                         }
-                        if let fb = await self.fetchCachedTileData(cacheKey: "osm:\(baseZoom):\(tx):\(ty)", urlStr: fallbackUrl) {
-                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: fb)
+                        let fKey = "osm:\(baseZoom):\(tx):\(ty)"
+                        if let fb = await self.fetchCachedTileData(cacheKey: fKey, urlStr: fallbackUrl) {
+                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: fb, cacheKey: fKey)
                         }
                         return nil
                     } else {
                         let primaryUrl = "https://tile.openstreetmap.org/\(baseZoom)/\(tx)/\(ty).png"
                         let fallbackUrl = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/\(baseZoom)/\(ty)/\(tx)"
-                        if let d = await self.fetchCachedTileData(cacheKey: "osm:\(baseZoom):\(tx):\(ty)", urlStr: primaryUrl) {
-                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: d)
+                        let pKey = "osm:\(baseZoom):\(tx):\(ty)"
+                        if let d = await self.fetchCachedTileData(cacheKey: pKey, urlStr: primaryUrl) {
+                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: d, cacheKey: pKey)
                         }
-                        if let fb = await self.fetchCachedTileData(cacheKey: "esri_light:\(baseZoom):\(tx):\(ty)", urlStr: fallbackUrl) {
-                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: fb)
+                        let fKey = "esri_light:\(baseZoom):\(tx):\(ty)"
+                        if let fb = await self.fetchCachedTileData(cacheKey: fKey, urlStr: fallbackUrl) {
+                            return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: fb, cacheKey: fKey)
                         }
                         return nil
                     }
@@ -1728,8 +1768,9 @@ public final class HallstatNetworkClient {
                     let ty = WebMercatorProjection.clampTileY(centerBaseTy + dy, zoom: baseZoom)
                     let urlStr = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/\(baseZoom)/\(ty)/\(tx)"
                     group.addTask {
-                        guard let d = await self.fetchCachedTileData(cacheKey: "esri_ref:\(baseZoom):\(tx):\(ty)", urlStr: urlStr) else { return nil }
-                        return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: d)
+                        let rKey = "esri_ref:\(baseZoom):\(tx):\(ty)"
+                        guard let d = await self.fetchCachedTileData(cacheKey: rKey, urlStr: urlStr) else { return nil }
+                        return PositionedTileData(zoom: baseZoom, tileX: centerBaseTx + dx, tileY: ty, data: d, cacheKey: rKey)
                     }
                 }
                 var collected: [PositionedTileData] = []
@@ -1743,7 +1784,15 @@ public final class HallstatNetworkClient {
         }
 
         let allFrames = await radarTimeline
-        let selectedFrames = Array(allFrames.suffix(8))
+        // With the radar loop off only the latest observed frame is shown, so fetch only that one
+        // (9 tile requests instead of 72 every refresh).
+        let selectedFrames: [RadarTimelineFrame] = {
+            if frameLimit <= 1 {
+                if let latest = allFrames.last(where: { !$0.isNowcast }) ?? allFrames.last { return [latest] }
+                return []
+            }
+            return Array(allFrames.suffix(frameLimit))
+        }()
         let centerRadTx = Int(floor(WebMercatorProjection.lonToTileX(viewLon, zoom: radarZoom)))
         let centerRadTy = Int(floor(WebMercatorProjection.latToTileY(viewLat, zoom: radarZoom)))
         let radRadius = 1
@@ -1765,7 +1814,7 @@ public final class HallstatNetworkClient {
                         let urlStr = "\(frame.baseUrl)/256/\(radarZoom)/\(tx)/\(ty)/2/1_1.png"
                         group.addTask {
                             guard let d = await self.fetchCachedTileData(cacheKey: key, urlStr: urlStr) else { return nil }
-                            return (frame.epochSec, PositionedTileData(zoom: radarZoom, tileX: centerRadTx + dx, tileY: ty, data: d))
+                            return (frame.epochSec, PositionedTileData(zoom: radarZoom, tileX: centerRadTx + dx, tileY: ty, data: d, cacheKey: key))
                         }
                     }
                 }
@@ -1804,20 +1853,18 @@ public final class HallstatNetworkClient {
     }
 
     private func readCachedMapSnapshot(key: String) -> PrecipitationMapData? {
-        mapCacheLock.lock()
-        defer { mapCacheLock.unlock() }
-        guard let entry = mapSnapshotCache[key],
-              Date().timeIntervalSince(entry.fetchedAt) < Self.mapCacheTtl else {
+        guard let entry = mapSnapshotCache.value(forKey: key) else { return nil }
+        guard Date().timeIntervalSince(entry.fetchedAt) < Self.mapCacheTtl else {
+            mapSnapshotCache.removeValue(forKey: key)
             return nil
         }
         return entry.data
     }
 
     private func writeCachedMapSnapshot(key: String, data: PrecipitationMapData) {
-        mapCacheLock.lock()
-        defer { mapCacheLock.unlock() }
-        if mapSnapshotCache.count > 24 { mapSnapshotCache.removeAll() }
-        mapSnapshotCache[key] = MapSnapshotCacheEntry(data: data, fetchedAt: data.fetchedAt)
+        let tileBytes = (data.baseTiles + data.labelTiles + data.radarTilesByEpoch.values.flatMap { $0 })
+            .reduce(0) { $0 + $1.data.count }
+        mapSnapshotCache.setValue(MapSnapshotCacheEntry(data: data, fetchedAt: data.fetchedAt), forKey: key, cost: tileBytes)
     }
 
     private func readRadarTimelineCache() -> RadarTimelineCacheEntry? {
@@ -1833,16 +1880,11 @@ public final class HallstatNetworkClient {
     }
 
     private func readTileDataCache(key: String) -> Data? {
-        mapCacheLock.lock()
-        defer { mapCacheLock.unlock() }
-        return tileDataCache[key]
+        tileDataCache.value(forKey: key)
     }
 
     private func writeTileDataCache(key: String, data: Data) {
-        mapCacheLock.lock()
-        defer { mapCacheLock.unlock() }
-        if tileDataCache.count > 360 { tileDataCache.removeAll() }
-        tileDataCache[key] = data
+        tileDataCache.setValue(data, forKey: key, cost: data.count)
     }
 
     private func fetchRadarTimelineFrames(force: Bool) async -> [RadarTimelineFrame] {
@@ -1868,7 +1910,7 @@ public final class HallstatNetworkClient {
 
         guard let url = URL(string: urlStr) else { return nil }
         var req = URLRequest(url: url)
-        req.setValue("HallstatApple/1.0-rc.5 (https://medusko.com; support@medusko.com)", forHTTPHeaderField: "User-Agent")
+        req.setValue(Self.userAgentHeader, forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await wanSession.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               !data.isEmpty,

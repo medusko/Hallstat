@@ -380,6 +380,9 @@ class PowerwallBridge:
 
 def make_handler(bridge: PowerwallBridge, default_wc_host: str, tls_enabled: bool):
     class Handler(http.server.BaseHTTPRequestHandler):
+        # Drop idle or stalled client sockets instead of pinning a handler thread forever.
+        timeout = 30
+
         def log_message(self, fmt, *a):
             return
 

@@ -160,6 +160,11 @@ class HallstatViewModel(application: Application) : AndroidViewModel(application
         restartUnifiedPollingLoop(initialDelayMs = initialDelay)
     }
 
+    /** Forwarded from Activity.onTrimMemory so downloaded tile bytes are released under pressure. */
+    fun onTrimMemory(level: Int) {
+        weatherRepo.trimMemory(level)
+    }
+
     fun onAppBackgrounded() {
         isForeground = false
         pollingJob?.cancel()

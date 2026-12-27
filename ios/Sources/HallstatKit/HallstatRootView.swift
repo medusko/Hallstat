@@ -370,6 +370,9 @@ private struct FeelsLikeBlurredBackdropView: View {
             }
             .blur(radius: 52)
         }
+        // Render the gradient and blurred orbs once into a single Metal-backed layer so the
+        // full-screen blur is not re-applied every time an animation above it ticks.
+        .drawingGroup()
         .clipped()
     }
 }
@@ -1541,8 +1544,11 @@ public struct HallstatRootView: View {
         }
     }
 
-    private func metricCell(_ label: String, _ value: String, centered: Bool, moonPhase: MoonPhaseInfo? = nil) -> some View {
-        HStack(spacing: 4) {
+    /// Type-erased on purpose: nine inlined copies of this cell made the metrics grid's generic
+    /// type so deep that Swift's runtime demangler overflowed the main-thread stack during a
+    /// system snapshot (EXC_BAD_ACCESS in decodeMangledType on the hallway iPad).
+    private func metricCell(_ label: String, _ value: String, centered: Bool, moonPhase: MoonPhaseInfo? = nil) -> AnyView {
+        AnyView(HStack(spacing: 4) {
             if let moon = moonPhase {
                 Canvas { ctx, size in
                     let r = min(size.width, size.height) * 0.44
@@ -1587,7 +1593,7 @@ public struct HallstatRootView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
-        }
+        })
     }
 
     private func dailyRows(_ days: [DailyForecastItem]) -> some View {
@@ -2086,17 +2092,11 @@ struct HallstatClockView: View {
     var timeZone: TimeZone = .current
 
     private func formattedTime(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.timeZone = timeZone
-        f.dateFormat = use24Hour ? "HH:mm" : "h:mm a"
-        return f.string(from: date)
+        HallstatFormatterCache.formatter(format: use24Hour ? "HH:mm" : "h:mm a", timeZone: timeZone).string(from: date)
     }
 
     private func formattedDate(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.timeZone = timeZone
-        f.dateFormat = "EEE, MMM d"
-        return f.string(from: date)
+        HallstatFormatterCache.formatter(format: "EEE, MMM d", timeZone: timeZone).string(from: date)
     }
 
     var body: some View {
@@ -2162,7 +2162,7 @@ struct HallstatEnergyFlowGraphic: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !hasAnyActiveFlow)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !hasAnyActiveFlow)) { timeline in
             let sec = timeline.date.timeIntervalSinceReferenceDate
             let phase = CGFloat((sec.truncatingRemainder(dividingBy: 1.6)) / 1.6)
             let pulse = CGFloat(0.5 + 0.5 * sin(sec * 3.4))
@@ -2664,10 +2664,7 @@ extension HallstatRootView {
                 let curHr = cal.component(.hour, from: ctx.date)
                 let offSec = w.resolvedOffsetSeconds(at: ctx.date)
                 let estLon = (Double(offSec) / 3600.0) * 15.0
-                let fmt = DateFormatter()
-                fmt.locale = Locale(identifier: "en_US_POSIX")
-                fmt.timeZone = tz
-                fmt.dateFormat = "yyyy-MM-dd"
+                let fmt = HallstatFormatterCache.formatter(format: "yyyy-MM-dd", timeZone: tz, localeId: "en_US_POSIX")
                 let datePrefix = fmt.string(from: ctx.date)
                 return (0...23).map { hr in
                     let wm2 = AstronomyHelper.estimateSolarIrradianceWm2(
@@ -2895,17 +2892,6 @@ private struct HallstatInteractiveWeatherMapCard: View {
         viewModel.appFont.font(size: size, weight: weight, tabularDigits: tabular)
     }
 
-    private static func decodeTileImage(_ data: Data) -> Image? {
-        #if os(iOS)
-        guard let ui = UIImage(data: data) else { return nil }
-        return Image(uiImage: ui)
-        #elseif canImport(AppKit)
-        guard let ns = NSImage(data: data) else { return nil }
-        return Image(nsImage: ns)
-        #else
-        return nil
-        #endif
-    }
 
     private var anchorLat: Double {
         viewModel.activeMapData?.cityLat ?? viewModel.activeLocation?.latitude ?? 37.7749
@@ -2945,9 +2931,10 @@ private struct HallstatInteractiveWeatherMapCard: View {
         let sec = activeFrame?.epochSec ?? viewModel.activeMapData?.radarTimestampSec ?? 0
         guard sec > 0 else { return "Precip Field" }
         let dt = Date(timeIntervalSince1970: TimeInterval(sec))
-        let fmt = DateFormatter()
-        fmt.timeZone = viewModel.activeWeather?.resolvedTimeZone() ?? .current
-        fmt.dateFormat = viewModel.use24HourTime ? "HH:mm" : "h:mm a"
+        let fmt = HallstatFormatterCache.formatter(
+            format: viewModel.use24HourTime ? "HH:mm" : "h:mm a",
+            timeZone: viewModel.activeWeather?.resolvedTimeZone() ?? .current
+        )
         let prefix = activeFrame?.isNowcast == true ? "Forecast" : "Radar"
         return "\(prefix) \(fmt.string(from: dt))"
     }
@@ -2966,6 +2953,299 @@ private struct HallstatInteractiveWeatherMapCard: View {
 
     private var isPannedOrZoomed: Bool {
         isPanned || abs(localZoom - HallstatDefaults.defaultMapZoom) > 0.15
+    }
+
+    // MARK: - Map Drawing
+
+    private struct ProjectedCell {
+        let sx: CGFloat
+        let sy: CGFloat
+        let cloud: Int
+        let precipMm: Double
+        let vx: CGFloat
+        let vy: CGFloat
+        let windMph: CGFloat
+    }
+
+    private func viewportCenterWorld() -> (x: Double, y: Double) {
+        (
+            WebMercatorProjection.lonToWorldPx(localLon, displayZoom: localZoom),
+            WebMercatorProjection.latToWorldPx(localLat, displayZoom: localZoom)
+        )
+    }
+
+    private func projectCells(_ mapData: PrecipitationMapData?, size: CGSize) -> [ProjectedCell] {
+        guard let mapData, !mapData.cells.isEmpty else { return [] }
+        let center = viewportCenterWorld()
+        var projected: [ProjectedCell] = []
+        projected.reserveCapacity(mapData.cells.count)
+        for cell in mapData.cells {
+            let wx = WebMercatorProjection.lonToWorldPx(cell.longitude, displayZoom: localZoom)
+            let wy = WebMercatorProjection.latToWorldPx(cell.latitude, displayZoom: localZoom)
+            let vec = WmoWeatherCodes.windFlowVector(fromDegrees: cell.windDirectionDeg)
+            projected.append(
+                ProjectedCell(
+                    sx: CGFloat(Double(size.width) * 0.5 + (wx - center.x)),
+                    sy: CGFloat(Double(size.height) * 0.5 + (wy - center.y)),
+                    cloud: cell.cloudCoverPercent,
+                    precipMm: cell.precipitationMm,
+                    vx: CGFloat(vec.vx),
+                    vy: CGFloat(vec.vy),
+                    windMph: CGFloat(cell.windSpeedMph)
+                )
+            )
+        }
+        return projected
+    }
+
+    private func sampleWind(_ projected: [ProjectedCell], _ px: CGFloat, _ py: CGFloat) -> (ux: CGFloat, uy: CGFloat, spd: CGFloat) {
+        let fb = WmoWeatherCodes.windFlowVector(fromDegrees: weather.windDirectionDeg)
+        let fbVx = CGFloat(fb.vx)
+        let fbVy = CGFloat(fb.vy)
+        let fbSpd = max(2.0, CGFloat(weather.windSpeedMph))
+        guard !projected.isEmpty else { return (fbVx, fbVy, fbSpd) }
+        var sumW: CGFloat = 0
+        var sumVx: CGFloat = 0
+        var sumVy: CGFloat = 0
+        var sumSpd: CGFloat = 0
+        for p in projected {
+            let dx = px - p.sx
+            let dy = py - p.sy
+            let wt = 1.0 / (dx * dx + dy * dy + 850.0)
+            sumW += wt
+            sumVx += p.vx * wt
+            sumVy += p.vy * wt
+            sumSpd += p.windMph * wt
+        }
+        guard sumW > 0 else { return (fbVx, fbVy, fbSpd) }
+        let rvx = sumVx / sumW
+        let rvy = sumVy / sumW
+        let mag = hypot(rvx, rvy)
+        let ux = mag > 0.001 ? rvx / mag : fbVx
+        let uy = mag > 0.001 ? rvy / mag : fbVy
+        return (ux, uy, max(1.5, sumSpd / sumW))
+    }
+
+    private func windColor(_ mph: CGFloat) -> Color {
+        if mph >= 22 { return palette.solar }
+        if mph >= 11 { return palette.house }
+        return palette.ev
+    }
+
+    /// Basemap, clouds, radar, labels, and static wind arrows. Tile images come from the shared
+    /// decoded-image cache, so a redraw never re-decodes PNG data.
+    private func drawStaticMapLayers(
+        _ ctx: GraphicsContext,
+        size: CGSize,
+        mapData: PrecipitationMapData?,
+        showClouds: Bool,
+        showWind: Bool
+    ) {
+        let vw = size.width
+        let vh = size.height
+        guard vw > 20, vh > 20 else { return }
+
+        let bgCol = palette.isDark ? Color(hex: 0x0E1522) : Color(hex: 0xDCE5F0)
+        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(bgCol))
+
+        let center = viewportCenterWorld()
+        let zoom = localZoom
+        let imageCache = HallstatTileImageCache.shared
+
+        func drawTileLayer(_ tiles: [PositionedTileData], opacity: Double = 1.0) {
+            guard !tiles.isEmpty else { return }
+            ctx.drawLayer { layerCtx in
+                layerCtx.opacity = opacity
+                for t in tiles {
+                    let scale = pow(2.0, zoom - Double(t.zoom))
+                    let tilePx = 256.0 * scale
+                    let worldLeft = Double(t.tileX) * tilePx
+                    let worldTop = Double(t.tileY) * tilePx
+                    let sx = CGFloat(Double(vw) * 0.5 + (worldLeft - center.x))
+                    let sy = CGFloat(Double(vh) * 0.5 + (worldTop - center.y))
+                    let side = CGFloat(ceil(tilePx))
+                    if sx + side < 0 || sy + side < 0 || sx > vw || sy > vh { continue }
+                    if let img = imageCache.image(for: t) {
+                        layerCtx.draw(img, in: CGRect(x: sx, y: sy, width: side, height: side))
+                    }
+                }
+            }
+        }
+
+        // Layer 1: Keyless Basemap (Esri Dark Gray Base / OpenStreetMap)
+        if let baseTiles = mapData?.baseTiles, !baseTiles.isEmpty {
+            drawTileLayer(baseTiles, opacity: 1.0)
+        } else {
+            let gridCol = palette.isDark ? Color(hex: 0x233047) : Color(hex: 0xB7C5D6)
+            var gl = Path()
+            for i in 1...4 {
+                let gx = vw * CGFloat(i) / 5.0
+                let gy = vh * CGFloat(i) / 5.0
+                gl.move(to: CGPoint(x: gx, y: 0))
+                gl.addLine(to: CGPoint(x: gx, y: vh))
+                gl.move(to: CGPoint(x: 0, y: gy))
+                gl.addLine(to: CGPoint(x: vw, y: gy))
+            }
+            ctx.stroke(gl, with: .color(gridCol), lineWidth: 1)
+        }
+
+        let projected = projectCells(mapData, size: size)
+
+        // Layer 2: Optional Cloud Coverage & Fallback Spatial Precip Field
+        let cloudCol = palette.isDark ? Color(hex: 0xCBD5E1) : Color(hex: 0x475569)
+        let radarTiles = activeRadarTiles
+        if !projected.isEmpty {
+            let blobR = min(72, max(26, min(vw, vh) * 0.26))
+            for p in projected {
+                if showClouds && p.cloud >= 15 {
+                    let cAlpha = min(0.095, max(0.015, Double(p.cloud) / 100.0 * (palette.isDark ? 0.085 : 0.075)))
+                    let cRect = CGRect(x: p.sx - blobR, y: p.sy - blobR, width: blobR * 2, height: blobR * 2)
+                    ctx.fill(
+                        Path(ellipseIn: cRect),
+                        with: .radialGradient(
+                            Gradient(colors: [cloudCol.opacity(cAlpha), cloudCol.opacity(0)]),
+                            center: CGPoint(x: p.sx, y: p.sy),
+                            startRadius: 2,
+                            endRadius: blobR
+                        )
+                    )
+                }
+
+                if p.precipMm >= 0.06 && radarTiles.isEmpty {
+                    let rCol = p.precipMm >= 4.0 ? palette.grid : (p.precipMm >= 1.2 ? palette.accent : palette.house)
+                    let rAlpha = min(0.48, max(0.18, 0.18 + (p.precipMm / 6.0) * 0.28))
+                    let rR = blobR * 0.82
+                    let rRect = CGRect(x: p.sx - rR, y: p.sy - rR, width: rR * 2, height: rR * 2)
+                    ctx.fill(
+                        Path(ellipseIn: rRect),
+                        with: .radialGradient(
+                            Gradient(colors: [rCol.opacity(rAlpha), rCol.opacity(0)]),
+                            center: CGPoint(x: p.sx, y: p.sy),
+                            startRadius: 2,
+                            endRadius: rR
+                        )
+                    )
+                }
+            }
+        } else if showClouds && weather.cloudCoverPercent >= 15 {
+            let r = max(vw, vh) * 0.55
+            let c = CGPoint(x: vw * 0.5, y: vh * 0.5)
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
+                with: .radialGradient(
+                    Gradient(colors: [cloudCol.opacity(Double(weather.cloudCoverPercent) / 100.0 * 0.22), cloudCol.opacity(0)]),
+                    center: c,
+                    startRadius: 2,
+                    endRadius: r
+                )
+            )
+        }
+
+        // Layer 3: Live / Animated RainViewer Doppler Radar Tiles
+        if !radarTiles.isEmpty {
+            drawTileLayer(radarTiles, opacity: 0.80)
+        }
+
+        // Layer 4: Crisp Dark-Theme City Labels Above Radar
+        if let labelTiles = mapData?.labelTiles, !labelTiles.isEmpty {
+            drawTileLayer(labelTiles, opacity: 0.94)
+        }
+
+        // Layer 5a: Static wind vector arrows (the animated streaks live in their own Canvas)
+        if showWind {
+            for r in 0..<3 {
+                let gy = vh * (CGFloat(r) + 0.55) / 3.0
+                for c in 0..<4 {
+                    let gx = vw * (CGFloat(c) + 0.5) / 4.0
+                    let sample = sampleWind(projected, gx, gy)
+                    let col = windColor(sample.spd).opacity(palette.isDark ? 0.52 : 0.62)
+                    let halfL: CGFloat = 6.5
+                    let tail = CGPoint(x: gx - sample.ux * halfL, y: gy - sample.uy * halfL)
+                    let tip = CGPoint(x: gx + sample.ux * halfL, y: gy + sample.uy * halfL)
+                    let px = -sample.uy
+                    let py = sample.ux
+                    var arrow = Path()
+                    arrow.move(to: tail)
+                    arrow.addLine(to: tip)
+                    arrow.move(to: tip)
+                    arrow.addLine(to: CGPoint(x: tip.x - sample.ux * 4.2 + px * 2.8, y: tip.y - sample.uy * 4.2 + py * 2.8))
+                    arrow.move(to: tip)
+                    arrow.addLine(to: CGPoint(x: tip.x - sample.ux * 4.2 - px * 2.8, y: tip.y - sample.uy * 4.2 - py * 2.8))
+                    ctx.stroke(arrow, with: .color(col), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+                }
+            }
+        }
+    }
+
+    /// Layer 5b: animated wind streaks. This is the only map content redrawn on every frame.
+    private func drawWindStreaks(_ ctx: GraphicsContext, size: CGSize, mapData: PrecipitationMapData?, windPhase: CGFloat) {
+        let vw = size.width
+        let vh = size.height
+        guard vw > 20, vh > 20 else { return }
+        let projected = projectCells(mapData, size: size)
+        for idx in 0..<28 {
+            let seedX = (CGFloat(idx) * 0.61803395).truncatingRemainder(dividingBy: 1.0)
+            let seedY = ((CGFloat(idx) * 0.38196602) + CGFloat(idx / 7) * 0.17).truncatingRemainder(dividingBy: 1.0)
+            let localT = (windPhase + CGFloat(idx) * 0.137).truncatingRemainder(dividingBy: 1.0)
+            let envAlpha = Double(sin(Double(localT) * .pi))
+            if envAlpha <= 0.04 { continue }
+
+            let baseX = vw * (0.06 + seedX * 0.88)
+            let baseY = vh * (0.08 + seedY * 0.84)
+            let s0 = sampleWind(projected, baseX, baseY)
+            let travel = 24.0 + min(36.0, s0.spd) * 1.15
+            let tailLen = 14.0 + min(30.0, s0.spd) * 0.55
+
+            let headX = baseX + s0.ux * (localT - 0.5) * travel
+            let headY = baseY + s0.uy * (localT - 0.5) * travel
+            let s1 = sampleWind(projected, headX, headY)
+            let midX = headX - s1.ux * (tailLen * 0.5)
+            let midY = headY - s1.uy * (tailLen * 0.5)
+            let tailX = midX - s0.ux * (tailLen * 0.5)
+            let tailY = midY - s0.uy * (tailLen * 0.5)
+
+            let sCol = windColor(s1.spd)
+            let headAlpha = min(0.95, envAlpha * (palette.isDark ? 0.90 : 0.85))
+            var streak = Path()
+            streak.move(to: CGPoint(x: tailX, y: tailY))
+            streak.addQuadCurve(to: CGPoint(x: headX, y: headY), control: CGPoint(x: midX, y: midY))
+            ctx.stroke(
+                streak,
+                with: .linearGradient(
+                    Gradient(colors: [sCol.opacity(0), sCol.opacity(headAlpha * 0.55), sCol.opacity(headAlpha)]),
+                    startPoint: CGPoint(x: tailX, y: tailY),
+                    endPoint: CGPoint(x: headX, y: headY)
+                ),
+                style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
+            )
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: headX - 1.6, y: headY - 1.6, width: 3.2, height: 3.2)),
+                with: .color(Color.white.opacity(headAlpha * 0.85))
+            )
+        }
+    }
+
+    /// Layer 6: Geo-anchored Tactical Range Ring & Active City Pin
+    private func drawCityPin(_ ctx: GraphicsContext, size: CGSize) {
+        let vw = size.width
+        let vh = size.height
+        guard vw > 20, vh > 20 else { return }
+        let center = viewportCenterWorld()
+        let cityWx = WebMercatorProjection.lonToWorldPx(anchorLon, displayZoom: localZoom)
+        let cityWy = WebMercatorProjection.latToWorldPx(anchorLat, displayZoom: localZoom)
+        let pinPos = CGPoint(
+            x: CGFloat(Double(vw) * 0.5 + (cityWx - center.x)),
+            y: CGFloat(Double(vh) * 0.5 + (cityWy - center.y))
+        )
+        let ringR = max(20, min(vw, vh) * 0.28)
+        ctx.stroke(
+            Path(ellipseIn: CGRect(x: pinPos.x - ringR, y: pinPos.y - ringR, width: ringR * 2, height: ringR * 2)),
+            with: .color((palette.isDark ? Color.white : Color.black).opacity(0.24)),
+            style: StrokeStyle(lineWidth: 1.1, dash: [5, 5])
+        )
+        ctx.fill(Path(ellipseIn: CGRect(x: pinPos.x - 8, y: pinPos.y - 8, width: 16, height: 16)), with: .color(palette.solar.opacity(0.34)))
+        ctx.fill(Path(ellipseIn: CGRect(x: pinPos.x - 4.4, y: pinPos.y - 4.4, width: 8.8, height: 8.8)), with: .color(.white))
+        ctx.fill(Path(ellipseIn: CGRect(x: pinPos.x - 3, y: pinPos.y - 3, width: 6, height: 6)), with: .color(palette.solar))
     }
 
     var body: some View {
@@ -2997,269 +3277,24 @@ private struct HallstatInteractiveWeatherMapCard: View {
             }
 
             ZStack(alignment: .topLeading) {
-                TimelineView(.animation(minimumInterval: 1.0 / 22.0, paused: !showWind)) { timeline in
-                    let windPhase = showWind
-                        ? CGFloat((timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.3)) / 2.3)
-                        : 0
-
+                // Static layers redraw only when map state changes; only the wind streaks animate.
+                ZStack {
                     Canvas { ctx, size in
-                        let vw = size.width
-                        let vh = size.height
-                        guard vw > 20, vh > 20 else { return }
-
-                        let bgCol = palette.isDark ? Color(hex: 0x0E1522) : Color(hex: 0xDCE5F0)
-                        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(bgCol))
-
-                        let centerWorldX = WebMercatorProjection.lonToWorldPx(localLon, displayZoom: localZoom)
-                        let centerWorldY = WebMercatorProjection.latToWorldPx(localLat, displayZoom: localZoom)
-
-                        func drawTileLayer(_ tiles: [PositionedTileData], opacity: Double = 1.0) {
-                            guard !tiles.isEmpty else { return }
-                            ctx.drawLayer { layerCtx in
-                                layerCtx.opacity = opacity
-                                for t in tiles {
-                                    let scale = pow(2.0, localZoom - Double(t.zoom))
-                                    let tilePx = 256.0 * scale
-                                    let worldLeft = Double(t.tileX) * tilePx
-                                    let worldTop = Double(t.tileY) * tilePx
-                                    let sx = CGFloat(Double(vw) * 0.5 + (worldLeft - centerWorldX))
-                                    let sy = CGFloat(Double(vh) * 0.5 + (worldTop - centerWorldY))
-                                    let side = CGFloat(ceil(tilePx))
-                                    if sx + side < 0 || sy + side < 0 || sx > vw || sy > vh { continue }
-                                    if let img = Self.decodeTileImage(t.data) {
-                                        let resolved = layerCtx.resolve(img)
-                                        layerCtx.draw(resolved, in: CGRect(x: sx, y: sy, width: side, height: side))
-                                    }
-                                }
-                            }
-                        }
-
-                        // Layer 1: Keyless Basemap (Esri Dark Gray Base / OpenStreetMap)
-                        if let baseTiles = mapData?.baseTiles, !baseTiles.isEmpty {
-                            drawTileLayer(baseTiles, opacity: 1.0)
-                        } else {
-                            let gridCol = palette.isDark ? Color(hex: 0x233047) : Color(hex: 0xB7C5D6)
-                            for i in 1...4 {
-                                let gx = vw * CGFloat(i) / 5.0
-                                let gy = vh * CGFloat(i) / 5.0
-                                var gl = Path()
-                                gl.move(to: CGPoint(x: gx, y: 0))
-                                gl.addLine(to: CGPoint(x: gx, y: vh))
-                                gl.move(to: CGPoint(x: 0, y: gy))
-                                gl.addLine(to: CGPoint(x: vw, y: gy))
-                                ctx.stroke(gl, with: .color(gridCol), lineWidth: 1)
-                            }
-                        }
-
-                        struct ProjectedCell {
-                            let sx: CGFloat
-                            let sy: CGFloat
-                            let cloud: Int
-                            let precipMm: Double
-                            let vx: CGFloat
-                            let vy: CGFloat
-                            let windMph: CGFloat
-                        }
-
-                        var projected: [ProjectedCell] = []
-                        if let mapData, !mapData.cells.isEmpty {
-                            projected.reserveCapacity(mapData.cells.count)
-                            for cell in mapData.cells {
-                                let wx = WebMercatorProjection.lonToWorldPx(cell.longitude, displayZoom: localZoom)
-                                let wy = WebMercatorProjection.latToWorldPx(cell.latitude, displayZoom: localZoom)
-                                let vec = WmoWeatherCodes.windFlowVector(fromDegrees: cell.windDirectionDeg)
-                                projected.append(
-                                    ProjectedCell(
-                                        sx: CGFloat(Double(vw) * 0.5 + (wx - centerWorldX)),
-                                        sy: CGFloat(Double(vh) * 0.5 + (wy - centerWorldY)),
-                                        cloud: cell.cloudCoverPercent,
-                                        precipMm: cell.precipitationMm,
-                                        vx: CGFloat(vec.vx),
-                                        vy: CGFloat(vec.vy),
-                                        windMph: CGFloat(cell.windSpeedMph)
-                                    )
-                                )
-                            }
-                        }
-
-                        // Layer 2: Optional Cloud Coverage & Fallback Spatial Precip Field
-                        let cloudCol = palette.isDark ? Color(hex: 0xCBD5E1) : Color(hex: 0x475569)
-                        let radarTiles = activeRadarTiles
-                        if !projected.isEmpty {
-                            let blobR = min(72, max(26, min(vw, vh) * 0.26))
-                            for p in projected {
-                                if showClouds && p.cloud >= 15 {
-                                    let cAlpha = min(0.095, max(0.015, Double(p.cloud) / 100.0 * (palette.isDark ? 0.085 : 0.075)))
-                                    let cRect = CGRect(x: p.sx - blobR, y: p.sy - blobR, width: blobR * 2, height: blobR * 2)
-                                    ctx.fill(
-                                        Path(ellipseIn: cRect),
-                                        with: .radialGradient(
-                                            Gradient(colors: [cloudCol.opacity(cAlpha), cloudCol.opacity(0)]),
-                                            center: CGPoint(x: p.sx, y: p.sy),
-                                            startRadius: 2,
-                                            endRadius: blobR
-                                        )
-                                    )
-                                }
-
-                                if p.precipMm >= 0.06 && radarTiles.isEmpty {
-                                    let rCol = p.precipMm >= 4.0 ? palette.grid : (p.precipMm >= 1.2 ? palette.accent : palette.house)
-                                    let rAlpha = min(0.48, max(0.18, 0.18 + (p.precipMm / 6.0) * 0.28))
-                                    let rR = blobR * 0.82
-                                    let rRect = CGRect(x: p.sx - rR, y: p.sy - rR, width: rR * 2, height: rR * 2)
-                                    ctx.fill(
-                                        Path(ellipseIn: rRect),
-                                        with: .radialGradient(
-                                            Gradient(colors: [rCol.opacity(rAlpha), rCol.opacity(0)]),
-                                            center: CGPoint(x: p.sx, y: p.sy),
-                                            startRadius: 2,
-                                            endRadius: rR
-                                        )
-                                    )
-                                }
-                            }
-                        } else if showClouds && weather.cloudCoverPercent >= 15 {
-                            let r = max(vw, vh) * 0.55
-                            let center = CGPoint(x: vw * 0.5, y: vh * 0.5)
-                            ctx.fill(
-                                Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
-                                with: .radialGradient(
-                                    Gradient(colors: [cloudCol.opacity(Double(weather.cloudCoverPercent) / 100.0 * 0.22), cloudCol.opacity(0)]),
-                                    center: center,
-                                    startRadius: 2,
-                                    endRadius: r
-                                )
-                            )
-                        }
-
-                        // Layer 3: Live / Animated RainViewer Doppler Radar Tiles
-                        if !radarTiles.isEmpty {
-                            drawTileLayer(radarTiles, opacity: 0.80)
-                        }
-
-                        // Layer 4: Crisp Dark-Theme City Labels Above Radar
-                        if let labelTiles = mapData?.labelTiles, !labelTiles.isEmpty {
-                            drawTileLayer(labelTiles, opacity: 0.94)
-                        }
-
-                        // Layer 5: Optional Animated Wind Streamlines & Vector Arrows
-                        if showWind {
-                            let fb = WmoWeatherCodes.windFlowVector(fromDegrees: weather.windDirectionDeg)
-                            let fbVx = CGFloat(fb.vx)
-                            let fbVy = CGFloat(fb.vy)
-                            let fbSpd = max(2.0, CGFloat(weather.windSpeedMph))
-
-                            func sampleWind(_ px: CGFloat, _ py: CGFloat) -> (ux: CGFloat, uy: CGFloat, spd: CGFloat) {
-                                guard !projected.isEmpty else { return (fbVx, fbVy, fbSpd) }
-                                var sumW: CGFloat = 0
-                                var sumVx: CGFloat = 0
-                                var sumVy: CGFloat = 0
-                                var sumSpd: CGFloat = 0
-                                for p in projected {
-                                    let dx = px - p.sx
-                                    let dy = py - p.sy
-                                    let wt = 1.0 / (dx * dx + dy * dy + 850.0)
-                                    sumW += wt
-                                    sumVx += p.vx * wt
-                                    sumVy += p.vy * wt
-                                    sumSpd += p.windMph * wt
-                                }
-                                guard sumW > 0 else { return (fbVx, fbVy, fbSpd) }
-                                let rvx = sumVx / sumW
-                                let rvy = sumVy / sumW
-                                let mag = hypot(rvx, rvy)
-                                let ux = mag > 0.001 ? rvx / mag : fbVx
-                                let uy = mag > 0.001 ? rvy / mag : fbVy
-                                return (ux, uy, max(1.5, sumSpd / sumW))
-                            }
-
-                            func windColor(_ mph: CGFloat) -> Color {
-                                if mph >= 22 { return palette.solar }
-                                if mph >= 11 { return palette.house }
-                                return palette.ev
-                            }
-
-                            for r in 0..<3 {
-                                let gy = vh * (CGFloat(r) + 0.55) / 3.0
-                                for c in 0..<4 {
-                                    let gx = vw * (CGFloat(c) + 0.5) / 4.0
-                                    let sample = sampleWind(gx, gy)
-                                    let col = windColor(sample.spd).opacity(palette.isDark ? 0.52 : 0.62)
-                                    let halfL: CGFloat = 6.5
-                                    let tail = CGPoint(x: gx - sample.ux * halfL, y: gy - sample.uy * halfL)
-                                    let tip = CGPoint(x: gx + sample.ux * halfL, y: gy + sample.uy * halfL)
-                                    let px = -sample.uy
-                                    let py = sample.ux
-                                    var arrow = Path()
-                                    arrow.move(to: tail)
-                                    arrow.addLine(to: tip)
-                                    arrow.move(to: tip)
-                                    arrow.addLine(to: CGPoint(x: tip.x - sample.ux * 4.2 + px * 2.8, y: tip.y - sample.uy * 4.2 + py * 2.8))
-                                    arrow.move(to: tip)
-                                    arrow.addLine(to: CGPoint(x: tip.x - sample.ux * 4.2 - px * 2.8, y: tip.y - sample.uy * 4.2 - py * 2.8))
-                                    ctx.stroke(arrow, with: .color(col), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
-                                }
-                            }
-
-                            for idx in 0..<28 {
-                                let seedX = (CGFloat(idx) * 0.61803395).truncatingRemainder(dividingBy: 1.0)
-                                let seedY = ((CGFloat(idx) * 0.38196602) + CGFloat(idx / 7) * 0.17).truncatingRemainder(dividingBy: 1.0)
-                                let localT = (windPhase + CGFloat(idx) * 0.137).truncatingRemainder(dividingBy: 1.0)
-                                let envAlpha = Double(sin(Double(localT) * .pi))
-                                if envAlpha <= 0.04 { continue }
-
-                                let baseX = vw * (0.06 + seedX * 0.88)
-                                let baseY = vh * (0.08 + seedY * 0.84)
-                                let s0 = sampleWind(baseX, baseY)
-                                let travel = 24.0 + min(36.0, s0.spd) * 1.15
-                                let tailLen = 14.0 + min(30.0, s0.spd) * 0.55
-
-                                let headX = baseX + s0.ux * (localT - 0.5) * travel
-                                let headY = baseY + s0.uy * (localT - 0.5) * travel
-                                let s1 = sampleWind(headX, headY)
-                                let midX = headX - s1.ux * (tailLen * 0.5)
-                                let midY = headY - s1.uy * (tailLen * 0.5)
-                                let tailX = midX - s0.ux * (tailLen * 0.5)
-                                let tailY = midY - s0.uy * (tailLen * 0.5)
-
-                                let sCol = windColor(s1.spd)
-                                let headAlpha = min(0.95, envAlpha * (palette.isDark ? 0.90 : 0.85))
-                                var streak = Path()
-                                streak.move(to: CGPoint(x: tailX, y: tailY))
-                                streak.addQuadCurve(to: CGPoint(x: headX, y: headY), control: CGPoint(x: midX, y: midY))
-                                ctx.stroke(
-                                    streak,
-                                    with: .linearGradient(
-                                        Gradient(colors: [sCol.opacity(0), sCol.opacity(headAlpha * 0.55), sCol.opacity(headAlpha)]),
-                                        startPoint: CGPoint(x: tailX, y: tailY),
-                                        endPoint: CGPoint(x: headX, y: headY)
-                                    ),
-                                    style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
-                                )
-                                ctx.fill(
-                                    Path(ellipseIn: CGRect(x: headX - 1.6, y: headY - 1.6, width: 3.2, height: 3.2)),
-                                    with: .color(Color.white.opacity(headAlpha * 0.85))
-                                )
-                            }
-                        }
-
-                        // Layer 6: Geo-anchored Tactical Range Ring & Active City Pin
-                        let cityWx = WebMercatorProjection.lonToWorldPx(anchorLon, displayZoom: localZoom)
-                        let cityWy = WebMercatorProjection.latToWorldPx(anchorLat, displayZoom: localZoom)
-                        let pinPos = CGPoint(
-                            x: CGFloat(Double(vw) * 0.5 + (cityWx - centerWorldX)),
-                            y: CGFloat(Double(vh) * 0.5 + (cityWy - centerWorldY))
-                        )
-                        let ringR = max(20, min(vw, vh) * 0.28)
-                        ctx.stroke(
-                            Path(ellipseIn: CGRect(x: pinPos.x - ringR, y: pinPos.y - ringR, width: ringR * 2, height: ringR * 2)),
-                            with: .color((palette.isDark ? Color.white : Color.black).opacity(0.24)),
-                            style: StrokeStyle(lineWidth: 1.1, dash: [5, 5])
-                        )
-                        ctx.fill(Path(ellipseIn: CGRect(x: pinPos.x - 8, y: pinPos.y - 8, width: 16, height: 16)), with: .color(palette.solar.opacity(0.34)))
-                        ctx.fill(Path(ellipseIn: CGRect(x: pinPos.x - 4.4, y: pinPos.y - 4.4, width: 8.8, height: 8.8)), with: .color(.white))
-                        ctx.fill(Path(ellipseIn: CGRect(x: pinPos.x - 3, y: pinPos.y - 3, width: 6, height: 6)), with: .color(palette.solar))
+                        drawStaticMapLayers(ctx, size: size, mapData: mapData, showClouds: showClouds, showWind: showWind)
                     }
+                    if showWind {
+                        TimelineView(.animation(minimumInterval: 1.0 / 22.0)) { timeline in
+                            let windPhase = CGFloat((timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.3)) / 2.3)
+                            Canvas { ctx, size in
+                                drawWindStreaks(ctx, size: size, mapData: mapData, windPhase: windPhase)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
+                    Canvas { ctx, size in
+                        drawCityPin(ctx, size: size)
+                    }
+                    .allowsHitTesting(false)
                 }
                 .contentShape(Rectangle())
                 .gesture(

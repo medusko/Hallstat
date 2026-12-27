@@ -1,6 +1,7 @@
 package com.medusko.hallstat
 
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -22,6 +23,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.medusko.hallstat.model.ThemeMode
 import com.medusko.hallstat.ui.HallstatScreen
 import com.medusko.hallstat.ui.HallstatViewModel
+import com.medusko.hallstat.ui.MapTileBitmapCache
 import com.medusko.hallstat.ui.components.AboutHallstatDialog
 import com.medusko.hallstat.ui.components.HallstatSettingsDialog
 import com.medusko.hallstat.ui.components.LocationHazardsDialog
@@ -177,6 +179,23 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         viewModel.onAppBackgrounded()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        trimMapCaches(level)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimMapCaches(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+    }
+
+    /** Releases decoded map bitmaps and downloaded tile bytes when the system asks for memory. */
+    private fun trimMapCaches(level: Int) {
+        MapTileBitmapCache.trimMemory(level)
+        viewModel.onTrimMemory(level)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
