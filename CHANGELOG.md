@@ -1,6 +1,10 @@
 # Changelog
 
-## [1.0.0-rc.6] - 2026-12-26 - Always-On Stability: Crash, Memory & CPU Fixes for Wall Tablets
+## [1.0.0-rc.6] - 2026-12-27 - Always-On Stability & ESP32-S3 86-Box Wall Panel Highlights Edition
+
+### Added
+- **ESP32-S3 4-Inch 86-Box Wall Panel Highlights Firmware (`esp32/`):** Added a native C++ / [Arduino-ESP32](https://github.com/espressif/arduino-esp32) target for `480x480` ST7701 16-bit RGB + GT911 capacitive touch wall-switch displays (`ESP32-4848S040`, 16 MB Flash, 8 MB Octal PSRAM). Renders a dual-core, non-blocking Hallstat Highlights dashboard with location-synced clock, `Feels Like` / `Dark Obsidian` / `Pure Black (OLED)` themes, live [Open-Meteo](https://open-meteo.com/) current weather, US AQI, solar irradiance (`W/m²`), and real-time Solar + Powerwall + Wall Connector telemetry (`SOLAR`, `BATTERY`, `HOUSE` with `Self %`, and `GRID`).
+- **On-Screen Touch Wi-Fi Keyboard, Captive Setup Portal & Serial Helper:** Added an on-device 2.4 GHz Wi-Fi scanner with touch QWERTY keyboard, a `Hallstat-Panel` captive web portal (`http://192.168.4.1` and `http://hallstat-panel.local`) with DOM-safe rendering and RFC 1918 LAN URL validation, and `esp32/set_wifi.py` with hidden password prompt input.
 
 ### Fixed
 - **iPad App Disappearing After Hours On Screen (iOS / iPadOS):** Device logs from a hallway iPad (6th generation, 2 GB RAM) showed Hallstat growing to roughly 830 MB until iOS terminated it, plus sustained 61% CPU. The precipitation map was decoding every PNG tile again on each wind animation frame (about 22 fps) and handing the renderer a new image every frame. Decoded tiles are now cached once in a bounded shared cache (32 MB) and reused across frames.

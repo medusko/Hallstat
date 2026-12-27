@@ -26,3 +26,5 @@ ios/*.xcodeproj/
 *.ipa
 *.app
 *.dSYM.zip
+esp32/**/build/
+

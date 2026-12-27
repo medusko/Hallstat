@@ -1,6 +1,6 @@
 # Hallstat
 
-**Hallstat** is a hallway weather and home-energy dashboard for **Android**, **iOS**, **iPadOS**, and the **Web**, built with the Medusko Dark Obsidian, Pure Black (OLED), Warm Linen, and **Feels Like** blurred-weather design system shared by [Keyboardy](https://github.com/medusko/Keyboardy), [Lagatron](https://github.com/medusko/Lagatron), and [HotBoi](https://github.com/medusko/HotBoi).
+**Hallstat** is a hallway weather and home-energy dashboard for **Android**, **iOS**, **iPadOS**, **ESP32-S3 86-Box Wall Panels**, and the **Web**, built with the Medusko Dark Obsidian, Pure Black (OLED), Warm Linen, and **Feels Like** blurred-weather design system shared by [Keyboardy](https://github.com/medusko/Keyboardy), [Lagatron](https://github.com/medusko/Lagatron), and [HotBoi](https://github.com/medusko/HotBoi).
 
 ## Live Links
 
@@ -61,6 +61,9 @@
    - Default **Approximate Location Privacy (~1 km)** rounds outgoing weather, AQI, and alert coordinates to `2` decimal places so exact GPS coordinates never leave the device.
    - Minute-aligned clock ticks, lifecycle-aware polling pause in background, gzip bounded reads, and coordinate grid-cell deduplication minimize battery, CPU, and network usage.
    - Built for 24/7 wall-mounted tablets: decoded map tiles are cached once and reused, only the moving wind streaks redraw per frame, every tile and snapshot cache has a hard byte ceiling, and caches are purged on system memory warnings.
+7. **ESP32-S3 4-Inch 86-Box Wall Panel Highlights Edition (`esp32/`):**
+   - Native C++ firmware for `480x480` ST7701 RGB + GT911 capacitive touch wall-switch panels (`ESP32-4848S040` with 16 MB Flash and 8 MB Octal PSRAM) displaying location-synced time, live [Open-Meteo](https://open-meteo.com/) weather, US AQI, solar irradiance (`W/m²`), and real-time Solar + Powerwall + EV power tiles (`SOLAR`, `BATTERY`, `HOUSE` with `Self %`, and `GRID`).
+   - Includes an on-screen touch Wi-Fi picker and QWERTY keyboard, a `Hallstat-Panel` captive web configuration portal (`http://192.168.4.1` and `http://hallstat-panel.local`), and RFC 1918 LAN target validation matching `SECURITY.md`.
 
 ## Build & Run
 
@@ -76,6 +79,14 @@ cd ios
 swift test
 xcodegen generate   # Generates Hallstat.xcodeproj for iPhone and iPad
 ```
+
+### ESP32-S3 4-Inch 86-Box Smart Wall Panel ([Arduino CLI](https://github.com/arduino/arduino-cli))
+```bash
+arduino-cli compile esp32/hallstat_panel
+arduino-cli upload -p /dev/cu.usbserial-210 esp32/hallstat_panel
+python3 esp32/set_wifi.py --ssid "Your_2.4GHz_SSID" --prompt-password --proxy "http://192.168.0.10:8675"
+```
+See [`esp32/README.md`](esp32/README.md) for prerequisite board/library setup and touchscreen Wi-Fi configuration.
 
 ### Standalone Web App & Powerwall Companion Proxy
 ```bash
