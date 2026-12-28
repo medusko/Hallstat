@@ -61,9 +61,10 @@
    - Default **Approximate Location Privacy (~1 km)** rounds outgoing weather, AQI, and alert coordinates to `2` decimal places so exact GPS coordinates never leave the device.
    - Minute-aligned clock ticks, lifecycle-aware polling pause in background, gzip bounded reads, and coordinate grid-cell deduplication minimize battery, CPU, and network usage.
    - Built for 24/7 wall-mounted tablets: decoded map tiles are cached once and reused, only the moving wind streaks redraw per frame, every tile and snapshot cache has a hard byte ceiling, and caches are purged on system memory warnings.
-7. **ESP32-S3 4-Inch 86-Box Wall Panel Highlights Edition (`esp32/`):**
-   - Native C++ firmware for `480x480` ST7701 RGB + GT911 capacitive touch wall-switch panels (`ESP32-4848S040` with 16 MB Flash and 8 MB Octal PSRAM) displaying location-synced time, live [Open-Meteo](https://open-meteo.com/) weather, US AQI, solar irradiance (`W/m²`), and real-time Solar + Powerwall + EV power tiles (`SOLAR`, `BATTERY`, `HOUSE` with `Self %`, and `GRID`).
-   - Includes an on-screen touch Wi-Fi picker and QWERTY keyboard, a `Hallstat-Panel` captive web configuration portal (`http://192.168.4.1` and `http://hallstat-panel.local`), and RFC 1918 LAN target validation matching `SECURITY.md`.
+7. **ESP32-S3 4-Inch 86-Box Wall Panel Highlights + Tidecast Edition (`esp32/`):**
+   - Native C++ firmware for `480x480` ST7701 RGB + GT911 capacitive touch wall-switch panels (`ESP32-4848S040` with 16 MB Flash and 8 MB Octal PSRAM) with three swipeable screens (**Weather + Solar / Powerwall Highlights**, **Live [RainViewer](https://www.rainviewer.com/) Doppler Precipitation Radar Map**, and **[Tidecast](https://gettidecast.com) Coastal Tides & Tidepooling**) plus a **top pull-down Settings screen** (select **Feels Like**, **Dark Obsidian**, **Pure Black OLED**, or **Warm Linen Light**, set up Wi-Fi, or rotate the display `0 / 90 / 180 / 270` degrees).
+   - Real-time **Powerwall Off-Grid Outage Warnings** and active **[NOAA / NWS](https://www.weather.gov/) Critical Weather Alerts** with auto-wake, colored perimeter framing, and a dedicated alert detail view.
+   - **[NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino) Bluetooth Phone Pairing & Hands-Free Proximity Auto-Wake** (LE Secure Connections `IRK` bonding + passive AES-128 `RPA` matching while asleep), 5 kHz PWM dimming, UDP Port 9 Wake-on-LAN, wireless Wi-Fi OTA firmware updates (`/api/ota`), on-screen touch Wi-Fi keyboard, and RFC 1918 LAN target validation matching `SECURITY.md`.
 
 ## Build & Run
 
@@ -86,7 +87,7 @@ arduino-cli compile esp32/hallstat_panel
 arduino-cli upload -p /dev/cu.usbserial-210 esp32/hallstat_panel
 python3 esp32/set_wifi.py --ssid "Your_2.4GHz_SSID" --prompt-password --proxy "http://192.168.0.10:8675"
 ```
-- **Local Web Setup & Microclimate Location Tuning:** Once connected to Wi-Fi, open `http://hallstat-panel.local` (or `http://<panel-ip>`, shown by tapping **`WIFI`** in the top-right corner of the touchscreen; before Wi-Fi setup, join the `Hallstat-Panel` hotspot at `http://192.168.4.1`). Under **2. Weather Location**, search any town or coastal microclimate via [Open-Meteo](https://open-meteo.com/) geocoding or enter exact `Latitude` / `Longitude` coordinates (`2`-decimal `~1.1 km` grid precision) and click **Save Settings & Refresh Panel** for an instant on-screen update.
+- **Local Web Setup & Microclimate Location Tuning:** Once connected to Wi-Fi, open `http://hallstat-panel.local` (or `http://<panel-ip>`, shown by swiping down from the top of the touchscreen to open **Settings**; before Wi-Fi setup, join the `Hallstat-Panel` hotspot at `http://192.168.4.1`). Under **2. Weather Location**, search any town or coastal microclimate via [Open-Meteo](https://open-meteo.com/) geocoding or enter exact `Latitude` / `Longitude` coordinates (`2`-decimal `~1.1 km` grid precision) and click **Save Settings & Refresh Panel** for an instant on-screen update.
 - See [`esp32/README.md`](esp32/README.md) for prebuilt binary flashing, library setup, touchscreen Wi-Fi keyboard usage, and headless LAN configuration.
 
 ### Standalone Web App & Powerwall Companion Proxy
