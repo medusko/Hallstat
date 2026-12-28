@@ -54,7 +54,8 @@ static const char HALLSTAT_PORTAL_HTML[] PROGMEM = R"rawliteral(
   <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;">
     <button type="button" class="sec" style="flex:1" onclick="postAct('/api/wake')">Wake Screen</button>
     <button type="button" class="sec" style="flex:1" onclick="postAct('/api/sleep')">Sleep Screen</button>
-    <button type="button" class="warn" style="flex:1.3" onclick="postAct('/api/test-alert')">Test Outage Alert</button>
+    <button type="button" class="sec" style="flex:1" onclick="window.open('/api/screenshot.bmp','_blank')">Screenshot</button>
+    <button type="button" class="warn" style="flex:1.2" onclick="postAct('/api/test-alert')">Test Alert</button>
   </div>
 
   <form id="cfgForm">

@@ -35,6 +35,12 @@
 #### Overcast Slate (San Jose, CA)
 ![Hallstat on Android in Feels Like Overcast Theme showing San Jose](screenshots/android-feels-like-overcast.png)
 
+### ESP32-S3 4-Inch 86-Box Wall Panel (`480x480`)
+
+| Weather & Live Powerwall Highlights | Keyless `z11` OpenStreetMap + RainViewer Radar | Tidecast NOAA Tides & Tidepooling |
+| :---: | :---: | :---: |
+| ![Hallstat ESP32-S3 Highlights Screen](screenshots/esp32-highlights.png) | ![Hallstat ESP32-S3 z11 Radar Map Screen](screenshots/esp32-radar-map.png) | ![Hallstat ESP32-S3 Tidecast Tides Screen](screenshots/esp32-tidecast.png) |
+
 ## Features (v1.0.0-rc.6)
 
 1. **"Feels Like" Blurred Weather Theme, OLED Black & Full Screen Kiosk Mode:**

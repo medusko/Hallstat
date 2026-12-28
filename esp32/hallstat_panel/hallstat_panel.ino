@@ -248,6 +248,79 @@ static inline bool isCarouselView(ScreenView v) {
   return (v == VIEW_DASHBOARD || v == VIEW_MAP || v == VIEW_TIDECAST);
 }
 
+static inline uint16_t readLogicalFbPixel(const uint16_t *fb, int16_t x, int16_t y, uint8_t rot) {
+  int32_t px = x, py = y;
+  switch (rot % 4) {
+    case 1: py = x;       px = 479 - y; break;
+    case 2: px = 479 - x; py = 479 - y; break;
+    case 3: py = 479 - x; px = y;       break;
+  }
+  return fb[py * 480 + px];
+}
+
+void streamSerialScreenshotRleB64() {
+  uint16_t *fb = gfx ? gfx->getFramebuffer() : nullptr;
+  if (!fb) {
+    Serial.println("===ERR_NO_FB===");
+    return;
+  }
+  uint8_t rot = 0;
+  xSemaphoreTake(stateMutex, portMAX_DELAY);
+  rot = gSettings.rotation;
+  xSemaphoreGive(stateMutex);
+
+  static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  Serial.println("===BEGIN_HALLSTAT_FB===");
+
+  char lineBuf[76];
+  int lineLen = 0;
+  int linesFlushed = 0;
+  uint32_t totalPx = 0;
+
+  auto emitTriple = [&](uint8_t count, uint16_t col) {
+    uint8_t b0 = count;
+    uint8_t b1 = (uint8_t)(col & 0xFF);
+    uint8_t b2 = (uint8_t)((col >> 8) & 0xFF);
+    lineBuf[lineLen++] = B64[b0 >> 2];
+    lineBuf[lineLen++] = B64[((b0 & 0x03) << 4) | (b1 >> 4)];
+    lineBuf[lineLen++] = B64[((b1 & 0x0F) << 2) | (b2 >> 6)];
+    lineBuf[lineLen++] = B64[b2 & 0x3F];
+    totalPx += count;
+    if (lineLen >= 72) {
+      lineBuf[lineLen++] = '\n';
+      Serial.write((const uint8_t *)lineBuf, lineLen);
+      lineLen = 0;
+      if ((++linesFlushed % 10) == 0) {
+        Serial.flush();
+        delay(2);
+      }
+    }
+  };
+
+  uint16_t runCol = readLogicalFbPixel(fb, 0, 0, rot);
+  uint8_t runCnt = 0;
+  for (int16_t y = 0; y < 480; y++) {
+    for (int16_t x = 0; x < 480; x++) {
+      uint16_t c = readLogicalFbPixel(fb, x, y, rot);
+      if (c == runCol && runCnt < 255) {
+        runCnt++;
+      } else {
+        if (runCnt > 0) emitTriple(runCnt, runCol);
+        runCol = c;
+        runCnt = 1;
+      }
+    }
+  }
+  if (runCnt > 0) emitTriple(runCnt, runCol);
+  if (lineLen > 0) {
+    lineBuf[lineLen++] = '\n';
+    Serial.write((const uint8_t *)lineBuf, lineLen);
+  }
+  Serial.flush();
+  Serial.printf("===END_HALLSTAT_FB:%lu===\n", (unsigned long)totalPx);
+  Serial.flush();
+}
+
 // ---------------- Backlight PWM & Screen Sleep Control ----------------
 void applyBacklight() {
   if (gScreenSleeping) {
@@ -2287,6 +2360,59 @@ void setupWebServer() {
     server.send(200, "application/json", "{\"ok\":true,\"message\":\"Cleared all paired Bluetooth phones.\"}");
   });
 
+  server.on("/api/screenshot.bmp", HTTP_GET, []() {
+    uint16_t *fb = gfx ? gfx->getFramebuffer() : nullptr;
+    if (!fb) {
+      server.send(500, "text/plain", "Framebuffer unavailable");
+      return;
+    }
+    uint8_t rot = 0;
+    xSemaphoreTake(stateMutex, portMAX_DELAY);
+    rot = gSettings.rotation;
+    xSemaphoreGive(stateMutex);
+
+    const uint32_t imgSize  = 480UL * 480UL * 3UL;
+    const uint32_t fileSize = 54UL + imgSize;
+    uint8_t hdr[54] = {0};
+    hdr[0] = 'B'; hdr[1] = 'M';
+    hdr[2] = (uint8_t)(fileSize);       hdr[3] = (uint8_t)(fileSize >> 8);
+    hdr[4] = (uint8_t)(fileSize >> 16); hdr[5] = (uint8_t)(fileSize >> 24);
+    hdr[10] = 54;
+    hdr[14] = 40;
+    // Width = 480 (0x000001E0), Height = -480 (0xFFFFFE20, top-down BMP)
+    hdr[18] = 0xE0; hdr[19] = 0x01;
+    hdr[22] = 0x20; hdr[23] = 0xFE; hdr[24] = 0xFF; hdr[25] = 0xFF;
+    hdr[26] = 1;
+    hdr[28] = 24;
+    hdr[34] = (uint8_t)(imgSize);       hdr[35] = (uint8_t)(imgSize >> 8);
+    hdr[36] = (uint8_t)(imgSize >> 16); hdr[37] = (uint8_t)(imgSize >> 24);
+
+    NetworkClient client = server.client();
+    client.printf("HTTP/1.1 200 OK\r\n"
+                  "Content-Type: image/bmp\r\n"
+                  "Content-Length: %lu\r\n"
+                  "Content-Disposition: inline; filename=\"hallstat-panel.bmp\"\r\n"
+                  "Cache-Control: no-store\r\n"
+                  "Connection: close\r\n\r\n",
+                  (unsigned long)fileSize);
+    client.write(hdr, 54);
+
+    uint8_t rowBuf[480 * 3];
+    for (int16_t y = 0; y < 480; y++) {
+      for (int16_t x = 0; x < 480; x++) {
+        uint16_t c = readLogicalFbPixel(fb, x, y, rot);
+        uint8_t r5 = (c >> 11) & 0x1F;
+        uint8_t g6 = (c >> 5)  & 0x3F;
+        uint8_t b5 =  c        & 0x1F;
+        rowBuf[x * 3 + 0] = (b5 << 3) | (b5 >> 2);
+        rowBuf[x * 3 + 1] = (g6 << 2) | (g6 >> 4);
+        rowBuf[x * 3 + 2] = (r5 << 3) | (r5 >> 2);
+      }
+      client.write(rowBuf, sizeof(rowBuf));
+    }
+    client.stop();
+  });
+
   server.on("/api/test-alert", HTTP_POST, []() {
     addSecurityHeaders();
     xSemaphoreTake(stateMutex, portMAX_DELAY);
@@ -3946,6 +4072,28 @@ void handleSerialCommands() {
   } else if (line.equalsIgnoreCase("HOME")) {
     currentView = VIEW_DASHBOARD;
     gUiDirty = true;
+  } else if (line.equalsIgnoreCase("SETTINGS")) {
+    previousMainView = isCarouselView(currentView) ? currentView : VIEW_DASHBOARD;
+    currentView = VIEW_SETUP_MENU;
+    gUiDirty = true;
+  } else if (line.equalsIgnoreCase("STATUS")) {
+    bool wxOk = false, enOk = false, tdOk = false, mpOk = false, mpLoad = false;
+    xSemaphoreTake(stateMutex, portMAX_DELAY);
+    wxOk   = gWeather.valid;
+    enOk   = gEnergy.live;
+    tdOk   = gTides.valid;
+    mpOk   = gMapInfo.ready;
+    mpLoad = gMapInfo.loading;
+    xSemaphoreGive(stateMutex);
+    Serial.printf("[Status] wifi=%d wx=%d en=%d tide=%d map=%d mapLoad=%d view=%u\n",
+                  gWifiConnected ? 1 : 0, wxOk ? 1 : 0, enOk ? 1 : 0,
+                  tdOk ? 1 : 0, mpOk ? 1 : 0, mpLoad ? 1 : 0, (unsigned)currentView);
+  } else if (line.equalsIgnoreCase("SCREENSHOT")) {
+    if (gUiDirty) {
+      gUiDirty = false;
+      renderCurrentView();
+    }
+    streamSerialScreenshotRleB64();
   } else if (line.equalsIgnoreCase("BLEPAIR")) {
     gBlePairingUntilMs = millis() + 120000UL;
     restartBleAdvertisingForPairing();

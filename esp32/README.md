@@ -2,6 +2,14 @@
 
 Compact **Highlights + Tidecast Edition** of **Hallstat** built for 4-inch `480x480` square [Espressif ESP32-S3](https://www.espressif.com/en/products/socs/esp32-s3) smart wall-switch panels (`ESP32-4848S040` / Guition 86-Box).
 
+## Live Device Screenshots (`480x480`)
+
+| Screen 1: Weather & Powerwall Highlights | Screen 2: Keyless `z11` Radar Map | Screen 3: Tidecast Tides & Tidepooling |
+| :---: | :---: | :---: |
+| ![Hallstat ESP32-S3 Highlights](../screenshots/esp32-highlights.png) | ![Hallstat ESP32-S3 Radar Map](../screenshots/esp32-radar-map.png) | ![Hallstat ESP32-S3 Tidecast](../screenshots/esp32-tidecast.png) |
+
+*(Captured directly from the panel's `480x480` RGB565 PSRAM framebuffer; you can also grab a live screenshot anytime from `http://hallstat-panel.local/api/screenshot.bmp`.)*
+
 ## Supported Hardware
 - **Board:** `ESP32-4848S040` 4.0-inch 86-Box development panel (16 MB Quad SPI Flash, 8 MB Octal PSRAM)
 - **Display:** `480x480` ST7701 16-bit RGB IPS panel (3-wire SPI init on `CS=39, SCK=48, MOSI=47`, backlight on `GPIO38`, internal SRAM DMA bounce buffer for tear-free Wi-Fi and BLE operation)
