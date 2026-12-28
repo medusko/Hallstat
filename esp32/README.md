@@ -41,12 +41,37 @@ arduino-cli upload -p /dev/cu.usbserial-210 esp32/hallstat_panel
 
 *(Replace `/dev/cu.usbserial-210` with your detected serial port from `arduino-cli board list`.)*
 
+## Accessing the Panel Locally & Changing Location (Microclimates)
+
+### 1. Opening the Local Setup Page
+- **On Your Home Wi-Fi (mDNS):** Open `http://hallstat-panel.local` from any phone, tablet, or computer browser on the same local network.
+- **By LAN IP Address:** Tap **`WIFI`** in the top-right corner of the 4-inch touchscreen to read the panel's exact `Web UI: http://<panel-ip>` address, then open that URL in a browser.
+- **Before Wi-Fi Is Connected (or Hotspot Mode):** Join the **`Hallstat-Panel`** Wi-Fi hotspot (or toggle **`SETUP HOTSPOT`** to `ON` from the touchscreen `SETUP` menu) and open `http://192.168.4.1`.
+
+### 2. Setting Your City or Microclimate Coordinates
+Because an [Espressif ESP32-S3](https://www.espressif.com/en/products/socs/esp32-s3) has no onboard GPS receiver and Hallstat neither uploads nearby Wi-Fi MAC addresses (BSSIDs) nor relies on ISP IP geolocation (which frequently maps coastal neighborhoods to inland regional hubs), the panel uses the saved coordinates stored in non-volatile flash:
+
+1. Open `http://hallstat-panel.local` (or `http://<panel-ip>`).
+2. Under **2. Weather Location (Open-Meteo)**:
+   - Type any city, town, or coastal community (for example, `Half Moon Bay`, `El Granada`, or `Montara`) into **Search any city**, click **Find**, and tap the matching chip to populate **Display City Name**, **Latitude**, and **Longitude** automatically; **or**
+   - Enter a custom **Display City Name** along with exact **Latitude** and **Longitude** values manually.
+3. Choose **Fahrenheit** or **Celsius** and your preferred **Theme** (`Feels Like Sky`, `Dark Obsidian`, or `Pure Black OLED`), then click **Save Settings & Refresh Panel**. The 480x480 display refreshes immediately without rebooting.
+
+> **Microclimate Precision Note:** Outgoing requests to [Open-Meteo](https://open-meteo.com/) round coordinates to `2` decimal places (`~1.1 km`, matching Hallstat's **Approximate Location Privacy** rule), which is finer than `3 km` high-resolution coastal forecast grids such as NOAA HRRR.
+
+You can also update the location headlessly from a terminal on the same LAN:
+```bash
+curl -X POST http://hallstat-panel.local/api/save \
+  --data-urlencode "cityName=Half Moon Bay" \
+  -d "latitude=37.46&longitude=-122.43"
+```
+
 ## Connecting Wi-Fi & Solar / Powerwall Telemetry
 
 1. **Directly on the 4-Inch Touchscreen:**
    Tap **`SETUP`** (top right) -> **`CONNECT WI-FI ON SCREEN`** -> select your 2.4 GHz network -> enter the password on the touch keyboard -> tap **`CONNECT`**.
 2. **Captive Web Portal (Phone or Laptop Browser):**
-   Join the **`Hallstat-Panel`** hotspot on first boot and open `http://192.168.4.1` (or open `http://hallstat-panel.local` once connected to your home Wi-Fi) to select Wi-Fi, search cities via [Open-Meteo](https://open-meteo.com/) geocoding, and set your `server/hallstat_pypowerwall_proxy.py` (`:8675`) or `server/hallstat_server.py` (`:8787`) URL.
+   Join the **`Hallstat-Panel`** hotspot on first boot and open `http://192.168.4.1` (or open `http://hallstat-panel.local` once connected to your home Wi-Fi) to select Wi-Fi, configure your city or microclimate coordinates, and set your `server/hallstat_pypowerwall_proxy.py` (`:8675`) or `server/hallstat_server.py` (`:8787`) URL.
 3. **USB Serial Helper Script (Hidden Password Prompt):**
    ```bash
    python3 esp32/set_wifi.py --ssid "Your_2.4GHz_SSID" --prompt-password --proxy "http://192.168.0.10:8675"

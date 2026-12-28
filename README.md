@@ -86,7 +86,8 @@ arduino-cli compile esp32/hallstat_panel
 arduino-cli upload -p /dev/cu.usbserial-210 esp32/hallstat_panel
 python3 esp32/set_wifi.py --ssid "Your_2.4GHz_SSID" --prompt-password --proxy "http://192.168.0.10:8675"
 ```
-See [`esp32/README.md`](esp32/README.md) for prerequisite board/library setup and touchscreen Wi-Fi configuration.
+- **Local Web Setup & Microclimate Location Tuning:** Once connected to Wi-Fi, open `http://hallstat-panel.local` (or `http://<panel-ip>`, shown by tapping **`WIFI`** in the top-right corner of the touchscreen; before Wi-Fi setup, join the `Hallstat-Panel` hotspot at `http://192.168.4.1`). Under **2. Weather Location**, search any town or coastal microclimate via [Open-Meteo](https://open-meteo.com/) geocoding or enter exact `Latitude` / `Longitude` coordinates (`2`-decimal `~1.1 km` grid precision) and click **Save Settings & Refresh Panel** for an instant on-screen update.
+- See [`esp32/README.md`](esp32/README.md) for prebuilt binary flashing, library setup, touchscreen Wi-Fi keyboard usage, and headless LAN configuration.
 
 ### Standalone Web App & Powerwall Companion Proxy
 ```bash
