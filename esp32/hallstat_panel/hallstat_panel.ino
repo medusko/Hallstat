@@ -746,6 +746,7 @@ void loadSettings() {
   gSettings.latitude        = prefs.getFloat("lat", 37.46f);
   gSettings.longitude       = prefs.getFloat("lon", -122.43f);
   gSettings.useFahrenheit   = prefs.getBool("unitF", true);
+  gSettings.use24Hour       = prefs.getBool("clk24", false);
   gSettings.theme           = prefs.getUChar("theme", THEME_FEELS_LIKE);
   gSettings.rotation        = prefs.getUChar("rot", 0) % 4;
   bool mz10Mig              = prefs.getBool("mz10Mig", false);
@@ -790,6 +791,7 @@ void saveSettings(const AppSettings &s) {
   prefs.putFloat("lat",      s.latitude);
   prefs.putFloat("lon",      s.longitude);
   prefs.putBool("unitF",     s.useFahrenheit);
+  prefs.putBool("clk24",     s.use24Hour);
   prefs.putUChar("theme",    s.theme);
   prefs.putUChar("rot",      s.rotation);
   prefs.putUChar("mzoom",    s.mapZoom);
@@ -1137,7 +1139,34 @@ void resolveTideStation(const AppSettings &cfg, char *idOut, size_t idLen, char 
   strlcpy(nameOut, US_TIDE_STATIONS[bestIdx].name, nameLen);
 }
 
-void refreshTideDerivedFields(TideSnapshot &td, float poolThreshFt, int32_t utcOffsetSec) {
+void formatTimeHm(int hour24, int minute, bool use24Hour, bool compactAmPm, char *out, size_t outLen) {
+  if (use24Hour) {
+    snprintf(out, outLen, "%02d:%02d", hour24, minute);
+  } else {
+    int h12 = hour24 % 12;
+    if (h12 == 0) h12 = 12;
+    const char *ap = compactAmPm ? ((hour24 >= 12) ? "p" : "a") : ((hour24 >= 12) ? "PM" : "AM");
+    snprintf(out, outLen, compactAmPm ? "%d:%02d%s" : "%d:%02d %s", h12, minute, ap);
+  }
+}
+
+void formatStoredHm24(const char *hm24, bool use24Hour, char *out, size_t outLen) {
+  if (!hm24 || strlen(hm24) < 5 || hm24[2] != ':') {
+    strlcpy(out, hm24 ? hm24 : "--:--", outLen);
+    return;
+  }
+  if (use24Hour) {
+    strlcpy(out, hm24, outLen);
+    return;
+  }
+  int hh = atoi(hm24);
+  int mm = atoi(hm24 + 3);
+  int h12 = hh % 12;
+  if (h12 == 0) h12 = 12;
+  snprintf(out, outLen, "%d:%02d%s", h12, mm, (hh >= 12) ? "PM" : "AM");
+}
+
+void refreshTideDerivedFields(TideSnapshot &td, float poolThreshFt, int32_t utcOffsetSec, bool use24Hour = false) {
   time_t nowUtc = time(nullptr);
   if (nowUtc < 1700000000L || td.count < 2) return;
 
@@ -1160,9 +1189,12 @@ void refreshTideDerivedFields(TideSnapshot &td, float poolThreshFt, int32_t utcO
       struct tm sTm, eTm;
       gmtime_r(&wStart, &sTm);
       gmtime_r(&wEnd,   &eTm);
+      char sBuf[12], eBuf[12];
+      formatTimeHm(sTm.tm_hour, sTm.tm_min, use24Hour, true, sBuf, sizeof(sBuf));
+      formatTimeHm(eTm.tm_hour, eTm.tm_min, use24Hour, true, eBuf, sizeof(eBuf));
       snprintf(td.poolWindowStr, sizeof(td.poolWindowStr),
-               "Pool %02d:%02d-%02d:%02d (%.1fft)",
-               sTm.tm_hour, sTm.tm_min, eTm.tm_hour, eTm.tm_min, td.pts[i].heightFt);
+               "Pool %s-%s (%.1fft)",
+               sBuf, eBuf, td.pts[i].heightFt);
       td.hasPoolWindow = true;
       break;
     }
@@ -1233,7 +1265,7 @@ bool fetchNoaaTides(const AppSettings &cfg, int32_t utcOffsetSec, TideSnapshot &
 
   parsed.valid = true;
   parsed.updatedMs = millis();
-  refreshTideDerivedFields(parsed, cfg.poolThresholdFt, utcOffsetSec);
+  refreshTideDerivedFields(parsed, cfg.poolThresholdFt, utcOffsetSec, cfg.use24Hour);
   outTd = parsed;
   return true;
 }
@@ -2474,6 +2506,7 @@ void setupWebServer() {
     doc["tideStationId"]   = gSettings.tideStationId;
     doc["poolThresholdFt"] = gSettings.poolThresholdFt;
     doc["useFahrenheit"]   = gSettings.useFahrenheit;
+    doc["use24Hour"]       = gSettings.use24Hour;
     doc["theme"]           = gSettings.theme;
     doc["rotation"]        = gSettings.rotation;
     doc["mapZoom"]         = gSettings.mapZoom;
@@ -2577,6 +2610,9 @@ void setupWebServer() {
     }
     if (server.hasArg("unit")) {
       updated.useFahrenheit = !server.arg("unit").equalsIgnoreCase("C");
+    }
+    if (server.hasArg("clock24")) {
+      updated.use24Hour = (server.arg("clock24").toInt() != 0);
     }
     if (server.hasArg("theme")) {
       uint8_t nt = (uint8_t)constrain(server.arg("theme").toInt(), 0, 3);
@@ -2784,7 +2820,9 @@ void drawDegreeSymbol(int x, int y, int r, uint16_t col) {
   if (r >= 4) gfx->drawCircle(x, y, r - 1, col);
 }
 
-bool getLocationClock(int32_t utcOffsetSec, char* timeBuf, size_t timeLen, char* dateBuf, size_t dateLen, int &minuteOut) {
+bool getLocationClock(int32_t utcOffsetSec, bool use24Hour, char* timeBuf, size_t timeLen,
+                      char* ampmBuf, size_t ampmLen, char* dateBuf, size_t dateLen, int &minuteOut) {
+  ampmBuf[0] = '\0';
   time_t nowUtc = time(nullptr);
   if (nowUtc < 1700000000L) {
     strlcpy(timeBuf, "--:--", timeLen);
@@ -2797,22 +2835,30 @@ bool getLocationClock(int32_t utcOffsetSec, char* timeBuf, size_t timeLen, char*
   gmtime_r(&localTs, &lt);
   static const char* WDAYS[7] = {"Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
   static const char* MONS[12] = {"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
-  snprintf(timeBuf, timeLen, "%02d:%02d", lt.tm_hour, lt.tm_min);
+  if (use24Hour) {
+    snprintf(timeBuf, timeLen, "%02d:%02d", lt.tm_hour, lt.tm_min);
+  } else {
+    int h12 = lt.tm_hour % 12;
+    if (h12 == 0) h12 = 12;
+    snprintf(timeBuf, timeLen, "%d:%02d", h12, lt.tm_min);
+    strlcpy(ampmBuf, (lt.tm_hour >= 12) ? "PM" : "AM", ampmLen);
+  }
   snprintf(dateBuf, dateLen, "%s, %s %d", WDAYS[lt.tm_wday % 7], MONS[lt.tm_mon % 12], lt.tm_mday);
   minuteOut = lt.tm_min;
   return true;
 }
 
-void renderTopBar(const WeatherSnapshot &wx, const ThemePalette &pal, int pageIdx) {
+void renderTopBar(const AppSettings &cfg, const WeatherSnapshot &wx, const ThemePalette &pal, int pageIdx) {
   gfx->fillRect(0, 0, 480, 46, pal.topBar);
   gfx->drawFastHLine(0, 46, 480, pal.wxBorder);
 
   // Subtle pull-down drag pill centered at top edge for swipe-down Settings
   gfx->fillRoundRect(220, 3, 40, 4, 2, pal.wxBorder);
 
-  char timeStr[12], dateStr[24];
+  char timeStr[12], ampmStr[6], dateStr[24];
   int curMin = -1;
-  bool clockOk = getLocationClock(wx.utcOffsetSec, timeStr, sizeof(timeStr), dateStr, sizeof(dateStr), curMin);
+  bool clockOk = getLocationClock(wx.utcOffsetSec, cfg.use24Hour, timeStr, sizeof(timeStr),
+                                  ampmStr, sizeof(ampmStr), dateStr, sizeof(dateStr), curMin);
   lastRenderedMinute = curMin;
 
   gfx->setTextSize(3);
@@ -2820,14 +2866,24 @@ void renderTopBar(const WeatherSnapshot &wx, const ThemePalette &pal, int pageId
   gfx->setCursor(12, 12);
   gfx->print(timeStr);
 
+  int dateX = 112;
+  if (!cfg.use24Hour && ampmStr[0] != '\0') {
+    int ampmX = 12 + (int)strlen(timeStr) * 18 + 3;
+    gfx->setTextSize(1);
+    gfx->setTextColor(pal.sky);
+    gfx->setCursor(ampmX, 24);
+    gfx->print(ampmStr);
+    dateX = ampmX + 19;
+  }
+
   gfx->setTextSize(2);
   if (!gWifiConnected) {
     gfx->setTextColor(pal.amber);
-    gfx->setCursor(112, 16);
+    gfx->setCursor(dateX, 16);
     gfx->print("Pull down: Wi-Fi");
   } else {
     gfx->setTextColor(pal.textMuted);
-    gfx->setCursor(112, 16);
+    gfx->setCursor(dateX, 16);
     gfx->print(clockOk ? dateStr : "Online");
   }
 
@@ -2844,7 +2900,7 @@ void renderTopBar(const WeatherSnapshot &wx, const ThemePalette &pal, int pageId
 void renderDashboard(const AppSettings &cfg, const WeatherSnapshot &wx, const EnergySnapshot &en, const AlertSnapshot &al) {
   ThemePalette pal = getPalette(cfg.theme, wx.weatherCode, wx.isDay);
   gfx->fillScreen(pal.bg);
-  renderTopBar(wx, pal, 0);
+  renderTopBar(cfg, wx, pal, 0);
 
   bool hasOutage = al.gridOutage || al.testSimActive;
   int totalAlerts = al.nwsCount + (hasOutage ? 1 : 0);
@@ -2954,10 +3010,12 @@ void renderDashboard(const AppSettings &cfg, const WeatherSnapshot &wx, const En
   snprintf(humVal, sizeof(humVal), "%d%%", wx.humidity);
   snprintf(uvVal, sizeof(uvVal), "%.1f", wx.uvMax);
 
+  char sunVal[14];
+  formatStoredHm24(wx.isDay ? wx.sunset : wx.sunrise, cfg.use24Hour, sunVal, sizeof(sunVal));
   drawMetricCol(24,  "WIND",   windVal);
   drawMetricCol(162, "HUMID",  humVal);
   drawMetricCol(258, "UV MAX", uvVal);
-  drawMetricCol(356, wx.isDay ? "SUNSET" : "SUNRISE", wx.isDay ? wx.sunset : wx.sunrise);
+  drawMetricCol(356, wx.isDay ? "SUNSET" : "SUNRISE", sunVal);
 
   // Solar & Powerwall Highlights Card (10, 234, 460, 236)
   gfx->fillRoundRect(10, 234, 460, 236, 12, pal.pwCard);
@@ -3086,7 +3144,7 @@ void drawMapUpdatingOverlay(uint8_t zoom, const ThemePalette &pal) {
 void renderMapScreen(const AppSettings &cfg, const WeatherSnapshot &wx, const MapSnapshot &mp, const AlertSnapshot &al) {
   ThemePalette pal = getPalette(cfg.theme, wx.weatherCode, wx.isDay);
   gfx->fillScreen(pal.bg);
-  renderTopBar(wx, pal, 1);
+  renderTopBar(cfg, wx, pal, 1);
 
   gfx->drawRoundRect(10, 52, 460, 368, 6, pal.pwBorder);
   gfx->drawRoundRect(11, 53, 458, 366, 5, pal.pwBorder);
@@ -3129,7 +3187,11 @@ void renderMapScreen(const AppSettings &cfg, const WeatherSnapshot &wx, const Ma
   gfx->setTextColor(mp.loading ? pal.amber : pal.green);
   gfx->setCursor(328, 71);
   if (mp.loading) gfx->print("Updating map...");
-  else if (mp.ready) gfx->printf("Radar %s %s", mp.radarTimeStr, mp.hasEchoes ? "Rain" : "Clear");
+  else if (mp.ready) {
+    char radTimeDisp[16];
+    formatStoredHm24(mp.radarTimeStr, cfg.use24Hour, radTimeDisp, sizeof(radTimeDisp));
+    gfx->printf("Radar %s %s", radTimeDisp, mp.hasEchoes ? "Rain" : "Clear");
+  }
   else gfx->print("PRECIPITATION MAP");
 
   if (mp.loading && gWifiConnected) {
@@ -3170,9 +3232,9 @@ void renderMapScreen(const AppSettings &cfg, const WeatherSnapshot &wx, const Ma
 void renderTidecastScreen(const AppSettings &cfg, const WeatherSnapshot &wx, TideSnapshot td, const AlertSnapshot &al) {
   ThemePalette pal = getPalette(cfg.theme, wx.weatherCode, wx.isDay);
   gfx->fillScreen(pal.bg);
-  renderTopBar(wx, pal, 2);
+  renderTopBar(cfg, wx, pal, 2);
 
-  refreshTideDerivedFields(td, cfg.poolThresholdFt, wx.utcOffsetSec);
+  refreshTideDerivedFields(td, cfg.poolThresholdFt, wx.utcOffsetSec, cfg.use24Hour);
   float unitMul = cfg.useFahrenheit ? 1.0f : 0.3048f;
   const char* unitLbl = cfg.useFahrenheit ? "ft" : "m";
 
@@ -3322,7 +3384,13 @@ void renderTidecastScreen(const AppSettings &cfg, const WeatherSnapshot &wx, Tid
       gfx->setTextSize(1);
       gfx->setTextColor(pal.textMuted);
       gfx->setCursor(max(14, tx - 12), plotY0 + plotH + 8);
-      gfx->printf("%02d:00", tTm.tm_hour);
+      if (cfg.use24Hour) {
+        gfx->printf("%02d:00", tTm.tm_hour);
+      } else {
+        int h12 = tTm.tm_hour % 12;
+        if (h12 == 0) h12 = 12;
+        gfx->printf("%d%s", h12, (tTm.tm_hour >= 12) ? "PM" : "AM");
+      }
     }
 
     // Mark High/Low extrema inside chart window
@@ -3373,10 +3441,12 @@ void renderTidecastScreen(const AppSettings &cfg, const WeatherSnapshot &wx, Tid
     time_t locEv = (time_t)(td.pts[i].epochUtc + wx.utcOffsetSec);
     struct tm evTm;
     gmtime_r(&locEv, &evTm);
+    char evTimeStr[16];
+    formatTimeHm(evTm.tm_hour, evTm.tm_min, cfg.use24Hour, false, evTimeStr, sizeof(evTimeStr));
     gfx->setTextSize(2);
     gfx->setTextColor(pal.textPri);
     gfx->setCursor(cx + 12, 404);
-    gfx->printf("%02d:%02d", evTm.tm_hour, evTm.tm_min);
+    gfx->print(evTimeStr);
 
     gfx->setTextSize(3);
     gfx->setTextColor(isPool ? pal.green : pal.textPri);
@@ -3576,13 +3646,15 @@ void renderSetupMenu(const AppSettings &cfg, const WeatherSnapshot &wx) {
   drawBtn(258, 262, 206, 48, pairingOpen ? pal.purpleBg : pal.tileBg, pal.purple,
           pairingOpen ? "PAIRING..." : "PAIR PHONE", pal.purple, 2);
 
-  // Section 4: Units, Brightness & Sleep
-  char unLbl[16], brLbl[18];
-  snprintf(unLbl, sizeof(unLbl), "UNIT: %s", cfg.useFahrenheit ? "F" : "C");
-  snprintf(brLbl, sizeof(brLbl), "BRT: %d%%", (int)roundf(cfg.brightness * 100.0f / 255.0f));
-  drawBtn(16,  320, 140, 48, pal.tileBg, pal.pwBorder, unLbl, pal.amber, 2);
-  drawBtn(166, 320, 150, 48, pal.tileBg, pal.pwBorder, brLbl, pal.textPri, 2);
-  drawBtn(326, 320, 138, 48, pal.purpleBg, pal.purple, "SLEEP", pal.purple, 2);
+  // Section 4: Clock (12h/24h), Units, Brightness & Sleep (4-column symmetrical grid)
+  char clkLbl[14], unLbl[14], brLbl[14];
+  snprintf(clkLbl, sizeof(clkLbl), "%s", cfg.use24Hour ? "24-HR" : "12-HR");
+  snprintf(unLbl,  sizeof(unLbl),  "UNIT:%s", cfg.useFahrenheit ? "F" : "C");
+  snprintf(brLbl,  sizeof(brLbl),  "BRT:%d%%", (int)roundf(cfg.brightness * 100.0f / 255.0f));
+  drawBtn(16,  320, 106, 48, pal.tileBg,   pal.sky,      clkLbl, pal.sky,     2);
+  drawBtn(130, 320, 106, 48, pal.tileBg,   pal.pwBorder, unLbl,  pal.amber,   2);
+  drawBtn(244, 320, 106, 48, pal.tileBg,   pal.pwBorder, brLbl,  pal.textPri, 2);
+  drawBtn(358, 320, 106, 48, pal.purpleBg, pal.purple,   "SLEEP",pal.purple,  2);
 
   // Bottom Close & Pull-Up Handle
   drawBtn(16, 382, 448, 48, pal.pwCard, pal.sky, "CLOSE SETTINGS", pal.textPri, 2);
@@ -3886,9 +3958,16 @@ void handleTap(int16_t tx, int16_t ty) {
       gUiDirty = true;
       return;
     }
-    // Section 4: UNIT (16..160) | BRIGHTNESS (161..320) | SLEEP (321..468) at y=318..372
+    // Section 4: 12H/24H (16..126) | UNIT (127..240) | BRT (241..354) | SLEEP (355..468) at y=318..372
     if (ty >= 318 && ty <= 372) {
-      if (tx < 161) {
+      if (tx < 127) {
+        xSemaphoreTake(stateMutex, portMAX_DELAY);
+        gSettings.use24Hour = !gSettings.use24Hour;
+        AppSettings cp = gSettings;
+        xSemaphoreGive(stateMutex);
+        saveSettings(cp);
+        gUiDirty = true;
+      } else if (tx < 241) {
         xSemaphoreTake(stateMutex, portMAX_DELAY);
         gSettings.useFahrenheit = !gSettings.useFahrenheit;
         AppSettings cp = gSettings;
@@ -3896,7 +3975,7 @@ void handleTap(int16_t tx, int16_t ty) {
         saveSettings(cp);
         gForceRefresh = true;
         gUiDirty = true;
-      } else if (tx < 321) {
+      } else if (tx < 355) {
         static const uint8_t STEPS[4] = {255, 166, 90, 38};
         xSemaphoreTake(stateMutex, portMAX_DELAY);
         uint8_t cur = gSettings.brightness;
@@ -4076,18 +4155,28 @@ void handleSerialCommands() {
     previousMainView = isCarouselView(currentView) ? currentView : VIEW_DASHBOARD;
     currentView = VIEW_SETUP_MENU;
     gUiDirty = true;
+  } else if (line.equalsIgnoreCase("CLOCK:24") || line.equalsIgnoreCase("CLOCK:12")) {
+    bool want24 = line.endsWith("24");
+    xSemaphoreTake(stateMutex, portMAX_DELAY);
+    gSettings.use24Hour = want24;
+    AppSettings cp = gSettings;
+    xSemaphoreGive(stateMutex);
+    saveSettings(cp);
+    gUiDirty = true;
+    Serial.printf("[Serial] Saved clock format: %s\n", want24 ? "24-hour" : "12-hour");
   } else if (line.equalsIgnoreCase("STATUS")) {
-    bool wxOk = false, enOk = false, tdOk = false, mpOk = false, mpLoad = false;
+    bool wxOk = false, enOk = false, tdOk = false, mpOk = false, mpLoad = false, c24 = false;
     xSemaphoreTake(stateMutex, portMAX_DELAY);
     wxOk   = gWeather.valid;
     enOk   = gEnergy.live;
     tdOk   = gTides.valid;
     mpOk   = gMapInfo.ready;
     mpLoad = gMapInfo.loading;
+    c24    = gSettings.use24Hour;
     xSemaphoreGive(stateMutex);
-    Serial.printf("[Status] wifi=%d wx=%d en=%d tide=%d map=%d mapLoad=%d view=%u\n",
+    Serial.printf("[Status] wifi=%d wx=%d en=%d tide=%d map=%d mapLoad=%d clk24=%d view=%u\n",
                   gWifiConnected ? 1 : 0, wxOk ? 1 : 0, enOk ? 1 : 0,
-                  tdOk ? 1 : 0, mpOk ? 1 : 0, mpLoad ? 1 : 0, (unsigned)currentView);
+                  tdOk ? 1 : 0, mpOk ? 1 : 0, mpLoad ? 1 : 0, c24 ? 1 : 0, (unsigned)currentView);
   } else if (line.equalsIgnoreCase("SCREENSHOT")) {
     if (gUiDirty) {
       gUiDirty = false;

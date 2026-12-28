@@ -682,8 +682,8 @@ class HallstatParsingTest {
 
     @Test
     fun leaveMapZoomedInAndFeelsLikeTheme_meetContrastAndMoodRules() {
-        assertEquals(9, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.0-rc.6", BuildConfig.VERSION_NAME)
+        assertEquals(10, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.1", BuildConfig.VERSION_NAME)
         assertTrue(HallstatUiState().leaveMapZoomedIn)
         assertEquals("Feels Like", ThemeMode.FEELS_LIKE.label)
 

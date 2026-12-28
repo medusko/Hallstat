@@ -1431,7 +1431,7 @@ public enum HallstatDefaults {
            !v.contains("$(") {
             return v
         }
-        return "1.0.0-rc.6"
+        return "1.0.1"
     }
     public static var buildNumber: Int {
         if Bundle.main.bundleIdentifier?.hasPrefix("com.medusko.hallstat") == true,
@@ -1439,7 +1439,7 @@ public enum HallstatDefaults {
            let parsed = Int(b) {
             return parsed
         }
-        return 8
+        return 10
     }
 
     public static let defaultLocations: [LocationSlot] = [

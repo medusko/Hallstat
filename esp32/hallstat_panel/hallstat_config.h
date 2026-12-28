@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define HALLSTAT_PANEL_VERSION "1.0.0-rc.6"
+#define HALLSTAT_PANEL_VERSION "1.0.1"
 
 static const int MAP_W = 456;
 static const int MAP_H = 364;
@@ -32,6 +32,7 @@ struct AppSettings {
   float latitude;
   float longitude;
   bool useFahrenheit;
+  bool use24Hour;           // false = 12-hour default, true = 24-hour
   uint8_t theme;            // ThemeStyle
   uint8_t rotation;         // 0..3
   uint8_t mapZoom;          // 5..11 (default 10)

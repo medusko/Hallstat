@@ -18,7 +18,7 @@ Compact **Highlights + Tidecast Edition** of **Hallstat** built for 4-inch `480x
 
 ## Three Swipeable Screens + Critical Alerts
 
-- **Top Bar & Pull-Down Settings Shade:** Clean top bar with location-synced clock and date (NTP + [Open-Meteo](https://open-meteo.com/) `utc_offset_seconds`), subtle top pull-down handle, 3-page indicator dots, one-tap screen cycle button (`MAP` / `TIDE` / `HOME`), and refresh button (no Wi-Fi button cluttering the main display). **Swipe down from the top** of any main screen to pull down **Settings** (choose between **Feels**, **Dark**, **OLED**, and **Light** themes, **Set Up Wi-Fi**, **Rotate** the display `0 / 90 / 180 / 270` degrees, toggle `F / C`, pair Bluetooth, adjust brightness, or sleep the screen), and swipe up or tap **`DONE`** to dismiss.
+- **Top Bar & Pull-Down Settings Shade:** Clean top bar with location-synced clock in **12-hour (`AM / PM`, default)** or **24-hour** format and date (NTP + [Open-Meteo](https://open-meteo.com/) `utc_offset_seconds`), subtle top pull-down handle, 3-page indicator dots, one-tap screen cycle button (`MAP` / `TIDE` / `HOME`), and refresh button (no Wi-Fi button cluttering the main display). **Swipe down from the top** of any main screen to pull down **Settings** (choose between **Feels**, **Dark**, **OLED**, and **Light** themes, toggle **`12-HR` / `24-HR`** clock format, **Set Up Wi-Fi**, **Rotate** the display `0 / 90 / 180 / 270` degrees, toggle `F / C`, pair Bluetooth, adjust brightness, or sleep the screen), and swipe up or tap **`DONE`** to dismiss.
 - **Screen 1 (Current Weather & Solar / Powerwall Highlights):**
   - City name, custom vector weather icon, large temperature readout, condition label, `H / L` and `Feels` temperature, color-coded **US AQI** pill, live **solar irradiance (`W/m2`)** pill, and a 4-column `WIND`, `HUMID`, `UV MAX`, and `SUNSET` / `SUNRISE` strip. Supports **Feels Like**, **Dark Obsidian**, **Pure Black (OLED)**, and **Warm Linen Light** themes.
   - `LIVE` vs `DEMO` status badge, `Grid OK` / `Off-Grid`, backup reserve percentage, battery capacity gauge with reserve tick mark, plain-English energy flow summary, and Hallstat's 2x2 balanced `SOLAR`, `BATTERY`, `HOUSE` (`Self %`), and `GRID` (with EV charging `kW`) tiles.
@@ -37,10 +37,10 @@ Compact **Highlights + Tidecast Edition** of **Hallstat** built for 4-inch `480x
 
 ## Quick Flash From Prebuilt GitHub Release Binary
 
-Download `Hallstat-ESP32S3-86Box-v1.0.0-rc.6.bin` from [GitHub Releases](https://github.com/medusko/Hallstat/releases) and flash directly at offset `0x0` with [esptool](https://github.com/espressif/esptool) (no Arduino libraries or compiler needed):
+Download `Hallstat-ESP32S3-86Box-v1.0.1.bin` from [GitHub Releases](https://github.com/medusko/Hallstat/releases/tag/v1.0.1) and flash directly at offset `0x0` with [esptool](https://github.com/espressif/esptool) (no Arduino libraries or compiler needed):
 
 ```bash
-esptool --chip esp32s3 --port /dev/cu.usbserial-210 --baud 115200 write-flash 0x0 Hallstat-ESP32S3-86Box-v1.0.0-rc.6.bin
+esptool --chip esp32s3 --port /dev/cu.usbserial-210 --baud 115200 write-flash 0x0 Hallstat-ESP32S3-86Box-v1.0.1.bin
 ```
 
 ## Build From Source Prerequisites ([Arduino CLI](https://github.com/arduino/arduino-cli))
@@ -65,7 +65,7 @@ arduino-cli upload -p /dev/cu.usbserial-210 esp32/hallstat_panel
 *(Replace `/dev/cu.usbserial-210` with your detected serial port from `arduino-cli board list`.)*
 
 ### Wireless Over-the-Air (OTA) Update Over Wi-Fi
-Once this firmware is running on the panel, you can push future builds (or the `Hallstat-ESP32S3-86Box-OTA-v1.0.0-rc.6.bin` release asset) over Wi-Fi without unplugging it from the wall or touching saved NVS settings:
+Once this firmware is running on the panel, you can push future builds (or the `Hallstat-ESP32S3-86Box-OTA-v1.0.1.bin` release asset) over Wi-Fi without unplugging it from the wall or touching saved NVS settings:
 1. Open `http://hallstat-panel.local` and upload `esp32/hallstat_panel/build/esp32.esp32.esp32s3/hallstat_panel.ino.bin` under **6. Wireless Firmware Update (OTA)**; **or**
 2. Push from a terminal on the same LAN:
    ```bash

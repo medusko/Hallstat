@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.1] - 2026-12-27 - Multi-Device Stable Release & 12-Hour / 24-Hour Wall Panel Clock
+
+### Added
+- **12-Hour / 24-Hour Clock Format Setting on ESP32-S3 (`esp32/`):** Added a configurable **12-Hour (`AM / PM`, default)** and **24-Hour** time format setting across the `480x480` [Espressif ESP32-S3](https://www.espressif.com/en/products/socs/esp32-s3) 86-Box wall panel (top-bar clock, sunrise/sunset readout, [RainViewer](https://www.rainviewer.com/) radar timestamp, and [Tidecast](https://gettidecast.com) tide chart axis, tidepooling window, and upcoming High/Low tide cards). Toggle directly from the top pull-down **Settings** drawer (`12-HR` / `24-HR`), from `http://hallstat-panel.local`, or over USB serial (`CLOCK:12` / `CLOCK:24`), matching the 12-hour default across Android, iOS, iPadOS, and Web.
+- **Per-Device Multi-Platform Release Artifacts (`v1.0.1` / Build 10):** Unified all branches onto `main` and packaged dedicated downloadable release artifacts with individual installation instructions for Android (`Hallstat-Android-v1.0.1.apk`), iOS & iPadOS (`Hallstat-iOS-iPadOS-v1.0.1.ipa` and `Hallstat-iOS-iPadOS-Simulator-v1.0.1.zip`), ESP32-S3 86-Box full flash (`Hallstat-ESP32S3-86Box-v1.0.1.bin`) and wireless Wi-Fi OTA (`Hallstat-ESP32S3-86Box-OTA-v1.0.1.bin`), Standalone Web Dashboard (`Hallstat-Web-Dashboard-v1.0.1.zip`), and Python Companion Server (`Hallstat-Companion-Server-v1.0.1.zip`).
+
 ## [1.0.0-rc.6] - 2026-12-27 - Always-On Stability & ESP32-S3 86-Box Wall Panel Highlights Edition
 
 ### Added

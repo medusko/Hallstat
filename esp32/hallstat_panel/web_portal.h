@@ -47,7 +47,7 @@ static const char HALLSTAT_PORTAL_HTML[] PROGMEM = R"rawliteral(
 </style>
 </head>
 <body>
-  <h1>Hallstat + Tidecast Panel <span style="font-size:0.8rem;color:var(--muted);font-weight:500;">v1.0.0-rc.6</span></h1>
+  <h1>Hallstat + Tidecast Panel <span style="font-size:0.8rem;color:var(--muted);font-weight:500;">v1.0.1</span></h1>
   <div class="sub">Weather, Doppler Radar, NOAA Tides, BLE Wake &amp; Solar / Powerwall Display</div>
   <div id="st" class="status">Loading panel settings...</div>
 
@@ -118,17 +118,22 @@ static const char HALLSTAT_PORTAL_HTML[] PROGMEM = R"rawliteral(
           </select>
         </div>
         <div>
-          <label>Default Map Zoom</label>
-          <select id="mapZoom" name="mapZoom">
-            <option value="6">z6 (Wide State)</option>
-            <option value="7">z7 (Regional)</option>
-            <option value="8">z8 (Bay / Metro)</option>
-            <option value="9">z9 (Coast / County)</option>
-            <option value="10">z10 (Local Town)</option>
-            <option value="11">z11 (Neighborhood)</option>
+          <label>Clock Format</label>
+          <select id="clock24" name="clock24">
+            <option value="0">12-Hour (AM / PM)</option>
+            <option value="1">24-Hour</option>
           </select>
         </div>
       </div>
+      <label>Default Map Zoom</label>
+      <select id="mapZoom" name="mapZoom">
+        <option value="6">z6 (Wide State)</option>
+        <option value="7">z7 (Regional)</option>
+        <option value="8">z8 (Bay / Metro)</option>
+        <option value="9">z9 (Coast / County)</option>
+        <option value="10">z10 (Local Town)</option>
+        <option value="11">z11 (Neighborhood)</option>
+      </select>
     </div>
 
     <div class="card">
@@ -286,6 +291,7 @@ async function loadStatus(){
     document.getElementById('tideStationId').value=d.tideStationId||'';
     document.getElementById('poolThresholdFt').value=Number(d.poolThresholdFt||1.5).toFixed(1);
     document.getElementById('unit').value=d.useFahrenheit?'F':'C';
+    document.getElementById('clock24').value=d.use24Hour?'1':'0';
     document.getElementById('theme').value=String(d.theme||0);
     document.getElementById('rotation').value=String(d.rotation||0);
     document.getElementById('mapZoom').value=String(d.mapZoom||10);

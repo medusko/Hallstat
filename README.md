@@ -6,10 +6,36 @@
 
 - **Live Web App (GitHub Pages):** [medusko.github.io/Hallstat](https://medusko.github.io/Hallstat/)
 - **Releases:** [github.com/medusko/Hallstat/releases](https://github.com/medusko/Hallstat/releases)
-- **Latest Pre-Release:** [Hallstat v1.0.0-rc.6 (Build 9)](https://github.com/medusko/Hallstat/releases/tag/v1.0.0-rc.6)
+- **Latest Release:** [Hallstat v1.0.1 (Build 10)](https://github.com/medusko/Hallstat/releases/tag/v1.0.1)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **Privacy Policy:** [medusko.github.io/privacy/#hallstat](https://medusko.github.io/privacy/#hallstat)
 - **Security Policy:** [SECURITY.md](SECURITY.md)
+
+## Downloads & Per-Device Install Instructions (`v1.0.1`)
+
+Every platform artifact is published individually on the [`v1.0.1` GitHub Release](https://github.com/medusko/Hallstat/releases/tag/v1.0.1):
+
+1. **Android Phones & Wall Tablets (`Hallstat-Android-v1.0.1.apk`):**
+   - Download [`Hallstat-Android-v1.0.1.apk`](https://github.com/medusko/Hallstat/releases/download/v1.0.1/Hallstat-Android-v1.0.1.apk) on your Android 8.0+ phone or wall tablet and open it to install, or install over USB / Wireless [ADB](https://developer.android.com/tools/adb):
+     ```bash
+     adb install -r Hallstat-Android-v1.0.1.apk
+     ```
+2. **iPhone & iPad (`Hallstat-iOS-iPadOS-v1.0.1.ipa` & `Hallstat-iOS-iPadOS-Simulator-v1.0.1.zip`):**
+   - **Physical iPhone / iPad (iOS / iPadOS 17+):** Download [`Hallstat-iOS-iPadOS-v1.0.1.ipa`](https://github.com/medusko/Hallstat/releases/download/v1.0.1/Hallstat-iOS-iPadOS-v1.0.1.ipa) and sideload with your Apple ID using [AltStore](https://altstore.io/) or [SideStore](https://sidestore.io/), or build and sign directly onto your device from `ios/` in [Xcode](https://developer.apple.com/xcode/).
+   - **macOS Xcode Simulator:** Download [`Hallstat-iOS-iPadOS-Simulator-v1.0.1.zip`](https://github.com/medusko/Hallstat/releases/download/v1.0.1/Hallstat-iOS-iPadOS-Simulator-v1.0.1.zip), unzip `Hallstat.app`, and drag `Hallstat.app` onto any booted iOS or iPadOS Simulator window (`xcrun simctl install booted Hallstat.app`).
+3. **ESP32-S3 4-Inch 86-Box Smart Wall Panel (`Hallstat-ESP32S3-86Box-v1.0.1.bin` & `Hallstat-ESP32S3-86Box-OTA-v1.0.1.bin`):**
+   - **First-Time USB-C Flash (`0x0` Merged Image):** Download [`Hallstat-ESP32S3-86Box-v1.0.1.bin`](https://github.com/medusko/Hallstat/releases/download/v1.0.1/Hallstat-ESP32S3-86Box-v1.0.1.bin) and flash directly at `0x0` with [esptool](https://github.com/espressif/esptool):
+     ```bash
+     esptool --chip esp32s3 --port /dev/cu.usbserial-210 --baud 115200 write-flash 0x0 Hallstat-ESP32S3-86Box-v1.0.1.bin
+     ```
+   - **Wireless Wi-Fi Over-the-Air Upgrade (Preserves Saved NVS Settings):** Download [`Hallstat-ESP32S3-86Box-OTA-v1.0.1.bin`](https://github.com/medusko/Hallstat/releases/download/v1.0.1/Hallstat-ESP32S3-86Box-OTA-v1.0.1.bin) and upload it at `http://hallstat-panel.local` under **6. Wireless Firmware Update (Wi-Fi OTA)**, or run:
+     ```bash
+     curl -F "firmware=@Hallstat-ESP32S3-86Box-OTA-v1.0.1.bin" http://hallstat-panel.local/api/ota
+     ```
+4. **Standalone Web / Kiosk Browser Dashboard (`Hallstat-Web-Dashboard-v1.0.1.zip`):**
+   - Open the hosted app at [medusko.github.io/Hallstat](https://medusko.github.io/Hallstat/) (tap **Share -> Add to Home Screen** for full-screen PWA kiosk mode), or download [`Hallstat-Web-Dashboard-v1.0.1.zip`](https://github.com/medusko/Hallstat/releases/download/v1.0.1/Hallstat-Web-Dashboard-v1.0.1.zip), unzip, and serve locally (`python3 -m http.server 8080`).
+5. **Raspberry Pi / macOS / Linux Powerwall Companion Proxy (`Hallstat-Companion-Server-v1.0.1.zip`):**
+   - Download [`Hallstat-Companion-Server-v1.0.1.zip`](https://github.com/medusko/Hallstat/releases/download/v1.0.1/Hallstat-Companion-Server-v1.0.1.zip), unzip on your LAN host with [Python](https://www.python.org/) 3.9+, and start either `hallstat_pypowerwall_proxy.py` (`:8675`, pairing with [pypowerwall](https://github.com/jasonacox/pypowerwall)) or `hallstat_server.py` (`:8787`).
 
 ## Screenshots
 
@@ -41,7 +67,7 @@
 | :---: | :---: | :---: |
 | ![Hallstat ESP32-S3 Highlights Screen](screenshots/esp32-highlights.png) | ![Hallstat ESP32-S3 z11 Radar Map Screen](screenshots/esp32-radar-map.png) | ![Hallstat ESP32-S3 Tidecast Tides Screen](screenshots/esp32-tidecast.png) |
 
-## Features (v1.0.0-rc.6)
+## Features (v1.0.1)
 
 1. **"Feels Like" Blurred Weather Theme, OLED Black & Full Screen Kiosk Mode:**
    - Choose between **Feels Like** (a full-bleed blurred atmospheric sky backdrop and frosted glass cards matched to live weather conditions: warm golden yellow when sunny, overcast slate when cloudy or foggy, cool blue during rain, frosted ice during snow, deep storm slate for thunderstorms, and twilight indigo at night), **Dark Obsidian**, **Pure Black (OLED)**, **Warm Linen Light**, and **System**.
@@ -68,9 +94,9 @@
    - Minute-aligned clock ticks, lifecycle-aware polling pause in background, gzip bounded reads, and coordinate grid-cell deduplication minimize battery, CPU, and network usage.
    - Built for 24/7 wall-mounted tablets: decoded map tiles are cached once and reused, only the moving wind streaks redraw per frame, every tile and snapshot cache has a hard byte ceiling, and caches are purged on system memory warnings.
 7. **ESP32-S3 4-Inch 86-Box Wall Panel Highlights + Tidecast Edition (`esp32/`):**
-   - Native C++ firmware for `480x480` ST7701 RGB + GT911 capacitive touch wall-switch panels (`ESP32-4848S040` with 16 MB Flash and 8 MB Octal PSRAM) with three swipeable screens (**Weather + Solar / Powerwall Highlights**, **Live [RainViewer](https://www.rainviewer.com/) Doppler Precipitation Radar Map**, and **[Tidecast](https://gettidecast.com) Coastal Tides & Tidepooling**) plus a **top pull-down Settings screen** (select **Feels Like**, **Dark Obsidian**, **Pure Black OLED**, or **Warm Linen Light**, set up Wi-Fi, or rotate the display `0 / 90 / 180 / 270` degrees).
+   - Native C++ firmware for `480x480` ST7701 RGB + GT911 capacitive touch wall-switch panels (`ESP32-4848S040` with 16 MB Flash and 8 MB Octal PSRAM) with three swipeable screens (**Weather + Solar / Powerwall Highlights**, **Live keyless [OpenStreetMap](https://www.openstreetmap.org/) + [RainViewer](https://www.rainviewer.com/) Doppler Precipitation Radar Map** with `z10` default and `z11` neighborhood zoom, and **[Tidecast](https://gettidecast.com) Coastal Tides & Tidepooling**) plus a **top pull-down Settings screen** (select **Feels Like**, **Dark Obsidian**, **Pure Black OLED**, or **Warm Linen Light**, toggle **12-Hour (`AM / PM`, default)** or **24-Hour** clock format, set up Wi-Fi, or rotate the display `0 / 90 / 180 / 270` degrees).
    - Real-time **Powerwall Off-Grid Outage Warnings** and active **[NOAA / NWS](https://www.weather.gov/) Critical Weather Alerts** with auto-wake, colored perimeter framing, and a dedicated alert detail view.
-   - **[NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino) Bluetooth Phone Pairing & Hands-Free Proximity Auto-Wake** (LE Secure Connections `IRK` bonding + passive AES-128 `RPA` matching while asleep), 5 kHz PWM dimming, UDP Port 9 Wake-on-LAN, wireless Wi-Fi OTA firmware updates (`/api/ota`), on-screen touch Wi-Fi keyboard, and RFC 1918 LAN target validation matching `SECURITY.md`.
+   - **[NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino) Bluetooth Phone Pairing & Hands-Free Proximity Auto-Wake** (native **Settings -> Bluetooth** pairing via `0x1812` Consumer-Control HID, LE Secure Connections `IRK` bonding, and passive AES-128 `RPA` matching while asleep), 5 kHz PWM dimming, UDP Port 9 Wake-on-LAN, live `/api/screenshot.bmp` capture, wireless Wi-Fi OTA firmware updates (`/api/ota`), on-screen touch Wi-Fi keyboard, and RFC 1918 LAN target validation matching `SECURITY.md`.
 
 ## Build & Run
 
