@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.2] - Unreleased - ESP32-S3 Forecast & Conditional Precipitation Timeline Screen
+
+### Added
+- **Forecast & Conditional Precipitation Timeline Screen on ESP32-S3 (`esp32/`):** Added a 4th swipeable main screen (`Highlights` <-> `Forecast` <-> `Radar Map` <-> `Tidecast`) powered by 7-day / 168-hour [Open-Meteo](https://open-meteo.com/) forecasts:
+  - **Conditional `PRECIPITATION TIMELINE` Card:** Displays automatically whenever precipitation is active or forecast, featuring `in today` / `mm today` and `% max` summary badges, dynamic peak-rate and timing copy (`in/h` or `mm/h` in `12-hour` or `24-hour` time), 24-hour background probability bars, foreground intensity bars, a smooth interpolated curve, and a live amber `Now` marker. Hides automatically on dry days so the hourly and multi-day outlook expands cleanly across the `480x480` screen.
+  - **`REST OF DAY` & `NEXT DAYS` Forecast Views:** Renders 5 horizontal hourly cards (`Now` + next 4 hours) with vector weather icons, temperatures, and precipitation probabilities, followed by multi-day `NEXT DAYS` forecast rows with weekday labels, conditional precipitation percentages (`> 0%`), daily lows/highs, and proportional sky-to-amber weekly temperature range bars.
+
 ## [1.0.1] - 2026-12-27 - Multi-Device Stable Release & 12-Hour / 24-Hour Wall Panel Clock
 
 ### Added

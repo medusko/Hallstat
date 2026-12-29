@@ -16,15 +16,19 @@ Compact **Highlights + Tidecast Edition** of **Hallstat** built for 4-inch `480x
 - **Touchscreen:** GT911 capacitive touch on I2C `SDA=GPIO19`, `SCL=GPIO45` (`0x5D` / `0x14`)
 - **USB-to-UART:** [WCH CH340](https://www.wch-ic.com/products/CH340.html) (`115200` baud upload profile for macOS `AppleUSBCHCOM` reliability)
 
-## Three Swipeable Screens + Critical Alerts
+## Four Swipeable Screens + Critical Alerts
 
-- **Top Bar & Pull-Down Settings Shade:** Clean top bar with location-synced clock in **12-hour (`AM / PM`, default)** or **24-hour** format and date (NTP + [Open-Meteo](https://open-meteo.com/) `utc_offset_seconds`), subtle top pull-down handle, 3-page indicator dots, one-tap screen cycle button (`MAP` / `TIDE` / `HOME`), and refresh button (no Wi-Fi button cluttering the main display). **Swipe down from the top** of any main screen to pull down **Settings** (choose between **Feels**, **Dark**, **OLED**, and **Light** themes, toggle **`12-HR` / `24-HR`** clock format, **Set Up Wi-Fi**, **Rotate** the display `0 / 90 / 180 / 270` degrees, toggle `F / C`, pair Bluetooth, adjust brightness, or sleep the screen), and swipe up or tap **`DONE`** to dismiss.
+- **Top Bar & Pull-Down Settings Shade:** Clean top bar with location-synced clock in **12-hour (`AM / PM`, default)** or **24-hour** format and date (NTP + [Open-Meteo](https://open-meteo.com/) `utc_offset_seconds`), subtle top pull-down handle, 4-page indicator dots, one-tap screen cycle button (`FCST` / `MAP` / `TIDE` / `HOME`), and refresh button (no Wi-Fi button cluttering the main display). **Swipe down from the top** of any main screen to pull down **Settings** (choose between **Feels**, **Dark**, **OLED**, and **Light** themes, toggle **`12-HR` / `24-HR`** clock format, **Set Up Wi-Fi**, **Rotate** the display `0 / 90 / 180 / 270` degrees, toggle `F / C`, pair Bluetooth, adjust brightness, or sleep the screen), and swipe up or tap **`DONE`** to dismiss.
 - **Screen 1 (Current Weather & Solar / Powerwall Highlights):**
   - City name, custom vector weather icon, large temperature readout, condition label, `H / L` and `Feels` temperature, color-coded **US AQI** pill, live **solar irradiance (`W/m2`)** pill, and a 4-column `WIND`, `HUMID`, `UV MAX`, and `SUNSET` / `SUNRISE` strip. Supports **Feels Like**, **Dark Obsidian**, **Pure Black (OLED)**, and **Warm Linen Light** themes.
   - `LIVE` vs `DEMO` status badge, `Grid OK` / `Off-Grid`, backup reserve percentage, battery capacity gauge with reserve tick mark, plain-English energy flow summary, and Hallstat's 2x2 balanced `SOLAR`, `BATTERY`, `HOUSE` (`Self %`), and `GRID` (with EV charging `kW`) tiles.
-- **Screen 2 (Swipeable Static Precipitation Radar Map):**
+- **Screen 2 (Forecast & Conditional Precipitation Timeline):**
+  - **Conditional `PRECIPITATION TIMELINE` Graph:** Automatically appears at the top of the Forecast screen whenever precipitation is active or forecast (`in` / `in/h` or `mm` / `mm/h` today total and `% max` pills, dynamic status and peak-intensity summary, 24-hour probability background bars, foreground intensity bars, smooth interpolated intensity curve, and amber `Now` marker). Automatically hides on dry days so the hourly and multi-day sections expand cleanly across the `480x480` display.
+  - **`REST OF DAY` Hourly Strip:** 5 horizontal tiles starting with a highlighted `Now` card followed by the next 4 hours, displaying local time (`12-hour` or `24-hour`), vector weather icon, temperature, and precipitation probability.
+  - **`NEXT DAYS` Multi-Day Outlook:** Up to 6 upcoming daily forecast rows showing 3-letter weekday, vector weather icon, conditional precipitation percentage (when `> 0%`), daily low, proportional weekly temperature range bar with a smooth sky-to-amber horizontal gradient, and daily high.
+- **Screen 3 (Swipeable Static Precipitation Radar Map):**
   - Swipe horizontally anywhere across the screen (or tap the top-bar view button) to flip instantaneously to a `456x364` keyless [OpenStreetMap](https://www.openstreetmap.org/) WebMercator basemap (dark-filtered in dark themes, natural light in Warm Linen Light mode) composited in 8 MB Octal PSRAM via [PNGdec](https://github.com/bitbank2/PNGdec) with live alpha-blended [RainViewer](https://www.rainviewer.com/) Doppler precipitation radar echoes, center city pin, radar timestamp, centered `Updating...` zoom overlay, and on-screen **`[-]` / `z5..z11` (default `z10`) / `[+]`** zoom controls.
-- **Screen 3 ([Tidecast](https://gettidecast.com) Coastal Tides & Tidepooling):**
+- **Screen 4 ([Tidecast](https://gettidecast.com) Coastal Tides & Tidepooling):**
   - Fetches live 72-hour High/Low tide predictions (`interval=hilo`, MLLW datum) from the keyless [NOAA CO-OPS Data API](https://api.tidesandcurrents.noaa.gov/api/dev/), automatically picking the nearest US coastal reference station (such as Pillar Point Harbor, Half Moon Bay `9414131` or San Francisco `9414290`), with optional custom 7-digit station ID override in the web portal.
   - Renders a 24-hour filled ocean wave curve interpolated with [Tidecast](https://gettidecast.com)'s `smoothStep` (`p * p * (3 - 2 * p)`), live `NOW` vertical marker, current interpolated tide height (`ft` or `m`), `Rising` / `Falling` trend badge, **Tidepooling Window** banner (`+-45 min` centered on low tides at or below your configurable threshold, default `<= 1.5 ft`), next 3 High/Low tide cards, and active coastal hazard strip.
 - **Grid Outage Warnings & Critical [NOAA / NWS](https://www.weather.gov/) Weather Alerts:**
@@ -90,7 +94,7 @@ Modern iPhones and Android phones rotate their Bluetooth MAC address every ~15 m
 4. **Optional BLE GATT Remote Control Characteristics:**
    - **Service UUID:** `48414c4c-5354-4154-0001-000000000001`
    - **Command Characteristic (`Write`):** `48414c4c-5354-4154-0002-000000000001`
-     - Write ASCII `'0'` (`0x30`) to sleep the screen, `'1'` (`0x31`) to wake, `'2'` for Highlights, `'3'` for Radar Map, `'4'` for Tidecast, or `'5'` for Alerts.
+     - Write ASCII `'0'` (`0x30`) to sleep the screen, `'1'` (`0x31`) to wake, `'2'` for Highlights, `'3'` for Radar Map, `'4'` for Tidecast, `'5'` for Alerts, or `'6'` for Forecast.
    - **Live Summary Characteristic (`Read` / `Notify`):** `48414c4c-5354-4154-0003-000000000001`
      - Returns a compact text snapshot (for example, `Half Moon Bay 58F | Tide 2.4ft Rising | Solar 3.40kW | PW 88%`).
 

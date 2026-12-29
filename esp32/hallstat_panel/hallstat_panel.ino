@@ -125,6 +125,7 @@ WiFiUDP wolUdp;
 
 AppSettings gSettings;
 WeatherSnapshot gWeather;
+ForecastSnapshot gForecast;
 EnergySnapshot gEnergy;
 MapSnapshot gMapInfo;
 TideSnapshot gTides;
@@ -245,7 +246,26 @@ static const char KB_LAYOUT[3][4][10] = {
 };
 
 static inline bool isCarouselView(ScreenView v) {
-  return (v == VIEW_DASHBOARD || v == VIEW_MAP || v == VIEW_TIDECAST);
+  return (v == VIEW_DASHBOARD || v == VIEW_FORECAST || v == VIEW_MAP || v == VIEW_TIDECAST);
+}
+
+static inline int carouselPageIndex(ScreenView v) {
+  switch (v) {
+    case VIEW_DASHBOARD: return 0;
+    case VIEW_FORECAST:  return 1;
+    case VIEW_MAP:       return 2;
+    case VIEW_TIDECAST:  return 3;
+    default:             return 0;
+  }
+}
+
+static inline ScreenView carouselViewFromIndex(int idx) {
+  switch ((idx % 4 + 4) % 4) {
+    case 0:  return VIEW_DASHBOARD;
+    case 1:  return VIEW_FORECAST;
+    case 2:  return VIEW_MAP;
+    default: return VIEW_TIDECAST;
+  }
 }
 
 static inline uint16_t readLogicalFbPixel(const uint16_t *fb, int16_t x, int16_t y, uint8_t rot) {
@@ -491,6 +511,10 @@ class HallstatBleCmdCallbacks : public NimBLECharacteristicCallbacks {
     } else if (c == '5' || c == 0x05) {
       setScreenSleep(false, "BLE switch to Alerts");
       currentView = VIEW_ALERTS;
+      gUiDirty = true;
+    } else if (c == '6' || c == 0x06) {
+      setScreenSleep(false, "BLE switch to Forecast");
+      currentView = VIEW_FORECAST;
       gUiDirty = true;
     }
   }
@@ -855,6 +879,33 @@ void initDefaultSnapshots() {
   strlcpy(gWeather.sunset,  "16:56", sizeof(gWeather.sunset));
   gWeather.utcOffsetSec = -28800;
 
+  memset(&gForecast, 0, sizeof(gForecast));
+  gForecast.fetchedHour = 13;
+  gForecast.restCount = FORECAST_REST_COUNT;
+  static const float DEF_HTEMP[5] = {58.0f, 59.0f, 58.0f, 56.0f, 54.0f};
+  static const int16_t DEF_HCODE[5] = {1, 1, 2, 2, 3};
+  for (int i = 0; i < FORECAST_REST_COUNT; i++) {
+    gForecast.restOfDay[i].isNow = (i == 0);
+    gForecast.restOfDay[i].hour = (uint8_t)((13 + i) % 24);
+    gForecast.restOfDay[i].temp = DEF_HTEMP[i];
+    gForecast.restOfDay[i].prob = 0;
+    gForecast.restOfDay[i].precipMm = 0.0f;
+    gForecast.restOfDay[i].weatherCode = DEF_HCODE[i];
+    gForecast.restOfDay[i].isDay = (i < 4);
+  }
+  static const char* DEF_DAYS[6] = {"Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+  static const float DEF_LOW[6]  = {46.0f, 45.0f, 47.0f, 44.0f, 46.0f, 47.0f};
+  static const float DEF_HIGH[6] = {61.0f, 60.0f, 58.0f, 59.0f, 62.0f, 63.0f};
+  static const int16_t DEF_DCODE[6] = {1, 2, 3, 2, 1, 0};
+  gForecast.daysCount = FORECAST_DAYS_COUNT;
+  for (int i = 0; i < FORECAST_DAYS_COUNT; i++) {
+    strlcpy(gForecast.nextDays[i].dayName, DEF_DAYS[i], sizeof(gForecast.nextDays[i].dayName));
+    gForecast.nextDays[i].lowTemp = DEF_LOW[i];
+    gForecast.nextDays[i].highTemp = DEF_HIGH[i];
+    gForecast.nextDays[i].weatherCode = DEF_DCODE[i];
+    gForecast.nextDays[i].prob = 0;
+  }
+
   memset(&gEnergy, 0, sizeof(gEnergy));
   gEnergy.batteryPct = 88.0f;
   gEnergy.reservePct = 20.0f;
@@ -1083,6 +1134,40 @@ int64_t parseUtcYmdHm(const char* s) {
   const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
   int64_t days = (int64_t)era * 146097 + (int64_t)doe - 719468;
   return days * 86400LL + hh * 3600LL + mm * 60LL;
+}
+
+// Civil "YYYY-MM-DD" to 3-letter weekday ("Sun".."Sat")
+void weekdayShortFromYmd(const char* s, char* out, size_t outLen) {
+  static const char* WDAYS[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  if (!s || strlen(s) < 10) {
+    strlcpy(out, "---", outLen);
+    return;
+  }
+  int y = atoi(s);
+  int m = atoi(s + 5);
+  int d = atoi(s + 8);
+  if (y < 2020 || m < 1 || m > 12 || d < 1 || d > 31) {
+    strlcpy(out, "---", outLen);
+    return;
+  }
+  y -= (m <= 2) ? 1 : 0;
+  const int era = (y >= 0 ? y : y - 399) / 400;
+  const unsigned yoe = (unsigned)(y - era * 400);
+  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  int64_t days = (int64_t)era * 146097 + (int64_t)doe - 719468; // 1970-01-01 was Thursday (4)
+  int wday = (int)(((days + 4) % 7 + 7) % 7);
+  strlcpy(out, WDAYS[wday], outLen);
+}
+
+static inline uint16_t lerp565(uint16_t c0, uint16_t c1, uint8_t t) {
+  uint32_t r0 = (c0 >> 11) & 0x1F, g0 = (c0 >> 5) & 0x3F, b0 = c0 & 0x1F;
+  uint32_t r1 = (c1 >> 11) & 0x1F, g1 = (c1 >> 5) & 0x3F, b1 = c1 & 0x1F;
+  uint32_t inv = 255U - t;
+  uint32_t r = (r0 * inv + r1 * t + 127U) / 255U;
+  uint32_t g = (g0 * inv + g1 * t + 127U) / 255U;
+  uint32_t b = (b0 * inv + b1 * t + 127U) / 255U;
+  return (uint16_t)((r << 11) | (g << 5) | b);
 }
 
 // Tidecast TideHeightInterpolator smoothStep formula: p * p * (3 - 2 * p)
@@ -1711,25 +1796,31 @@ void pollWakeOnLanPacket() {
   }
 }
 
-// ---------------- Weather & Powerwall Polling (Core 0) ----------------
-bool fetchOpenMeteo(const AppSettings &cfg, WeatherSnapshot &outWx) {
+// ---------------- Weather, Forecast & Powerwall Polling (Core 0) ----------------
+static inline bool isPrecipWeatherCode(int code) {
+  return (code >= 51 && code <= 67) || (code >= 71 && code <= 77) ||
+         (code >= 80 && code <= 86) || (code >= 95);
+}
+
+bool fetchOpenMeteo(const AppSettings &cfg, WeatherSnapshot &outWx, ForecastSnapshot &outFc) {
   float lat = roundf(cfg.latitude * 100.0f) / 100.0f;
   float lon = roundf(cfg.longitude * 100.0f) / 100.0f;
   const char* tUnit = cfg.useFahrenheit ? "fahrenheit" : "celsius";
   const char* wUnit = cfg.useFahrenheit ? "mph" : "kmh";
 
-  char url[380];
+  char url[640];
   snprintf(url, sizeof(url),
            "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f"
-           "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m,wind_direction_10m,shortwave_radiation"
-           "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max"
-           "&temperature_unit=%s&wind_speed_unit=%s&timezone=auto&forecast_days=1",
+           "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m,wind_direction_10m,shortwave_radiation,precipitation"
+           "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,is_day"
+           "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max"
+           "&precipitation_unit=mm&temperature_unit=%s&wind_speed_unit=%s&timezone=auto&forecast_days=7",
            lat, lon, tUnit, wUnit);
 
   NetworkClientSecure client;
   client.setInsecure();
   HTTPClient http;
-  http.setTimeout(7000);
+  http.setTimeout(8000);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   http.setUserAgent("Hallstat-ESP32S3/1.0");
 
@@ -1744,6 +1835,7 @@ bool fetchOpenMeteo(const AppSettings &cfg, WeatherSnapshot &outWx) {
   JsonDocument doc;
   if (deserializeJson(doc, payload)) return false;
   JsonObject cur = doc["current"];
+  JsonObject hr  = doc["hourly"];
   JsonObject dly = doc["daily"];
   if (cur.isNull()) return false;
 
@@ -1757,6 +1849,7 @@ bool fetchOpenMeteo(const AppSettings &cfg, WeatherSnapshot &outWx) {
   outWx.windDirDeg   = cur["wind_direction_10m"] | 0;
   outWx.solarWm2     = cur["shortwave_radiation"] | 0.0f;
   outWx.utcOffsetSec = doc["utc_offset_seconds"] | -28800;
+  float curPrecipMm  = max(0.0f, (float)(cur["precipitation"] | 0.0f));
 
   if (!dly.isNull()) {
     outWx.highTemp = dly["temperature_2m_max"][0] | outWx.temp;
@@ -1768,6 +1861,153 @@ bool fetchOpenMeteo(const AppSettings &cfg, WeatherSnapshot &outWx) {
     const char* tSs = strchr(ss, 'T');
     if (tSr && strlen(tSr + 1) >= 5) strlcpy(outWx.sunrise, tSr + 1, 6);
     if (tSs && strlen(tSs + 1) >= 5) strlcpy(outWx.sunset,  tSs + 1, 6);
+  }
+
+  // Parse 24-hour today timeline, REST OF DAY hourly cards, and NEXT DAYS multi-day forecast
+  if (!hr.isNull()) {
+    JsonArray hTime   = hr["time"];
+    JsonArray hTemp   = hr["temperature_2m"];
+    JsonArray hProb   = hr["precipitation_probability"];
+    JsonArray hPrecip = hr["precipitation"];
+    JsonArray hCode   = hr["weather_code"];
+    JsonArray hIsDay  = hr["is_day"];
+    int totalHours = (int)hTime.size();
+
+    const char* curTimeStr = cur["time"] | "";
+    const char* tCur = strchr(curTimeStr, 'T');
+    int curHour = tCur ? constrain(atoi(tCur + 1), 0, 23) : 12;
+
+    int dayStartIdx = 0;
+    if (strlen(curTimeStr) >= 10 && totalHours >= 48) {
+      for (int idx = 0; idx <= totalHours - 24; idx += 24) {
+        const char* ht = hTime[idx] | "";
+        if (strncmp(curTimeStr, ht, 10) == 0) {
+          dayStartIdx = idx;
+          break;
+        }
+      }
+    }
+    int curIdx = constrain(dayStartIdx + curHour, 0, max(0, totalHours - 1));
+
+    ForecastSnapshot parsedFc;
+    memset(&parsedFc, 0, sizeof(parsedFc));
+    parsedFc.valid = (totalHours >= 24);
+    parsedFc.fetchedHour = (uint8_t)curHour;
+
+    float sumMm = 0.0f;
+    float bestMm = 0.0f;
+    uint8_t bestMmHour = (uint8_t)curHour;
+    uint8_t bestProb = 0;
+    uint8_t bestProbHour = (uint8_t)curHour;
+
+    for (int h = 0; h < 24; h++) {
+      int srcIdx = dayStartIdx + h;
+      HourlyForecastPoint &pt = parsedFc.today24[h];
+      pt.isNow = (h == curHour);
+      pt.hour = (uint8_t)h;
+      if (srcIdx < totalHours) {
+        pt.temp        = hTemp[srcIdx] | outWx.temp;
+        pt.prob        = (uint8_t)constrain((int)(hProb[srcIdx] | 0), 0, 100);
+        pt.precipMm    = max(0.0f, (float)(hPrecip[srcIdx] | 0.0f));
+        pt.weatherCode = (int16_t)(hCode[srcIdx] | 0);
+        pt.isDay       = ((int)(hIsDay[srcIdx] | 1)) == 1;
+      } else {
+        pt.temp        = outWx.temp;
+        pt.weatherCode = (int16_t)outWx.weatherCode;
+        pt.isDay       = outWx.isDay;
+      }
+      if (h == curHour && curPrecipMm > pt.precipMm) {
+        pt.precipMm = curPrecipMm;
+      }
+      sumMm += pt.precipMm;
+      if (pt.precipMm > bestMm) {
+        bestMm = pt.precipMm;
+        bestMmHour = (uint8_t)h;
+      }
+      if (pt.prob > bestProb) {
+        bestProb = pt.prob;
+        bestProbHour = (uint8_t)h;
+      }
+    }
+
+    if (!dly.isNull()) {
+      float dlySum = max(0.0f, (float)(dly["precipitation_sum"][0] | 0.0f));
+      if (dlySum > sumMm) sumMm = dlySum;
+      uint8_t dlyProb = (uint8_t)constrain((int)(dly["precipitation_probability_max"][0] | 0), 0, 100);
+      if (dlyProb > bestProb) bestProb = dlyProb;
+    }
+
+    parsedFc.todayTotalMm = sumMm;
+    parsedFc.todayMaxProb = bestProb;
+    parsedFc.peakMm       = bestMm;
+    parsedFc.peakHour     = bestMmHour;
+    parsedFc.peakProbHour = bestProbHour;
+
+    // REST OF DAY: Now + next 4 hours
+    int rCount = 0;
+    uint8_t nextHoursMaxProb = 0;
+    float nextHoursPeakMm = 0.0f;
+    for (int i = 0; i < FORECAST_REST_COUNT && (curIdx + i) < totalHours; i++) {
+      int srcIdx = curIdx + i;
+      HourlyForecastPoint &rp = parsedFc.restOfDay[i];
+      rp.isNow = (i == 0);
+      const char* ht = hTime[srcIdx] | "";
+      const char* th = strchr(ht, 'T');
+      rp.hour = (uint8_t)(th ? constrain(atoi(th + 1), 0, 23) : ((curHour + i) % 24));
+      if (i == 0) {
+        rp.temp        = outWx.temp;
+        rp.weatherCode = (int16_t)outWx.weatherCode;
+        rp.isDay       = outWx.isDay;
+        rp.prob        = parsedFc.today24[curHour].prob;
+        rp.precipMm    = max(curPrecipMm, parsedFc.today24[curHour].precipMm);
+      } else {
+        rp.temp        = hTemp[srcIdx] | outWx.temp;
+        rp.weatherCode = (int16_t)(hCode[srcIdx] | 0);
+        rp.isDay       = ((int)(hIsDay[srcIdx] | 1)) == 1;
+        rp.prob        = (uint8_t)constrain((int)(hProb[srcIdx] | 0), 0, 100);
+        rp.precipMm    = max(0.0f, (float)(hPrecip[srcIdx] | 0.0f));
+      }
+      if (rp.prob > nextHoursMaxProb) nextHoursMaxProb = rp.prob;
+      if (rp.precipMm > nextHoursPeakMm) nextHoursPeakMm = rp.precipMm;
+      rCount++;
+    }
+    parsedFc.restCount = rCount;
+
+    // NEXT DAYS: upcoming 6 days (daily indices 1..6)
+    int dCount = 0;
+    if (!dly.isNull()) {
+      JsonArray dTime = dly["time"];
+      JsonArray dCode = dly["weather_code"];
+      JsonArray dMax  = dly["temperature_2m_max"];
+      JsonArray dMin  = dly["temperature_2m_min"];
+      JsonArray dProb = dly["precipitation_probability_max"];
+      JsonArray dSum  = dly["precipitation_sum"];
+      int totalDays = (int)dTime.size();
+      int startDay = (dayStartIdx >= 24) ? 2 : 1;
+      for (int d = startDay; d < totalDays && dCount < FORECAST_DAYS_COUNT; d++) {
+        DailyForecastPoint &dp = parsedFc.nextDays[dCount];
+        weekdayShortFromYmd(dTime[d] | "", dp.dayName, sizeof(dp.dayName));
+        dp.weatherCode = (int16_t)(dCode[d] | 0);
+        dp.prob        = (uint8_t)constrain((int)(dProb[d] | 0), 0, 100);
+        dp.lowTemp     = dMin[d] | outWx.lowTemp;
+        dp.highTemp    = dMax[d] | outWx.highTemp;
+        dp.precipSumMm = max(0.0f, (float)(dSum[d] | 0.0f));
+        dCount++;
+      }
+    }
+    parsedFc.daysCount = dCount;
+
+    parsedFc.activeNow = (curPrecipMm >= 0.05f) ||
+                         (parsedFc.today24[curHour].precipMm >= 0.08f) ||
+                         isPrecipWeatherCode(outWx.weatherCode);
+    parsedFc.showPrecipGraph = parsedFc.activeNow ||
+                               (parsedFc.todayTotalMm >= 0.12f) ||
+                               (parsedFc.peakMm >= 0.08f) ||
+                               (parsedFc.todayMaxProb >= 15) ||
+                               (nextHoursPeakMm >= 0.08f) ||
+                               (nextHoursMaxProb >= 20);
+    parsedFc.updatedMs = millis();
+    outFc = parsedFc;
   }
 
   char aqiUrl[200];
@@ -2227,15 +2467,21 @@ void networkTask(void *param) {
 
       if (doWx) {
         WeatherSnapshot tmpWx;
+        ForecastSnapshot tmpFc;
         xSemaphoreTake(stateMutex, portMAX_DELAY);
         tmpWx = gWeather;
+        tmpFc = gForecast;
         xSemaphoreGive(stateMutex);
 
-        if (fetchOpenMeteo(cfg, tmpWx)) {
+        if (fetchOpenMeteo(cfg, tmpWx, tmpFc)) {
           xSemaphoreTake(stateMutex, portMAX_DELAY);
-          gWeather = tmpWx;
+          gWeather  = tmpWx;
+          gForecast = tmpFc;
           xSemaphoreGive(stateMutex);
           lastWxFetch = millis();
+          Serial.printf("[Weather] %s %.1f%s (precipGraph=%d, total=%.2fmm, maxProb=%u%%)\n",
+                        cfg.cityName, tmpWx.temp, cfg.useFahrenheit ? "F" : "C",
+                        tmpFc.showPrecipGraph ? 1 : 0, tmpFc.todayTotalMm, (unsigned)tmpFc.todayMaxProb);
           gUiDirty = true;
         } else {
           lastWxFetch = millis() - 270000UL;
@@ -2492,6 +2738,7 @@ void setupWebServer() {
     JsonDocument doc;
     bool pairingOpen = (gBlePairingUntilMs != 0 && (long)(millis() - gBlePairingUntilMs) < 0);
     xSemaphoreTake(stateMutex, portMAX_DELAY);
+    doc["version"]         = HALLSTAT_PANEL_VERSION;
     doc["wifiConnected"]   = (bool)gWifiConnected;
     doc["connectedSsid"]   = gConnectedSsid;
     doc["ip"]              = gLanIp;
@@ -2524,6 +2771,7 @@ void setupWebServer() {
     doc["gwHost"]          = gSettings.gwHost;
     doc["wcHost"]          = gSettings.wcHost;
     doc["energySource"]    = gEnergy.sourceLabel;
+    doc["showPrecipGraph"] = gForecast.showPrecipGraph;
     xSemaphoreGive(stateMutex);
     String out;
     serializeJson(doc, out);
@@ -2736,8 +2984,8 @@ void drawBtn(int x, int y, int w, int h, uint16_t fill, uint16_t border, const c
 }
 
 void drawCarouselDots(int cx, int cy, int activePage, uint16_t activeCol, uint16_t mutedCol) {
-  for (int i = 0; i < 3; i++) {
-    int dx = cx + (i - 1) * 11;
+  for (int i = 0; i < 4; i++) {
+    int dx = cx - 15 + i * 10;
     gfx->fillCircle(dx, cy, (i == activePage) ? 4 : 2, (i == activePage) ? activeCol : mutedCol);
   }
 }
@@ -2888,10 +3136,10 @@ void renderTopBar(const AppSettings &cfg, const WeatherSnapshot &wx, const Theme
   }
 
   if (gBlePhoneConnected) {
-    gfx->fillCircle(312, 23, 4, pal.purple);
+    gfx->fillCircle(304, 23, 4, pal.purple);
   }
-  drawCarouselDots(336, 23, pageIdx, pal.sky, pal.textMuted);
-  const char* nextLbl = (pageIdx == 0) ? "MAP" : (pageIdx == 1) ? "TIDE" : "HOME";
+  drawCarouselDots(332, 23, pageIdx, pal.sky, pal.textMuted);
+  const char* nextLbl = (pageIdx == 0) ? "FCST" : (pageIdx == 1) ? "MAP" : (pageIdx == 2) ? "TIDE" : "HOME";
   drawBtn(360, 7, 62, 33, pal.tileBg, pal.sky, nextLbl, pal.sky, 2);
   drawBtn(428, 7, 40, 33, pal.tileBg, pal.wxBorder, "R", pal.textPri, 2);
 }
@@ -3116,7 +3364,431 @@ void renderDashboard(const AppSettings &cfg, const WeatherSnapshot &wx, const En
   drawCriticalPerimeterIfNeeded(al, pal);
 }
 
-// ---------------- Render View 1: Static Precipitation Radar Map ----------------
+// ---------------- Render View 1: Forecast & Conditional Precipitation Timeline ----------------
+void drawWaterDropIcon(int cx, int cy, uint16_t col) {
+  gfx->fillTriangle(cx, cy - 6, cx - 4, cy + 1, cx + 4, cy + 1, col);
+  gfx->fillCircle(cx, cy + 2, 4, col);
+}
+
+void drawMiniSun(int cx, int cy, int r, uint16_t col) {
+  gfx->fillCircle(cx, cy, r, col);
+  for (int a = 0; a < 8; a++) {
+    static const int8_t dx[8] = { 0,  7, 10,  7,  0, -7,-10, -7};
+    static const int8_t dy[8] = {-10,-7,  0,  7, 10,  7,  0, -7};
+    gfx->drawLine(cx + dx[a] * (r + 2) / 10, cy + dy[a] * (r + 2) / 10,
+                  cx + dx[a] * (r + 5) / 10, cy + dy[a] * (r + 5) / 10, col);
+  }
+}
+
+void drawMiniCloud(int cx, int cy, uint16_t col) {
+  gfx->fillCircle(cx - 5, cy + 2, 4, col);
+  gfx->fillCircle(cx,     cy - 1, 6, col);
+  gfx->fillCircle(cx + 6, cy + 2, 4, col);
+  gfx->fillRoundRect(cx - 8, cy + 2, 18, 5, 2, col);
+}
+
+void drawMiniWeatherIcon(int cx, int cy, int code, bool isDay, uint16_t cardBg, const ThemePalette &pal) {
+  uint16_t sunCol = pal.isLight ? RGB565(245, 158, 11) : C_AMBER;
+  uint16_t cldHi  = pal.isLight ? RGB565(148, 163, 184) : 0xDEFB;
+  uint16_t cldMid = pal.isLight ? RGB565(120, 138, 162) : 0xBDF7;
+  uint16_t cldDrk = pal.isLight ? RGB565(92,  108, 130) : 0x8430;
+
+  if (code <= 1) {
+    if (isDay) {
+      drawMiniSun(cx, cy, 5, sunCol);
+    } else {
+      gfx->fillCircle(cx, cy, 6, pal.isLight ? RGB565(99, 102, 241) : 0xCE7F);
+      gfx->fillCircle(cx + 3, cy - 2, 5, cardBg);
+    }
+  } else if (code == 2) {
+    if (isDay) drawMiniSun(cx + 4, cy - 3, 4, sunCol);
+    drawMiniCloud(cx - 2, cy + 2, cldHi);
+  } else if (code <= 48) {
+    drawMiniCloud(cx, cy, cldMid);
+  } else if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
+    drawMiniCloud(cx, cy - 3, cldMid);
+    for (int i = -1; i <= 1; i++) {
+      gfx->drawLine(cx + i * 5 + 1, cy + 5, cx + i * 5 - 1, cy + 9, pal.sky);
+    }
+  } else if (code >= 95) {
+    drawMiniCloud(cx, cy - 3, cldDrk);
+    gfx->fillTriangle(cx + 1, cy + 4, cx - 3, cy + 8, cx + 1, cy + 8, sunCol);
+    gfx->fillTriangle(cx, cy + 8, cx + 3, cy + 8, cx - 2, cy + 12, sunCol);
+  } else {
+    drawMiniCloud(cx, cy - 3, cldHi);
+    gfx->fillCircle(cx - 4, cy + 6, 1, pal.sky);
+    gfx->fillCircle(cx,     cy + 8, 1, pal.sky);
+    gfx->fillCircle(cx + 4, cy + 6, 1, pal.sky);
+  }
+}
+
+void drawBoldSize1(int x, int y, const char* txt, uint16_t col) {
+  gfx->setTextSize(1);
+  gfx->setTextColor(col);
+  gfx->setCursor(x, y);
+  gfx->print(txt);
+  gfx->setCursor(x + 1, y);
+  gfx->print(txt);
+}
+
+void renderForecastScreen(const AppSettings &cfg, const WeatherSnapshot &wx, const ForecastSnapshot &fc, const AlertSnapshot &al) {
+  ThemePalette pal = getPalette(cfg.theme, wx.weatherCode, wx.isDay);
+  gfx->fillScreen(pal.bg);
+  renderTopBar(cfg, wx, pal, 1);
+
+  float nowFrac = (float)fc.fetchedHour;
+  int nowHour = (int)fc.fetchedHour;
+  time_t nowUtc = time(nullptr);
+  if (nowUtc > 1700000000L) {
+    time_t localTs = nowUtc + wx.utcOffsetSec;
+    struct tm lt;
+    gmtime_r(&localTs, &lt);
+    nowHour = lt.tm_hour;
+    nowFrac = (float)lt.tm_hour + (float)lt.tm_min / 60.0f;
+  }
+
+  bool showGraph = fc.showPrecipGraph;
+
+  // 1. Optional PRECIPITATION TIMELINE Card (shown only when precipitation is active or forecast)
+  if (showGraph) {
+    gfx->fillRoundRect(10, 50, 460, 114, 12, pal.pwCard);
+    gfx->drawRoundRect(10, 50, 460, 114, 12, pal.wxBorder);
+
+    drawWaterDropIcon(24, 62, pal.sky);
+    drawBoldSize1(34, 59, "PRECIPITATION TIMELINE", pal.sky);
+
+    char maxProbLbl[16];
+    snprintf(maxProbLbl, sizeof(maxProbLbl), "%u%% max", (unsigned)fc.todayMaxProb);
+    int p2W = (int)strlen(maxProbLbl) * 6 + 12;
+    int p2X = 460 - p2W;
+    gfx->fillRoundRect(p2X, 54, p2W, 16, 8, pal.tileBg);
+    gfx->drawRoundRect(p2X, 54, p2W, 16, 8, pal.pwBorder);
+    gfx->setTextSize(1);
+    gfx->setTextColor(pal.textPri);
+    gfx->setCursor(p2X + 6, 58);
+    gfx->print(maxProbLbl);
+
+    char totLbl[22];
+    if (cfg.useFahrenheit) {
+      snprintf(totLbl, sizeof(totLbl), "%.2f in today", fc.todayTotalMm / 25.4f);
+    } else {
+      snprintf(totLbl, sizeof(totLbl), "%.1f mm today", fc.todayTotalMm);
+    }
+    int p1W = (int)strlen(totLbl) * 6 + 12;
+    int p1X = p2X - 6 - p1W;
+    uint16_t skyPillBg = pal.isLight ? pal.oceanFill : lerp565(pal.pwCard, pal.sky, 50);
+    gfx->fillRoundRect(p1X, 54, p1W, 16, 8, skyPillBg);
+    gfx->drawRoundRect(p1X, 54, p1W, 16, 8, pal.sky);
+    drawBoldSize1(p1X + 6, 58, totLbl, pal.sky);
+
+    // Dynamic summary subtitle honoring 12h/24h and in/mm units
+    char peakTimeStr[16], probTimeStr[16], rateStr[20], leftSum[34], rightSum[40];
+    formatTimeHm(fc.peakHour, 0, cfg.use24Hour, false, peakTimeStr, sizeof(peakTimeStr));
+    formatTimeHm(fc.peakProbHour, 0, cfg.use24Hour, false, probTimeStr, sizeof(probTimeStr));
+    if (cfg.useFahrenheit) {
+      snprintf(rateStr, sizeof(rateStr), "%.2f in/h", max(0.01f, fc.peakMm / 25.4f));
+    } else {
+      snprintf(rateStr, sizeof(rateStr), "%.1f mm/h", max(0.1f, fc.peakMm));
+    }
+
+    if (fc.activeNow && fc.peakMm >= 0.05f) {
+      strlcpy(leftSum, "Active precipitation now", sizeof(leftSum));
+      snprintf(rightSum, sizeof(rightSum), "Peak %s around %s", rateStr, peakTimeStr);
+    } else if (fc.activeNow) {
+      strlcpy(leftSum, "Active precipitation now", sizeof(leftSum));
+      snprintf(rightSum, sizeof(rightSum), "Max chance %u%% today", (unsigned)fc.todayMaxProb);
+    } else if (fc.peakMm >= 0.05f) {
+      int nextWet = -1;
+      for (int h = constrain(nowHour, 0, 23); h < 24; h++) {
+        if (fc.today24[h].precipMm >= 0.05f || fc.today24[h].prob >= 25) {
+          nextWet = h;
+          break;
+        }
+      }
+      if (nextWet >= 0) {
+        char startStr[16];
+        formatTimeHm(nextWet, 0, cfg.use24Hour, false, startStr, sizeof(startStr));
+        snprintf(leftSum, sizeof(leftSum), "Expected around %s", startStr);
+        snprintf(rightSum, sizeof(rightSum), "Peak %s around %s", rateStr, peakTimeStr);
+      } else {
+        strlcpy(leftSum, "Earlier precipitation tapering", sizeof(leftSum));
+        snprintf(rightSum, sizeof(rightSum), "Peaked %s at %s", rateStr, peakTimeStr);
+      }
+    } else {
+      strlcpy(leftSum, "Precipitation chance today", sizeof(leftSum));
+      snprintf(rightSum, sizeof(rightSum), "Peak %u%% around %s", (unsigned)fc.todayMaxProb, probTimeStr);
+    }
+
+    gfx->setTextSize(1);
+    gfx->setTextColor(pal.textPri);
+    gfx->setCursor(22, 74);
+    gfx->print(leftSum);
+    int dotX = 22 + (int)strlen(leftSum) * 6 + 6;
+    gfx->fillCircle(dotX, 77, 1, pal.textMuted);
+    gfx->setCursor(dotX + 6, 74);
+    gfx->print(rightSum);
+
+    // Inner 24-Hour Timeline Chart Box (18, 86, 444, 72)
+    uint16_t chartBg = pal.isLight ? RGB565(244, 248, 252) : lerp565(pal.bg, pal.pwCard, 95);
+    uint16_t gridCol = lerp565(chartBg, pal.pwBorder, 150);
+    uint16_t probCol = lerp565(chartBg, pal.sky, pal.isLight ? 46 : 42);
+    uint16_t pastBarCol = lerp565(chartBg, pal.sky, 150);
+    uint16_t peakBarCol = pal.isLight ? pal.sky : lerp565(pal.sky, C_WHITE, 85);
+
+    gfx->fillRoundRect(18, 86, 444, 72, 8, chartBg);
+    gfx->drawRoundRect(18, 86, 444, 72, 8, pal.pwBorder);
+
+    const int plotTop = 93;
+    const int plotBase = 141;
+    const int plotH = plotBase - plotTop; // 48 px
+
+    for (int g = 1; g <= 3; g++) {
+      int gy = plotBase - (plotH * g) / 4;
+      for (int gx = 28; gx < 450; gx += 8) {
+        gfx->drawFastHLine(gx, gy, 3, gridCol);
+      }
+    }
+
+    float scaleMm = max(1.25f, fc.peakMm * 1.22f);
+    int barX[24];
+    int curveY[24];
+
+    for (int h = 0; h < 24; h++) {
+      int bx = 36 + (h * 406) / 23;
+      barX[h] = bx;
+
+      int probH = ((int)fc.today24[h].prob * (plotH - 4)) / 100;
+      if (probH >= 3) {
+        gfx->fillRoundRect(bx - 4, plotBase - probH, 9, probH, 3, probCol);
+      }
+
+      float mm = fc.today24[h].precipMm;
+      int intH = 0;
+      if (mm >= 0.03f) {
+        intH = max(3, (int)roundf(min(1.0f, mm / scaleMm) * (plotH - 4)));
+      }
+      curveY[h] = plotBase - intH;
+
+      if (intH > 0) {
+        uint16_t bCol = pal.sky;
+        if (mm >= 7.5f) bCol = pal.purple;
+        else if (h == (int)fc.peakHour && mm >= 0.15f) bCol = peakBarCol;
+        else if ((float)h + 0.5f < nowFrac) bCol = pastBarCol;
+        gfx->fillRoundRect(bx - 4, plotBase - intH, 9, intH, 3, bCol);
+      }
+    }
+
+    // Smooth interpolated intensity curve across all 24 hours
+    int prevX = barX[0];
+    int prevY = curveY[0];
+    for (int h = 0; h < 23; h++) {
+      int x0 = barX[h],     y0 = curveY[h];
+      int x1 = barX[h + 1], y1 = curveY[h + 1];
+      int span = max(1, x1 - x0);
+      for (int px = x0 + 1; px <= x1; px++) {
+        float t = (float)(px - x0) / (float)span;
+        float eased = t * t * (3.0f - 2.0f * t);
+        int py = constrain((int)roundf((float)y0 + ((float)(y1 - y0)) * eased), plotTop, plotBase);
+        gfx->drawLine(prevX, prevY, px, py, pal.sky);
+        if (py < plotBase) {
+          gfx->drawLine(prevX, min(plotBase, prevY + 1), px, min(plotBase, py + 1), pal.sky);
+        }
+        prevX = px;
+        prevY = py;
+      }
+    }
+
+    // Amber "Now" vertical marker + top dot
+    uint16_t nowCol = pal.isLight ? RGB565(217, 119, 6) : C_AMBER;
+    int nowX = 36 + (int)roundf((constrain(nowFrac, 0.0f, 23.0f) * 406.0f) / 23.0f);
+    gfx->drawFastVLine(nowX, plotTop + 2, plotBase - plotTop - 1, nowCol);
+    gfx->fillCircle(nowX, plotTop + 2, 3, nowCol);
+
+    // Bottom axis labels: 00, 04, 08, 12, 16, 20 + Now
+    static const int AXIS_HOURS[6] = {0, 4, 8, 12, 16, 20};
+    gfx->setTextSize(1);
+    gfx->setTextColor(pal.textMuted);
+    for (int i = 0; i < 6; i++) {
+      int th = AXIS_HOURS[i];
+      if (fabsf((float)th - nowFrac) < 1.9f) continue;
+      int tx = 36 + (th * 406) / 23;
+      char lbl[8];
+      if (cfg.use24Hour) {
+        snprintf(lbl, sizeof(lbl), "%02d", th);
+      } else {
+        int h12 = th % 12;
+        if (h12 == 0) h12 = 12;
+        snprintf(lbl, sizeof(lbl), "%d%s", h12, (th >= 12) ? "p" : "a");
+      }
+      int lw = (int)strlen(lbl) * 6;
+      gfx->setCursor(constrain(tx - lw / 2, 24, 452 - lw), 146);
+      gfx->print(lbl);
+    }
+    int nowLblX = constrain(nowX - 9, 24, 434);
+    drawBoldSize1(nowLblX, 146, "Now", nowCol);
+  }
+
+  // 2. REST OF DAY Horizontal Hourly Strip
+  const int restHdrY  = showGraph ? 168 : 54;
+  const int restTileY = showGraph ? 179 : 67;
+  const int restTileH = showGraph ? 84  : 98;
+  drawBoldSize1(12, restHdrY, "REST OF DAY", pal.textMuted);
+
+  int rCount = min(FORECAST_REST_COUNT, max(0, fc.restCount));
+  for (int i = 0; i < rCount; i++) {
+    const HourlyForecastPoint &hp = fc.restOfDay[i];
+    int tx = 10 + i * 93;
+    const int tw = 88;
+    bool isNow = hp.isNow || (i == 0);
+    uint16_t tFill = isNow ? lerp565(pal.pwCard, pal.sky, pal.isLight ? 34 : 40) : pal.pwCard;
+    uint16_t tBord = isNow ? pal.sky : pal.pwBorder;
+
+    gfx->fillRoundRect(tx, restTileY, tw, restTileH, 10, tFill);
+    gfx->drawRoundRect(tx, restTileY, tw, restTileH, 10, tBord);
+
+    char hLbl[12];
+    if (isNow) {
+      strlcpy(hLbl, "Now", sizeof(hLbl));
+    } else if (cfg.use24Hour) {
+      snprintf(hLbl, sizeof(hLbl), "%02d:00", hp.hour);
+    } else {
+      int h12 = hp.hour % 12;
+      if (h12 == 0) h12 = 12;
+      snprintf(hLbl, sizeof(hLbl), "%d %s", h12, (hp.hour >= 12) ? "PM" : "AM");
+    }
+    int hLw = (int)strlen(hLbl) * 6;
+    int hLx = tx + (tw - hLw) / 2;
+    int hLy = restTileY + (showGraph ? 7 : 9);
+    if (isNow) {
+      drawBoldSize1(hLx, hLy, hLbl, pal.sky);
+    } else {
+      gfx->setTextSize(1);
+      gfx->setTextColor(pal.textPri);
+      gfx->setCursor(hLx, hLy);
+      gfx->print(hLbl);
+    }
+
+    int iconCy = restTileY + (showGraph ? 31 : 37);
+    drawMiniWeatherIcon(tx + tw / 2, iconCy, hp.weatherCode, hp.isDay, tFill, pal);
+
+    char tStr[10];
+    snprintf(tStr, sizeof(tStr), "%d", (int)roundf(hp.temp));
+    int tW = (int)strlen(tStr) * 12;
+    int tX = tx + (tw - (tW + 6)) / 2;
+    int tY = restTileY + (showGraph ? 48 : 56);
+    gfx->setTextSize(2);
+    gfx->setTextColor(pal.textPri);
+    gfx->setCursor(tX, tY);
+    gfx->print(tStr);
+    drawDegreeSymbol(tX + tW + 3, tY + 3, 2, pal.textPri);
+
+    char pStr[10];
+    snprintf(pStr, sizeof(pStr), "%u%%", (unsigned)hp.prob);
+    int pW = (int)strlen(pStr) * 6;
+    gfx->setTextSize(1);
+    gfx->setTextColor((hp.prob > 0) ? pal.sky : pal.textMuted);
+    gfx->setCursor(tx + (tw - pW) / 2, restTileY + restTileH - (showGraph ? 13 : 15));
+    gfx->print(pStr);
+  }
+
+  // 3. NEXT DAYS Multi-Day Forecast Rows with Proportional Sky-to-Amber Range Bars
+  const int nextHdrY = showGraph ? 268 : 173;
+  const int rowStart = showGraph ? 280 : 186;
+  const int rowH     = showGraph ? 34  : 42;
+  const int rowStep  = showGraph ? 38  : 47;
+  const int maxRows  = showGraph ? 5   : 6;
+
+  drawBoldSize1(12, nextHdrY, "NEXT DAYS", pal.textMuted);
+
+  int dCount = min(maxRows, max(0, fc.daysCount));
+  float weekMin = 999.0f;
+  float weekMax = -999.0f;
+  for (int i = 0; i < dCount; i++) {
+    if (fc.nextDays[i].lowTemp < weekMin)  weekMin = fc.nextDays[i].lowTemp;
+    if (fc.nextDays[i].highTemp > weekMax) weekMax = fc.nextDays[i].highTemp;
+  }
+  if (weekMax - weekMin < 2.0f) {
+    weekMin -= 1.0f;
+    weekMax += 1.0f;
+  }
+  float weekSpan = weekMax - weekMin;
+
+  uint16_t trackCol = pal.isLight ? RGB565(226, 232, 240) : lerp565(pal.pwCard, pal.pwBorder, 165);
+  uint16_t warmBarCol = pal.isLight ? RGB565(245, 158, 11) : C_AMBER;
+
+  for (int i = 0; i < dCount; i++) {
+    const DailyForecastPoint &dp = fc.nextDays[i];
+    int ry = rowStart + i * rowStep;
+    int cy = ry + rowH / 2;
+
+    gfx->fillRoundRect(10, ry, 460, rowH, 9, pal.pwCard);
+    gfx->drawRoundRect(10, ry, 460, rowH, 9, pal.pwBorder);
+
+    // Weekday label ("Sat", "Sun", "Mon"...)
+    gfx->setTextSize(2);
+    gfx->setTextColor(pal.textPri);
+    gfx->setCursor(22, cy - 8);
+    gfx->print(dp.dayName);
+
+    // Compact vector weather icon + conditional precip % when > 0%
+    drawMiniWeatherIcon(106, cy, dp.weatherCode, true, pal.pwCard, pal);
+    if (dp.prob > 0) {
+      char dpProb[10];
+      snprintf(dpProb, sizeof(dpProb), "%u%%", (unsigned)dp.prob);
+      drawBoldSize1(126, cy - 4, dpProb, pal.sky);
+    }
+
+    // Low temp (right-aligned before range bar)
+    char lowStr[10];
+    snprintf(lowStr, sizeof(lowStr), "%d", (int)roundf(dp.lowTemp));
+    int lowW = (int)strlen(lowStr) * 12;
+    int lowX = 216 - lowW;
+    gfx->setTextSize(2);
+    gfx->setTextColor(pal.textMuted);
+    gfx->setCursor(lowX, cy - 8);
+    gfx->print(lowStr);
+    drawDegreeSymbol(lowX + lowW + 3, cy - 5, 2, pal.textMuted);
+
+    // Proportional weekly range bar with smooth sky-to-amber horizontal gradient
+    const int barX0 = 234;
+    const int barW0 = 158;
+    const int barH0 = 8;
+    const int barY0 = cy - barH0 / 2;
+    gfx->fillRoundRect(barX0, barY0, barW0, barH0, 4, trackCol);
+
+    float normL = constrain((dp.lowTemp - weekMin) / weekSpan, 0.0f, 1.0f);
+    float normH = constrain((dp.highTemp - weekMin) / weekSpan, 0.0f, 1.0f);
+    int segX0 = barX0 + (int)roundf(normL * (float)(barW0 - 8));
+    int segX1 = barX0 + (int)roundf(normH * (float)barW0);
+    if (segX1 - segX0 < 10) segX1 = min(barX0 + barW0, segX0 + 10);
+
+    int segW = segX1 - segX0;
+    for (int dx = 0; dx < segW; dx++) {
+      // Color mapped across the weekly temperature span (cool sky at weekMin -> warm amber at weekMax)
+      uint8_t gradT = (uint8_t)constrain(((segX0 + dx - barX0) * 255) / max(1, barW0 - 1), 0, 255);
+      uint16_t col = lerp565(pal.sky, warmBarCol, gradT);
+      int inset = 0;
+      if (dx == 0 || dx == segW - 1) inset = 2;
+      else if (dx == 1 || dx == segW - 2) inset = 1;
+      gfx->drawFastVLine(segX0 + dx, barY0 + inset, barH0 - inset * 2, col);
+    }
+
+    // High temp (right-aligned at right edge of row)
+    char highStr[10];
+    snprintf(highStr, sizeof(highStr), "%d", (int)roundf(dp.highTemp));
+    int highW = (int)strlen(highStr) * 12;
+    int highX = 448 - highW;
+    gfx->setTextSize(2);
+    gfx->setTextColor(pal.textPri);
+    gfx->setCursor(highX, cy - 8);
+    gfx->print(highStr);
+    drawDegreeSymbol(highX + highW + 3, cy - 5, 2, pal.textPri);
+  }
+
+  drawCriticalPerimeterIfNeeded(al, pal);
+}
+
+// ---------------- Render View 2: Static Precipitation Radar Map ----------------
 void drawMapUpdatingOverlay(uint8_t zoom, const ThemePalette &pal) {
   const int ow = 252, oh = 64;
   const int ox = 12 + (MAP_W - ow) / 2;
@@ -3144,7 +3816,7 @@ void drawMapUpdatingOverlay(uint8_t zoom, const ThemePalette &pal) {
 void renderMapScreen(const AppSettings &cfg, const WeatherSnapshot &wx, const MapSnapshot &mp, const AlertSnapshot &al) {
   ThemePalette pal = getPalette(cfg.theme, wx.weatherCode, wx.isDay);
   gfx->fillScreen(pal.bg);
-  renderTopBar(cfg, wx, pal, 1);
+  renderTopBar(cfg, wx, pal, 2);
 
   gfx->drawRoundRect(10, 52, 460, 368, 6, pal.pwBorder);
   gfx->drawRoundRect(11, 53, 458, 366, 5, pal.pwBorder);
@@ -3228,11 +3900,11 @@ void renderMapScreen(const AppSettings &cfg, const WeatherSnapshot &wx, const Ma
   drawCriticalPerimeterIfNeeded(al, pal);
 }
 
-// ---------------- Render View 2: Tidecast NOAA Tides & Tidepooling Screen (3.1) ----------------
+// ---------------- Render View 3: Tidecast NOAA Tides & Tidepooling Screen (3.1) ----------------
 void renderTidecastScreen(const AppSettings &cfg, const WeatherSnapshot &wx, TideSnapshot td, const AlertSnapshot &al) {
   ThemePalette pal = getPalette(cfg.theme, wx.weatherCode, wx.isDay);
   gfx->fillScreen(pal.bg);
-  renderTopBar(cfg, wx, pal, 2);
+  renderTopBar(cfg, wx, pal, 3);
 
   refreshTideDerivedFields(td, cfg.poolThresholdFt, wx.utcOffsetSec, cfg.use24Hour);
   float unitMul = cfg.useFahrenheit ? 1.0f : 0.3048f;
@@ -3761,6 +4433,7 @@ void renderWifiKeyboard(const AppSettings &cfg, const WeatherSnapshot &wx) {
 void renderCurrentView() {
   AppSettings cfg;
   WeatherSnapshot wx;
+  ForecastSnapshot fc;
   EnergySnapshot en;
   MapSnapshot mp;
   TideSnapshot td;
@@ -3768,6 +4441,7 @@ void renderCurrentView() {
   xSemaphoreTake(stateMutex, portMAX_DELAY);
   cfg = gSettings;
   wx  = gWeather;
+  fc  = gForecast;
   en  = gEnergy;
   mp  = gMapInfo;
   td  = gTides;
@@ -3775,13 +4449,14 @@ void renderCurrentView() {
   xSemaphoreGive(stateMutex);
 
   switch (currentView) {
-    case VIEW_DASHBOARD:     renderDashboard(cfg, wx, en, al);     break;
-    case VIEW_MAP:           renderMapScreen(cfg, wx, mp, al);     break;
-    case VIEW_TIDECAST:      renderTidecastScreen(cfg, wx, td, al);break;
-    case VIEW_ALERTS:        renderAlertsScreen(cfg, wx, en, al);  break;
-    case VIEW_SETUP_MENU:    renderSetupMenu(cfg, wx);             break;
-    case VIEW_WIFI_LIST:     renderWifiList(cfg, wx);              break;
-    case VIEW_WIFI_KEYBOARD: renderWifiKeyboard(cfg, wx);          break;
+    case VIEW_DASHBOARD:     renderDashboard(cfg, wx, en, al);       break;
+    case VIEW_FORECAST:      renderForecastScreen(cfg, wx, fc, al);  break;
+    case VIEW_MAP:           renderMapScreen(cfg, wx, mp, al);       break;
+    case VIEW_TIDECAST:      renderTidecastScreen(cfg, wx, td, al);  break;
+    case VIEW_ALERTS:        renderAlertsScreen(cfg, wx, en, al);    break;
+    case VIEW_SETUP_MENU:    renderSetupMenu(cfg, wx);               break;
+    case VIEW_WIFI_LIST:     renderWifiList(cfg, wx);                break;
+    case VIEW_WIFI_KEYBOARD: renderWifiKeyboard(cfg, wx);            break;
   }
 }
 
@@ -3790,9 +4465,8 @@ void handleTap(int16_t tx, int16_t ty) {
   if (isCarouselView(currentView)) {
     // Top-bar carousel next-page pill (358..424)
     if (ty <= 48 && tx >= 358 && tx <= 424) {
-      if (currentView == VIEW_DASHBOARD) currentView = VIEW_MAP;
-      else if (currentView == VIEW_MAP)  currentView = VIEW_TIDECAST;
-      else currentView = VIEW_DASHBOARD;
+      int nextIdx = (carouselPageIndex(currentView) + 1) % 4;
+      currentView = carouselViewFromIndex(nextIdx);
       gUiDirty = true;
       return;
     }
@@ -4139,6 +4813,9 @@ void handleSerialCommands() {
     setScreenSleep(true, "Serial SLEEP");
   } else if (line.equalsIgnoreCase("WAKE")) {
     setScreenSleep(false, "Serial WAKE");
+  } else if (line.equalsIgnoreCase("FORECAST") || line.equalsIgnoreCase("FCST")) {
+    currentView = VIEW_FORECAST;
+    gUiDirty = true;
   } else if (line.equalsIgnoreCase("MAP")) {
     currentView = VIEW_MAP;
     gUiDirty = true;
@@ -4244,7 +4921,7 @@ void setup() {
 
   xTaskCreatePinnedToCore(networkTask, "hallstat_net", 18432, nullptr, 1, nullptr, 0);
 
-  Serial.println("[Ready] Swipe 3 screens: Highlights <-> Radar Map <-> Tidecast Tides.");
+  Serial.println("[Ready] Swipe 4 screens: Highlights <-> Forecast <-> Radar Map <-> Tidecast Tides.");
 }
 
 void loop() {
@@ -4307,9 +4984,9 @@ void loop() {
             Serial.println("[UI] Pulled down Settings screen");
           } else if (abs(dx) >= 60 && abs(dx) > (abs(dy) * 4 / 3)) {
             swipeTriggered = true;
-            int p = (currentView == VIEW_DASHBOARD) ? 0 : (currentView == VIEW_MAP) ? 1 : 2;
-            int nextP = (dx < 0) ? ((p + 1) % 3) : ((p + 2) % 3);
-            currentView = (nextP == 0) ? VIEW_DASHBOARD : (nextP == 1) ? VIEW_MAP : VIEW_TIDECAST;
+            int p = carouselPageIndex(currentView);
+            int nextP = (dx < 0) ? ((p + 1) % 4) : ((p + 3) % 4);
+            currentView = carouselViewFromIndex(nextP);
             gUiDirty = true;
             Serial.printf("[UI] Swiped to page %d\n", nextP);
           }

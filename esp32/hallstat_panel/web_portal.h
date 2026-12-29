@@ -47,8 +47,8 @@ static const char HALLSTAT_PORTAL_HTML[] PROGMEM = R"rawliteral(
 </style>
 </head>
 <body>
-  <h1>Hallstat + Tidecast Panel <span style="font-size:0.8rem;color:var(--muted);font-weight:500;">v1.0.1</span></h1>
-  <div class="sub">Weather, Doppler Radar, NOAA Tides, BLE Wake &amp; Solar / Powerwall Display</div>
+  <h1>Hallstat + Tidecast Panel <span style="font-size:0.8rem;color:var(--muted);font-weight:500;">v1.0.2</span></h1>
+  <div class="sub">Weather, Forecast, Doppler Radar, NOAA Tides, BLE Wake &amp; Solar / Powerwall Display</div>
   <div id="st" class="status">Loading panel settings...</div>
 
   <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;">

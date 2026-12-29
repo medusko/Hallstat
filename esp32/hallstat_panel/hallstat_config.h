@@ -1,12 +1,14 @@
 #pragma once
 #include <Arduino.h>
 
-#define HALLSTAT_PANEL_VERSION "1.0.1"
+#define HALLSTAT_PANEL_VERSION "1.0.2"
 
 static const int MAP_W = 456;
 static const int MAP_H = 364;
 static const int MAX_TIDE_EXTREMA = 16;
 static const int MAX_NWS_ALERTS   = 4;
+static const int FORECAST_REST_COUNT = 5;
+static const int FORECAST_DAYS_COUNT = 6;
 
 enum ThemeStyle : uint8_t {
   THEME_FEELS_LIKE = 0,
@@ -17,12 +19,13 @@ enum ThemeStyle : uint8_t {
 
 enum ScreenView : uint8_t {
   VIEW_DASHBOARD     = 0,
-  VIEW_MAP           = 1,
-  VIEW_TIDECAST      = 2,
-  VIEW_ALERTS        = 3,
-  VIEW_SETUP_MENU    = 4,
-  VIEW_WIFI_LIST     = 5,
-  VIEW_WIFI_KEYBOARD = 6
+  VIEW_FORECAST      = 1,
+  VIEW_MAP           = 2,
+  VIEW_TIDECAST      = 3,
+  VIEW_ALERTS        = 4,
+  VIEW_SETUP_MENU    = 5,
+  VIEW_WIFI_LIST     = 6,
+  VIEW_WIFI_KEYBOARD = 7
 };
 
 struct AppSettings {
@@ -67,6 +70,43 @@ struct WeatherSnapshot {
   char sunrise[8];          // "07:20"
   char sunset[8];           // "16:56"
   int32_t utcOffsetSec;
+  unsigned long updatedMs;
+};
+
+struct HourlyForecastPoint {
+  bool isNow;
+  uint8_t hour;
+  float temp;
+  uint8_t prob;
+  float precipMm;
+  int16_t weatherCode;
+  bool isDay;
+};
+
+struct DailyForecastPoint {
+  char dayName[6];          // e.g. "Sat", "Sun", "Mon"
+  int16_t weatherCode;
+  uint8_t prob;
+  float lowTemp;
+  float highTemp;
+  float precipSumMm;
+};
+
+struct ForecastSnapshot {
+  bool valid;
+  bool showPrecipGraph;
+  bool activeNow;
+  uint8_t fetchedHour;
+  float todayTotalMm;
+  uint8_t todayMaxProb;
+  float peakMm;
+  uint8_t peakHour;
+  uint8_t peakProbHour;
+  HourlyForecastPoint today24[24];
+  HourlyForecastPoint restOfDay[FORECAST_REST_COUNT];
+  int restCount;
+  DailyForecastPoint nextDays[FORECAST_DAYS_COUNT];
+  int daysCount;
   unsigned long updatedMs;
 };
 
