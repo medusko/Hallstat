@@ -320,9 +320,9 @@
     rain: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--cloud)"/><path d="M8.5 16.8l-1.1 3.4M12.5 16.8l-1.1 3.4M16.5 16.8l-1.1 3.4" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round"/></svg>`,
     snow: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 7.8 3.2 3.2 0 0 0 7 14z" fill="var(--cloud)"/><circle cx="8.8" cy="18" r="1.45" fill="var(--snow)"/><circle cx="12.8" cy="19.6" r="1.45" fill="var(--snow)"/><circle cx="16.6" cy="18" r="1.45" fill="var(--snow)"/></svg>`,
     storm: (s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none"><path d="M7 13h10a3.5 3.5 0 0 0 .5-6.95A5 5 0 0 0 7.3 6.8 3.2 3.2 0 0 0 7 13z" fill="var(--cloud)"/><path d="M8.2 16.5l-.9 2.6M16.6 16.5l-.9 2.6" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"/><path d="M13.2 13l-2.6 4.2h2.1l-1.1 4.1 3.7-5.2h-2.1l1.5-3.1z" fill="var(--solar)"/></svg>`,
-    moon: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>`,
-    oledBlack: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="8"/></svg>`,
-    themeSun: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
+    moon: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.4 5.4 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>`,
+    oledBlack: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M10.5 4c-4.42 0-8 3.58-8 8s3.58 8 8 8c3.79 0 6.97-2.64 7.79-6.18-.82.5-1.78.78-2.79.78-2.98 0-5.4-2.42-5.4-5.4 0-1.81.89-3.42 2.26-4.4C11.76 4.28 11.14 4 10.5 4zM19 3l.68 1.82L21.5 5.5l-1.82.68L19 8l-.68-1.82L16.5 5.5l1.82-.68L19 3zm-3.5 5l.42 1.08L17 9.5l-1.08.42L15.5 11l-.42-1.08L14 9.5l1.08-.42L15.5 8z"/></svg>`,
+    themeSun: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a1 1 0 0 0-1.41 1.41l1.06 1.06a1 1 0 0 0 1.41-1.41L5.99 4.58zm12.37 12.37a1 1 0 0 0-1.41 1.41l1.06 1.06a1 1 0 0 0 1.41-1.41l-1.06-1.06zm1.06-10.96a1 1 0 0 0-1.41-1.41l-1.06 1.06a1 1 0 0 0 1.41 1.41l1.06-1.06zM7.05 18.36a1 1 0 0 0-1.41-1.41l-1.06 1.06a1 1 0 0 0 1.41 1.41l1.06-1.06z"/></svg>`,
     themeFeels: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2M4.9 4.9l1.4 1.4M2 12h2M19.1 4.9l-1.4 1.4"/><path d="M15.8 9.2a4 4 0 0 0-7.5 1.3"/><path d="M8 19h9a3.5 3.5 0 0 0 .5-6.95A4.8 4.8 0 0 0 8.5 13 3 3 0 0 0 8 19z"/></svg>`,
     grip: `<svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><circle cx="5" cy="4" r="1.3"/><circle cx="11" cy="4" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="12" r="1.3"/><circle cx="11" cy="12" r="1.3"/></svg>`,
     bolt: `<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>`,
@@ -1771,14 +1771,31 @@
     document.documentElement.setAttribute("data-font", normalizeFontFamily(state.settings.fontFamily));
     const scale = currentScale();
     document.documentElement.style.setProperty("--fs", String(scale));
-    document.getElementById("btnTheme").innerHTML = effTheme === "dark"
-      ? SVG.oledBlack
-      : (effTheme === "black" ? SVG.themeSun : (effTheme === "light" ? SVG.themeFeels : SVG.moon));
+    const themeBtnEl = document.getElementById("btnTheme");
+    const themeLabelMap = { dark: "Dark Obsidian", black: "Pure Black OLED", light: "Warm Linen Light", "feels-like": "Feels Like" };
+    const nextThemeMap = { dark: "Pure Black OLED", black: "Warm Linen Light", light: "Feels Like", "feels-like": "Dark Obsidian" };
+    if (themeBtnEl) {
+      themeBtnEl.innerHTML = effTheme === "black"
+        ? SVG.oledBlack
+        : (effTheme === "dark" ? SVG.moon : (effTheme === "light" ? SVG.themeSun : SVG.themeFeels));
+      themeBtnEl.title = `Theme: ${themeLabelMap[effTheme] || "Dark Obsidian"} (Click for ${nextThemeMap[effTheme] || "Pure Black OLED"})`;
+    }
     const drwThemeEl = document.getElementById("drwTheme");
     if (drwThemeEl) {
-      drwThemeEl.textContent = effTheme === "dark"
-        ? "Black Theme (OLED)"
-        : (effTheme === "black" ? "Light Theme" : (effTheme === "light" ? "Feels Like Theme" : "Dark Theme"));
+      drwThemeEl.textContent = `Theme (${themeLabelMap[effTheme] || "Dark"})`;
+    }
+    const aboutFeedEl = document.getElementById("aboutFeedStatus");
+    if (aboutFeedEl) {
+      aboutFeedEl.textContent = state.settings.feed === "noaa" ? "NOAA / NWS" : "Open-Meteo";
+    }
+    const aboutCitiesEl = document.getElementById("aboutCitiesCount");
+    if (aboutCitiesEl) {
+      aboutCitiesEl.textContent = `${(state.settings.locations || []).length} Saved Cities`;
+    }
+    const aboutPwEl = document.getElementById("aboutPwMode");
+    if (aboutPwEl) {
+      const pwM = (state.settings.powerwall && state.settings.powerwall.mode) || "demo";
+      aboutPwEl.textContent = `Powerwall: ${pwM === "gateway" ? "LAN LIVE" : (pwM === "proxy" ? "PROXY" : "DEMO")}`;
     }
     document.getElementById("btnUnit").textContent = `°${state.settings.unit}`;
     document.getElementById("drawerTrigger").classList.toggle("hidden", !state.settings.fullScreen);

@@ -531,11 +531,11 @@ public struct HallstatRootView: View {
 
     private var themeToggleIcon: String {
         switch viewModel.themeMode {
-        case .dark: return "moon.stars.fill"
-        case .black: return "sun.max.fill"
-        case .light: return "cloud.sun.fill"
-        case .feelsLike: return "moon.fill"
-        case .system: return palette.isDark ? "moon.stars.fill" : "cloud.sun.fill"
+        case .dark: return "moon.fill"
+        case .black: return "moon.stars.fill"
+        case .light: return "sun.max.fill"
+        case .feelsLike: return "cloud.sun.fill"
+        case .system: return palette.isDark ? "moon.fill" : "sun.max.fill"
         }
     }
 
@@ -663,7 +663,7 @@ public struct HallstatRootView: View {
                 .preferredColorScheme(palette.colorScheme)
         }
         .sheet(isPresented: $viewModel.showInfo) {
-            HallstatInfoSheet(palette: palette)
+            HallstatInfoSheet(viewModel: viewModel, palette: palette)
                 .preferredColorScheme(palette.colorScheme)
         }
         .sheet(isPresented: $viewModel.showHazards) {
@@ -863,7 +863,7 @@ public struct HallstatRootView: View {
                         viewModel.showDrawer = false
                         viewModel.persistDisplayPrefs()
                     }
-                    drawerRow(nextThemeLabel, icon: themeToggleIcon) {
+                    drawerRow("Theme (\(viewModel.themeMode.rawValue))", icon: themeToggleIcon) {
                         cycleTheme()
                     }
                     drawerRow("Locations", icon: "mappin.and.ellipse") {

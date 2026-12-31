@@ -617,32 +617,97 @@
 
   <!-- About Modal -->
   <div id="aboutModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card modal-md">
+    <div class="modal-card modal-md about-modal-card">
       <div class="modal-header">
-        <div>
+        <div class="about-header-title">
+          <svg class="about-header-icon" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="7.5" r="0.6" fill="currentColor"/></svg>
           <h2>About Hallstat</h2>
-          <p class="modal-subtitle">Medusko Weather &amp; Powerwall Kiosk Dashboard</p>
         </div>
         <button id="btnCloseAbout" class="pill-btn" type="button" aria-label="Close">X</button>
       </div>
-      <div class="modal-body">
-        <p class="helper-text">Three-pillar hallway dashboard for multi-location weather forecasts, hazard alerts, air quality, direct Tesla Powerwall telemetry, and Gen 3 Wall Connector EV status. Zero ads, zero tracking, and local-first privacy.</p>
-        <div class="about-pills">
-          <a href="https://medusko.github.io/Hallstat/" target="_blank" rel="noopener noreferrer">Live Web App</a>
-          <a href="https://github.com/medusko/Hallstat" target="_blank" rel="noopener noreferrer">Source Code</a>
-          <a href="https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
-          <a href="https://github.com/medusko/Hallstat/releases" target="_blank" rel="noopener noreferrer">Releases</a>
-          <a href="https://github.com/medusko/Hallstat/issues" target="_blank" rel="noopener noreferrer">Issues</a>
-          <a href="https://medusko.github.io/privacy/#hallstat" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
-          <a href="https://github.com/sponsors/Zlatty" target="_blank" rel="noopener noreferrer">Sponsor</a>
+      <div class="modal-body about-modal-body">
+        <!-- 1. HERO IDENTITY CARD -->
+        <div class="about-hero-card">
+          <div class="about-hero-top">
+            <img src="icon-192.png" alt="Hallstat App Icon" class="about-hero-icon">
+            <div class="about-hero-meta">
+              <div class="about-hero-name-row">
+                <span class="about-hero-name">Hallstat</span>
+                <span class="about-platform-badge">Web</span>
+              </div>
+              <span class="about-hero-subtitle">Hallway Weather &amp; Home Energy Kiosk Dashboard</span>
+            </div>
+            <div class="about-hero-version">
+              <span class="about-version-pill">v1.0.1</span>
+              <span class="about-build-label">Build 10</span>
+            </div>
+          </div>
+          <div class="about-hero-divider"></div>
+          <div class="about-hero-status">
+            <span class="about-status-active"><span class="about-status-dot"></span><span id="aboutFeedStatus">Open-Meteo</span></span>
+            <span id="aboutCitiesCount">5 Saved Cities</span>
+            <span id="aboutPwMode">Powerwall: DEMO</span>
+          </div>
         </div>
-        <div class="about-links">
-          <div><strong>Website:</strong> <a href="https://medusko.com" target="_blank" rel="noopener noreferrer">medusko.com</a></div>
-          <div><strong>Support:</strong> <a href="mailto:support@medusko.com">support@medusko.com</a></div>
-          <div><strong>Privacy:</strong> <a href="mailto:privacy@medusko.com">privacy@medusko.com</a></div>
-          <div><strong>Social:</strong> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener noreferrer">@meduskodev</a></div>
+
+        <!-- 2. OVERVIEW & CAPABILITIES -->
+        <div class="about-section-block">
+          <div class="about-section-heading">HALLWAY WEATHER &amp; ENERGY KIOSK</div>
+          <p class="about-overview-text">Hallstat is a three-pillar landscape and portrait dashboard engineered for always-on hallway tablets, phones, wall panels, and browsers, uniting multi-city weather forecasts, Doppler radar, air quality, and live Tesla Powerwall and Wall Connector telemetry with zero ads and zero tracking.</p>
         </div>
-        <p class="version-line">Hallstat Web v1.0.1 (Build 10) | Medusko Software</p>
+
+        <div class="about-features-card">
+          <div class="about-feature-item">
+            <strong>• Feels Like Weather &amp; Full Screen Kiosk</strong>
+            <span>Choose Feels Like blurred sky atmospheres, Dark Obsidian, Pure Black OLED, Warm Linen, or System themes with full-screen PWA kiosk mode.</span>
+          </div>
+          <div class="about-feature-item">
+            <strong>• Paired Precipitation Timeline &amp; Radar Map</strong>
+            <span>Combines hourly precipitation bars with keyless OpenStreetMap and RainViewer Doppler radar frames, clouds, and wind streaks.</span>
+          </div>
+          <div class="about-feature-item">
+            <strong>• Solar Outlook, Hazards, Pollen &amp; US AQI</strong>
+            <span>Displays hourly solar irradiance, daylight arc, moon phase, pollen index, US AQI, and tappable NOAA / NWS weather alerts.</span>
+          </div>
+          <div class="about-feature-item">
+            <strong>• Powerwall &amp; Wall Connector Telemetry</strong>
+            <span>Animated Smart Home Energy Flow graphic across Solar, Battery, House, Grid, EV Charger, and Self-Powered tiles.</span>
+          </div>
+        </div>
+
+        <!-- 3. RELEASE NOTES & WHAT'S NEW -->
+        <div class="about-section-block">
+          <div class="about-section-heading">RELEASE NOTES &amp; WHAT'S NEW</div>
+          <div class="about-release-card">
+            <div>• Feels Like atmospheric weather theme alongside Dark Obsidian, Pure Black OLED, Warm Linen, and System</div>
+            <div>• Bounded radar tile caching and differential wind-streak rendering for 24/7 kiosk browsers</div>
+            <div>• Location-synced clock, left-edge slide-out Cities drawer (up to 20 cities), and idle auto-return</div>
+            <div>• Default 1 km Approximate Location Privacy rounding and automatic MET Norway weather failover</div>
+          </div>
+        </div>
+
+        <!-- 4. LINKS & RESOURCES -->
+        <div class="about-section-block">
+          <div class="about-section-heading">LINKS &amp; RESOURCES</div>
+          <div class="about-pills about-pills-grid">
+            <a href="https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+            <a href="https://github.com/medusko/Hallstat/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+            <a href="https://github.com/medusko/Hallstat" target="_blank" rel="noopener noreferrer">Source</a>
+            <a href="https://medusko.github.io/Hallstat/" target="_blank" rel="noopener noreferrer">Web App</a>
+            <a href="https://github.com/sponsors/Zlatty" target="_blank" rel="noopener noreferrer">Sponsor</a>
+          </div>
+          <div class="about-links">
+            <div class="about-contact-row"><span class="about-contact-label">Website:</span> <a href="https://medusko.com" target="_blank" rel="noopener noreferrer">medusko.com</a></div>
+            <div class="about-contact-row"><span class="about-contact-label">Support:</span> <a href="mailto:support@medusko.com">support@medusko.com</a></div>
+            <div class="about-contact-row"><span class="about-contact-label">Privacy:</span> <a href="https://medusko.github.io/privacy/#hallstat" target="_blank" rel="noopener noreferrer">medusko.github.io/privacy</a></div>
+            <div class="about-contact-row"><span class="about-contact-label">Social:</span> <a href="https://twitter.com/meduskodev" target="_blank" rel="noopener noreferrer">@meduskodev</a> <span class="about-contact-suffix">(on Twitter)</span></div>
+          </div>
+        </div>
+
+        <p class="version-line">Hallstat v1.0.1 (Build 10) • Built for Web • Designed &amp; Engineered by Medusko</p>
+      </div>
+      <div class="about-modal-footer">
+        <button id="btnCloseAboutBottom" class="about-close-btn" type="button" onclick="document.getElementById('aboutModal').classList.add('hidden')">Close</button>
       </div>
     </div>
   </div>

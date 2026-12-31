@@ -158,6 +158,7 @@ import com.medusko.hallstat.model.WallConnectorStats
 import com.medusko.hallstat.model.WeatherMetricToggles
 import com.medusko.hallstat.model.WebMercatorProjection
 import com.medusko.hallstat.model.WmoWeatherCodes
+import com.medusko.hallstat.ui.components.hallstatActiveThemeIcon
 import com.medusko.hallstat.ui.components.weatherVisualForCode
 import com.medusko.hallstat.ui.theme.AlertRed
 import com.medusko.hallstat.ui.theme.BatteryEmerald
@@ -630,23 +631,10 @@ private fun FullScreenControlDrawer(
                 DrawerActionRow(Icons.Rounded.Thermostat, "Units (${tempUnit.symbol})", onToggleUnit)
                 DrawerActionRow(Icons.Rounded.Refresh, if (isRefreshing) "Refreshing..." else "Refresh Now", onRefresh)
                 DrawerActionRow(Icons.Rounded.ScreenRotation, "Flip Orientation", onToggleOrientation)
-                val nextThemeIcon = when (themeMode) {
-                    ThemeMode.DARK -> Icons.Rounded.Brightness2
-                    ThemeMode.BLACK -> Icons.Rounded.LightMode
-                    ThemeMode.LIGHT -> Icons.Rounded.WbCloudy
-                    ThemeMode.FEELS_LIKE -> Icons.Rounded.DarkMode
-                    ThemeMode.SYSTEM -> Icons.Rounded.WbCloudy
-                }
-                val nextThemeLabel = when (themeMode) {
-                    ThemeMode.DARK -> "Black Theme (OLED)"
-                    ThemeMode.BLACK -> "Light Theme"
-                    ThemeMode.LIGHT -> "Feels Like Theme"
-                    ThemeMode.FEELS_LIKE -> "Dark Theme"
-                    ThemeMode.SYSTEM -> "Feels Like Theme"
-                }
+                val activeDrawerThemeIcon = hallstatActiveThemeIcon(themeMode, isDarkTheme = themeMode != ThemeMode.LIGHT)
                 DrawerActionRow(
-                    nextThemeIcon,
-                    nextThemeLabel,
+                    activeDrawerThemeIcon,
+                    "Theme (${themeMode.label})",
                     onToggleTheme
                 )
                 DrawerActionRow(Icons.Rounded.LocationOn, "Locations", onOpenLocationsSettings)
@@ -1193,16 +1181,10 @@ private fun TopControlButtons(
                 .background(MaterialTheme.colorScheme.outline)
         )
         TopBarIconPill(Icons.Rounded.Info, "About", btnSize, false, onOpenAbout)
-        val themeIcon = when (themeMode) {
-            ThemeMode.DARK -> Icons.Rounded.Brightness2
-            ThemeMode.BLACK -> Icons.Rounded.LightMode
-            ThemeMode.LIGHT -> Icons.Rounded.WbCloudy
-            ThemeMode.FEELS_LIKE -> Icons.Rounded.DarkMode
-            ThemeMode.SYSTEM -> if (isDarkTheme) Icons.Rounded.Brightness2 else Icons.Rounded.WbCloudy
-        }
+        val themeIcon = hallstatActiveThemeIcon(themeMode, isDarkTheme)
         TopBarIconPill(
             themeIcon,
-            "Toggle theme",
+            "Theme: ${themeMode.label} (Tap to switch)",
             btnSize,
             false,
             onToggleTheme

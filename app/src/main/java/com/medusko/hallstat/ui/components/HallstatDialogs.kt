@@ -1,7 +1,9 @@
 package com.medusko.hallstat.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -18,14 +20,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -52,11 +58,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -68,6 +81,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.medusko.hallstat.BuildConfig
+import com.medusko.hallstat.R
 import com.medusko.hallstat.data.HallstatPreferences
 import com.medusko.hallstat.model.AppFont
 import com.medusko.hallstat.model.DiscoveredTeslaDevice
@@ -493,7 +507,13 @@ fun HallstatSettingsDialog(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 ThemeMode.entries.forEach { mode ->
-                                    SelectableChip(mode.label, state.themeMode == mode) { onSetThemeMode(mode) }
+                                    SelectableChip(
+                                        text = mode.label,
+                                        selected = state.themeMode == mode,
+                                        leadingIcon = hallstatThemeChipIcon(mode)
+                                    ) {
+                                        onSetThemeMode(mode)
+                                    }
                                 }
                             }
 
@@ -1641,10 +1661,124 @@ private fun HazardCard(hazard: WeatherHazard, isDarkTheme: Boolean = true) {
     }
 }
 
+val HallstatOledModeIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "HallstatOledMode",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(10.5f, 4f)
+            curveTo(6.08f, 4f, 2.5f, 7.58f, 2.5f, 12f)
+            reflectiveCurveTo(6.08f, 20f, 10.5f, 20f)
+            curveTo(14.29f, 20f, 17.47f, 17.36f, 18.29f, 13.82f)
+            curveTo(17.47f, 14.32f, 16.51f, 14.6f, 15.5f, 14.6f)
+            curveTo(12.52f, 14.6f, 10.1f, 12.18f, 10.1f, 9.2f)
+            curveTo(10.1f, 7.39f, 10.99f, 5.78f, 12.36f, 4.8f)
+            curveTo(11.76f, 4.28f, 11.14f, 4f, 10.5f, 4f)
+            close()
+        }
+        path(fill = SolidColor(Color.White)) {
+            moveTo(19f, 3f)
+            lineTo(19.68f, 4.82f)
+            lineTo(21.5f, 5.5f)
+            lineTo(19.68f, 6.18f)
+            lineTo(19f, 8f)
+            lineTo(18.32f, 6.18f)
+            lineTo(16.5f, 5.5f)
+            lineTo(18.32f, 4.82f)
+            close()
+            moveTo(15.5f, 8f)
+            lineTo(15.92f, 9.08f)
+            lineTo(17f, 9.5f)
+            lineTo(15.92f, 9.92f)
+            lineTo(15.5f, 11f)
+            lineTo(15.08f, 9.92f)
+            lineTo(14f, 9.5f)
+            lineTo(15.08f, 9.08f)
+            close()
+        }
+    }.build()
+}
+
+val HallstatFeelsLikeModeIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "HallstatFeelsLikeMode",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Sun rays + upper sun arc peeking behind cloud
+        path(fill = SolidColor(Color.White)) {
+            moveTo(6.76f, 4.84f)
+            lineTo(5.34f, 3.42f)
+            lineTo(4.28f, 4.48f)
+            lineTo(5.7f, 5.9f)
+            close()
+            moveTo(10f, 1.5f)
+            horizontalLineTo(11.5f)
+            verticalLineTo(3.5f)
+            horizontalLineTo(10f)
+            close()
+            moveTo(16.22f, 4.48f)
+            lineTo(15.16f, 3.42f)
+            lineTo(13.74f, 4.84f)
+            lineTo(14.8f, 5.9f)
+            close()
+            moveTo(2f, 9.25f)
+            horizontalLineTo(4f)
+            verticalLineTo(10.75f)
+            horizontalLineTo(2f)
+            close()
+            moveTo(10.5f, 5.2f)
+            curveTo(8.15f, 5.2f, 6.22f, 6.96f, 5.95f, 9.24f)
+            curveTo(6.62f, 8.92f, 7.36f, 8.75f, 8.15f, 8.75f)
+            curveTo(10.42f, 8.75f, 12.37f, 10.17f, 13.14f, 12.18f)
+            curveTo(13.48f, 12.1f, 13.84f, 12.05f, 14.2f, 12.05f)
+            curveTo(14.66f, 11.35f, 14.95f, 10.51f, 14.95f, 9.6f)
+            curveTo(14.95f, 7.17f, 12.96f, 5.2f, 10.5f, 5.2f)
+            close()
+        }
+        // Foreground cloud
+        path(fill = SolidColor(Color.White)) {
+            moveTo(17.5f, 20f)
+            horizontalLineTo(8.2f)
+            curveTo(5.88f, 20f, 4f, 18.12f, 4f, 15.8f)
+            curveTo(4f, 13.62f, 5.66f, 11.83f, 7.79f, 11.62f)
+            curveTo(8.56f, 10.35f, 9.95f, 9.5f, 11.55f, 9.5f)
+            curveTo(13.85f, 9.5f, 15.74f, 11.27f, 15.93f, 13.52f)
+            curveTo(16.42f, 13.32f, 16.95f, 13.2f, 17.5f, 13.2f)
+            curveTo(19.38f, 13.2f, 20.9f, 14.72f, 20.9f, 16.6f)
+            reflectiveCurveTo(19.38f, 20f, 17.5f, 20f)
+            close()
+        }
+    }.build()
+}
+
+fun hallstatThemeChipIcon(mode: ThemeMode): ImageVector = when (mode) {
+    ThemeMode.DARK -> Icons.Rounded.DarkMode
+    ThemeMode.BLACK -> HallstatOledModeIcon
+    ThemeMode.LIGHT -> Icons.Rounded.LightMode
+    ThemeMode.FEELS_LIKE -> HallstatFeelsLikeModeIcon
+    ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+}
+
+fun hallstatActiveThemeIcon(mode: ThemeMode, isDarkTheme: Boolean): ImageVector = when (mode) {
+    ThemeMode.DARK -> Icons.Rounded.DarkMode
+    ThemeMode.BLACK -> HallstatOledModeIcon
+    ThemeMode.LIGHT -> Icons.Rounded.LightMode
+    ThemeMode.FEELS_LIKE -> HallstatFeelsLikeModeIcon
+    ThemeMode.SYSTEM -> if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode
+}
+
 @Composable
 private fun SelectableChip(
     text: String,
     selected: Boolean,
+    leadingIcon: ImageVector? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -1660,21 +1794,40 @@ private fun SelectableChip(
         ),
         modifier = Modifier.clickable { onClick() }
     ) {
-        Text(
-            text = text,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            Text(
+                text = text,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
+fun AboutHallstatDialog(
+    isPortrait: Boolean,
+    weatherProvider: WeatherFeedProvider = WeatherFeedProvider.OPEN_METEO,
+    locationsCount: Int = 5,
+    powerwallMode: PowerwallConnectionMode = PowerwallConnectionMode.DEMO,
+    onDismiss: () -> Unit
+) {
     val uriHandler = LocalUriHandler.current
     val dialogSurface = MaterialTheme.colorScheme.surface.let {
         if (it.alpha < 0.95f) it.copy(alpha = 0.96f) else it
@@ -1686,31 +1839,41 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth(if (isPortrait) 0.92f else 0.72f)
-                .fillMaxHeight(if (isPortrait) 0.84f else 0.88f),
-            shape = RoundedCornerShape(16.dp),
+                .fillMaxHeight(if (isPortrait) 0.86f else 0.88f),
+            shape = RoundedCornerShape(20.dp),
             color = dialogSurface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tonalElevation = 6.dp
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
+            ) {
+                // Top Header Row: Info Icon + "About Hallstat" + Close Button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
                         Text(
                             text = "About Hallstat",
-                            fontSize = 20.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = "Medusko Weather & Powerwall Kiosk Dashboard",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close",
@@ -1719,21 +1882,233 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    // 1. HERO IDENTITY CARD
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF101216))
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_launcher_sample1),
+                                        contentDescription = "Hallstat App Icon",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Hallstat",
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 16.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                        ) {
+                                            Text(
+                                                text = "Android",
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Hallway Weather & Home Energy Kiosk Dashboard",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                                    ) {
+                                        Text(
+                                            text = "v${BuildConfig.VERSION_NAME}",
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "Build ${BuildConfig.VERSION_CODE}",
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(BatteryEmerald)
+                                    )
+                                    Text(
+                                        text = weatherProvider.shortLabel,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = BatteryEmerald
+                                    )
+                                }
+
+                                Text(
+                                    text = "$locationsCount Saved Cities",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Text(
+                                    text = "Powerwall: ${powerwallMode.badgeLabel}",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. OVERVIEW & KEY CAPABILITIES
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "KEY CAPABILITIES",
-                            fontSize = 10.sp,
+                            text = "HALLWAY WEATHER & ENERGY KIOSK",
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = 0.8.sp,
                             color = MaterialTheme.colorScheme.primary
                         )
+                        Text(
+                            text = "Hallstat is a three-pillar landscape and portrait dashboard engineered for always-on hallway tablets, phones, wall panels, and browsers, uniting multi-city weather forecasts, Doppler radar, air quality, and live Tesla Powerwall and Wall Connector telemetry with zero ads and zero tracking.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            lineHeight = 17.sp
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            InfoBullet("Feels Like Weather & Full Screen Kiosk", "Choose Feels Like blurred sky atmospheres, Dark Obsidian, Pure Black OLED, Warm Linen, or System themes with full-screen kiosk mode.")
+                            InfoBullet("Paired Precipitation Timeline & Radar Map", "Combines hourly precipitation bars with keyless OpenStreetMap and RainViewer Doppler radar frames, clouds, and wind streaks.")
+                            InfoBullet("Solar Outlook, Hazards, Pollen & US AQI", "Displays hourly solar irradiance, daylight arc, moon phase, pollen index, US AQI, and tappable NOAA / NWS weather alerts.")
+                            InfoBullet("Powerwall & Wall Connector Telemetry", "Animated Smart Home Energy Flow graphic across Solar, Battery, House, Grid, EV Charger, and Self-Powered tiles with TOFU TLS pinning.")
+                        }
+                    }
+
+                    // 3. RELEASE NOTES & WHAT'S NEW
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "RELEASE NOTES & WHAT'S NEW",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text("• Feels Like atmospheric weather theme alongside Dark Obsidian, Pure Black OLED, Warm Linen, and System", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Text("• Bounded 32 MB decoded radar tile cache and differential wind-streak rendering for 24/7 wall tablets", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Text("• Location-synced clock, left-edge slide-out Cities drawer (up to 20 cities), and idle auto-return", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Text("• Default 1 km Approximate Location Privacy rounding and automatic MET Norway weather failover", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+
+                    // 4. LINKS & RESOURCES
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "LINKS & RESOURCES",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ResourceLinkPill("Changelog", Modifier.weight(1f)) { uriHandler.openUri("https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md") }
+                            ResourceLinkPill("Releases", Modifier.weight(1f)) { uriHandler.openUri("https://github.com/medusko/Hallstat/releases") }
+                            ResourceLinkPill("Source", Modifier.weight(1f)) { uriHandler.openUri("https://github.com/medusko/Hallstat") }
+                            ResourceLinkPill("Web App", Modifier.weight(1f)) { uriHandler.openUri("https://medusko.github.io/Hallstat/") }
+                            ResourceLinkPill("Sponsor", Modifier.weight(1f)) { uriHandler.openUri("https://github.com/sponsors/Zlatty") }
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -1741,64 +2116,27 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                InfoBullet("Full Screen Kiosk & Control Drawer", "Hide top chrome to expand pillars vertically, move the clock above current weather, and tuck controls into a drawer.")
-                                InfoBullet("Hazards & Air Quality Inspection", "Tap the selected location or weather header to inspect active NWS alerts, local weather risks, and US AQI.")
-                                InfoBullet("Dynamic City Manager", "Search to add cities, drag entire tiles to reorder, and tap X to delete custom locations.")
-                                InfoBullet("Powerwall & Wall Connector Telemetry", "Enlarged right-aligned kW readouts across Solar, Battery, House, Grid, Car Charger, and Self-Powered tiles.")
-                            }
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "LINKS & RESOURCES",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.8.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ResourceLinkPill("Live Web App") { uriHandler.openUri("https://medusko.github.io/Hallstat/") }
-                            ResourceLinkPill("Source Code") { uriHandler.openUri("https://github.com/medusko/Hallstat") }
-                            ResourceLinkPill("Changelog") { uriHandler.openUri("https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md") }
-                            ResourceLinkPill("Releases") { uriHandler.openUri("https://github.com/medusko/Hallstat/releases") }
-                            ResourceLinkPill("Issues") { uriHandler.openUri("https://github.com/medusko/Hallstat/issues") }
-                            ResourceLinkPill("Privacy Policy") { uriHandler.openUri("https://medusko.github.io/privacy/#hallstat") }
-                            ResourceLinkPill("Sponsor") { uriHandler.openUri("https://github.com/sponsors/Zlatty") }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 LinkRow("Website:", "medusko.com") { uriHandler.openUri("https://medusko.com") }
                                 LinkRow("Support:", "support@medusko.com") { uriHandler.openUri("mailto:support@medusko.com") }
-                                LinkRow("Privacy:", "privacy@medusko.com") { uriHandler.openUri("mailto:privacy@medusko.com") }
-                                LinkRow("Social:", "@meduskodev") { uriHandler.openUri("https://twitter.com/meduskodev") }
+                                LinkRow("Privacy:", "medusko.github.io/privacy") { uriHandler.openUri("https://medusko.github.io/privacy/#hallstat") }
+                                LinkRow("Social:", "@meduskodev", " (on Twitter)") { uriHandler.openUri("https://twitter.com/meduskodev") }
                             }
                         }
                     }
 
                     Text(
-                        text = "Hallstat v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) | Engineered by Medusko",
+                        text = "Hallstat v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • Built for Android • Designed & Engineered by Medusko",
                         fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Button(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth(),
@@ -1809,49 +2147,64 @@ fun AboutHallstatDialog(isPortrait: Boolean, onDismiss: () -> Unit) {
                     ),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
-                    Text("Close", fontWeight = FontWeight.Bold)
+                    Text("Close", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         }
     }
-
 }
 
 @Composable
 private fun InfoBullet(title: String, description: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(text = title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-        Text(text = description, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 13.5.sp)
-    }
-}
-
-@Composable
-private fun ResourceLinkPill(label: String, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.clickable { onClick() }
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            text = label,
-            fontSize = 10.5.sp,
+            text = "• $title",
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = description,
+            fontSize = 10.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            lineHeight = 14.5.sp
         )
     }
 }
 
 @Composable
-private fun LinkRow(label: String, value: String, onClick: () -> Unit) {
+private fun ResourceLinkPill(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        onClick = onClick
+    ) {
+        Box(
+            modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun LinkRow(label: String, value: String, suffix: String? = null, onClick: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = label,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(68.dp)
+            modifier = Modifier.width(64.dp)
         )
         Text(
             text = value,
@@ -1860,5 +2213,12 @@ private fun LinkRow(label: String, value: String, onClick: () -> Unit) {
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.clickable { onClick() }
         )
+        if (suffix != null) {
+            Text(
+                text = suffix,
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }

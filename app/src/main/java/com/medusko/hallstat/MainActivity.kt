@@ -164,6 +164,9 @@ class MainActivity : ComponentActivity() {
                 if (state.showAboutDialog) {
                     AboutHallstatDialog(
                         isPortrait = isPortraitScreen,
+                        weatherProvider = state.weatherProvider,
+                        locationsCount = state.locations.size,
+                        powerwallMode = state.powerwallConfig.mode,
                         onDismiss = viewModel::dismissAbout
                     )
                 }

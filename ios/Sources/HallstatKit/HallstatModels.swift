@@ -7,6 +7,16 @@ public enum ThemeMode: String, Codable, CaseIterable, Identifiable {
     case feelsLike = "Feels Like"
     case system = "System"
     public var id: String { rawValue }
+
+    public var iconName: String {
+        switch self {
+        case .dark: return "moon.fill"
+        case .black: return "moon.stars.fill"
+        case .light: return "sun.max.fill"
+        case .feelsLike: return "cloud.sun.fill"
+        case .system: return "circle.lefthalf.filled"
+        }
+    }
 }
 
 public enum AppFont: String, Codable, CaseIterable, Identifiable {

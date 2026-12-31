@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct HallstatSettingsSheet: View {
     @ObservedObject var viewModel: HallstatViewModel
@@ -336,7 +339,7 @@ struct HallstatSettingsSheet: View {
             Section("Appearance & Layout") {
                 Picker("Theme", selection: $viewModel.themeMode) {
                     ForEach(ThemeMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+                        Label(mode.rawValue, systemImage: mode.iconName).tag(mode)
                     }
                 }
                 Toggle("Full Screen Mode", isOn: $viewModel.isFullScreenMode)
@@ -634,41 +637,366 @@ struct PowerwallSetupGuideSheet: View {
 }
 
 struct HallstatInfoSheet: View {
+    @ObservedObject var viewModel: HallstatViewModel
     let palette: HallstatPalette
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    private var platformLabel: String {
+        #if os(iOS)
+        return UIDevice.current.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"
+        #else
+        return "macOS"
+        #endif
+    }
+
+    private var providerShortLabel: String {
+        switch viewModel.weatherProvider {
+        case .openMeteo: return "Open-Meteo"
+        case .noaaNws: return "NOAA / NWS"
+        }
+    }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("About Hallstat") {
-                    Text("Three-pillar hallway dashboard for multi-location weather forecasts, hazards, air quality, Tesla Powerwall telemetry, and Gen 3 Wall Connector EV status. Zero ads and zero tracking.")
-                        .font(.subheadline)
-                    Text("Version \(HallstatDefaults.versionName) (Build \(HallstatDefaults.buildNumber))")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+        VStack(spacing: 0) {
+            // Top Header Row: Info Icon + "About Hallstat" + Close (X)
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(palette.accent)
+                Text("About Hallstat")
+                    .font(.system(size: 18, weight: .black))
+                    .foregroundColor(palette.textPrimary)
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(palette.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .background(palette.surfaceVariant)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(palette.border, lineWidth: 1))
                 }
-
-                Section("Links & Resources") {
-                    Link("Live Web App", destination: URL(string: "https://medusko.github.io/Hallstat/")!)
-                    Link("Source Code", destination: URL(string: "https://github.com/medusko/Hallstat")!)
-                    Link("Changelog", destination: URL(string: "https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md")!)
-                    Link("Releases", destination: URL(string: "https://github.com/medusko/Hallstat/releases")!)
-                    Link("Issue Tracker", destination: URL(string: "https://github.com/medusko/Hallstat/issues")!)
-                    Link("Privacy Policy", destination: URL(string: "https://medusko.github.io/privacy/#hallstat")!)
-                    Link("Sponsor", destination: URL(string: "https://github.com/sponsors/Zlatty")!)
-                }
-
-                Section("Contact") {
-                    Link("medusko.com", destination: URL(string: "https://medusko.com")!)
-                    Link("support@medusko.com", destination: URL(string: "mailto:support@medusko.com")!)
-                    Link("privacy@medusko.com", destination: URL(string: "mailto:privacy@medusko.com")!)
-                }
+                .buttonStyle(.plain)
             }
-            .navigationTitle("About")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Close") { dismiss() }
+            .padding(.horizontal, 18)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+            .background(palette.modalSurface)
+
+            Rectangle()
+                .fill(palette.border)
+                .frame(height: 1)
+
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 14) {
+                    // 1. HERO IDENTITY CARD
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            hallstatAppIconBadge
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text("Hallstat")
+                                        .font(.system(size: 16, weight: .black))
+                                        .foregroundColor(palette.textPrimary)
+                                    Text(platformLabel)
+                                        .font(.system(size: 10, weight: .black))
+                                        .foregroundColor(palette.accent)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(palette.accent.opacity(0.15))
+                                        .cornerRadius(6)
+                                }
+                                Text("Hallway Weather & Home Energy Kiosk Dashboard")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(palette.textSecondary)
+                            }
+
+                            Spacer(minLength: 6)
+
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("v\(HallstatDefaults.versionName)")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(palette.accent)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(palette.accent.opacity(0.12))
+                                    .cornerRadius(6)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .stroke(palette.accent.opacity(0.35), lineWidth: 1)
+                                    )
+                                Text("Build \(HallstatDefaults.buildNumber)")
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundColor(palette.textSecondary)
+                            }
+                        }
+
+                        Rectangle()
+                            .fill(palette.border.opacity(0.7))
+                            .frame(height: 1)
+
+                        HStack {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(Color(red: 0.06, green: 0.73, blue: 0.51))
+                                    .frame(width: 7, height: 7)
+                                Text(providerShortLabel)
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(Color(red: 0.06, green: 0.73, blue: 0.51))
+                            }
+                            Spacer()
+                            Text("\(viewModel.locations.count) Saved Cities")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(palette.textSecondary)
+                            Spacer()
+                            Text("Powerwall: \(viewModel.powerwallConfig.mode.badgeLabel)")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(palette.textSecondary)
+                        }
+                    }
+                    .padding(14)
+                    .background(palette.surfaceVariant.opacity(0.65))
+                    .cornerRadius(14)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(palette.border, lineWidth: 1)
+                    )
+
+                    // 2. OVERVIEW & KEY CAPABILITIES
+                    VStack(alignment: .leading, spacing: 6) {
+                        aboutSectionHeader("HALLWAY WEATHER & ENERGY KIOSK")
+                        Text("Hallstat is a three-pillar landscape and portrait dashboard engineered for always-on hallway iPads, iPhones, wall panels, and browsers, uniting multi-city weather forecasts, Doppler radar, air quality, and live Tesla Powerwall and Wall Connector telemetry with zero ads and zero tracking.")
+                            .font(.system(size: 12))
+                            .foregroundColor(palette.textPrimary)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        aboutFeatureBullet(
+                            title: "Feels Like Weather & Full Screen Kiosk",
+                            description: "Choose Feels Like blurred sky atmospheres, Dark Obsidian, Pure Black OLED, Warm Linen, or System themes with full-screen kiosk mode."
+                        )
+                        aboutFeatureBullet(
+                            title: "Paired Precipitation Timeline & Radar Map",
+                            description: "Combines hourly precipitation bars with keyless OpenStreetMap and RainViewer Doppler radar frames, clouds, and wind streaks."
+                        )
+                        aboutFeatureBullet(
+                            title: "Solar Outlook, Hazards, Pollen & US AQI",
+                            description: "Displays hourly solar irradiance, daylight arc, moon phase, pollen index, US AQI, and tappable NOAA / NWS weather alerts."
+                        )
+                        aboutFeatureBullet(
+                            title: "Powerwall & Wall Connector Telemetry",
+                            description: "Animated Smart Home Energy Flow graphic across Solar, Battery, House, Grid, EV Charger, and Self-Powered tiles with TOFU TLS pinning."
+                        )
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.surfaceVariant.opacity(0.45))
+                    .cornerRadius(12)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(palette.border, lineWidth: 1)
+                    )
+
+                    // 3. RELEASE NOTES & WHAT'S NEW
+                    VStack(alignment: .leading, spacing: 6) {
+                        aboutSectionHeader("RELEASE NOTES & WHAT'S NEW")
+                        VStack(alignment: .leading, spacing: 5) {
+                            aboutReleaseNote("• Feels Like atmospheric weather theme alongside Dark Obsidian, Pure Black OLED, Warm Linen, and System")
+                            aboutReleaseNote("• Bounded 32 MB decoded radar tile cache and differential wind-streak rendering for 24/7 hallway iPads")
+                            aboutReleaseNote("• Location-synced clock, left-edge slide-out Cities drawer (up to 20 cities), and idle auto-return")
+                            aboutReleaseNote("• Default 1 km Approximate Location Privacy rounding and automatic MET Norway weather failover")
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.surfaceVariant.opacity(0.65))
+                        .cornerRadius(12)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(palette.border, lineWidth: 1)
+                        )
+                    }
+
+                    // 4. LINKS & RESOURCES
+                    VStack(alignment: .leading, spacing: 6) {
+                        aboutSectionHeader("LINKS & RESOURCES")
+
+                        HStack(spacing: 6) {
+                            aboutResourcePill("Changelog", url: "https://github.com/medusko/Hallstat/blob/main/CHANGELOG.md")
+                            aboutResourcePill("Releases", url: "https://github.com/medusko/Hallstat/releases")
+                            aboutResourcePill("Source", url: "https://github.com/medusko/Hallstat")
+                            aboutResourcePill("Web App", url: "https://medusko.github.io/Hallstat/")
+                            aboutResourcePill("Sponsor", url: "https://github.com/sponsors/Zlatty")
+                        }
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            aboutContactRow(label: "Website:", value: "medusko.com", url: "https://medusko.com")
+                            aboutContactRow(label: "Support:", value: "support@medusko.com", url: "mailto:support@medusko.com")
+                            aboutContactRow(label: "Privacy:", value: "medusko.github.io/privacy", url: "https://medusko.github.io/privacy/#hallstat")
+                            aboutContactRow(label: "Social:", value: "@meduskodev", suffix: " (on Twitter)", url: "https://twitter.com/meduskodev")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.surfaceVariant.opacity(0.65))
+                        .cornerRadius(10)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(palette.border, lineWidth: 1)
+                        )
+                    }
+
+                    Text("Hallstat v\(HallstatDefaults.versionName) (Build \(HallstatDefaults.buildNumber)) • Built for \(platformLabel) • Designed & Engineered by Medusko")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(palette.textSecondary.opacity(0.85))
+                        .padding(.top, 2)
                 }
+                .padding(18)
+            }
+            .background(palette.background)
+
+            Rectangle()
+                .fill(palette.border)
+                .frame(height: 1)
+
+            Button {
+                dismiss()
+            } label: {
+                Text("Close")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(palette.accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(palette.surfaceVariant)
+                    .cornerRadius(10)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(palette.border, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background(palette.modalSurface)
+        }
+        .background(palette.background)
+    }
+
+    @ViewBuilder
+    private var hallstatAppIconBadge: some View {
+        #if canImport(UIKit)
+        if let iconDict = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any],
+           let primary = iconDict["CFBundlePrimaryIcon"] as? [String: Any],
+           let files = primary["CFBundleIconFiles"] as? [String],
+           let lastIcon = files.last,
+           let uiImg = UIImage(named: lastIcon) {
+            Image(uiImage: uiImg)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border, lineWidth: 1))
+        } else {
+            fallbackAppIconTile
+        }
+        #else
+        fallbackAppIconTile
+        #endif
+    }
+
+    private var fallbackAppIconTile: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color(red: 0.06, green: 0.07, blue: 0.09))
+            HStack(spacing: -3) {
+                Image(systemName: "sun.max.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(Color(red: 0.98, green: 0.75, blue: 0.14))
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 15, weight: .black))
+                    .foregroundColor(Color(red: 0.20, green: 0.83, blue: 0.60))
+            }
+        }
+        .frame(width: 48, height: 48)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border, lineWidth: 1))
+    }
+
+    private func aboutSectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .black))
+            .tracking(0.8)
+            .foregroundColor(palette.accent)
+    }
+
+    private func aboutFeatureBullet(title: String, description: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("• \(title)")
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundColor(palette.textPrimary)
+            Text(description)
+                .font(.system(size: 10.5))
+                .foregroundColor(palette.textSecondary)
+                .lineSpacing(1.5)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func aboutReleaseNote(_ line: String) -> some View {
+        Text(line)
+            .font(.system(size: 11.5))
+            .foregroundColor(palette.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func aboutResourcePill(_ title: String, url: String) -> some View {
+        Button {
+            if let target = URL(string: url) {
+                openURL(target)
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundColor(palette.accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .padding(.horizontal, 4)
+                .background(palette.surfaceVariant)
+                .cornerRadius(8)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(palette.border, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func aboutContactRow(label: String, value: String, suffix: String? = nil, url: String) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(palette.textSecondary)
+                .frame(width: 64, alignment: .leading)
+            Button {
+                if let target = URL(string: url) {
+                    openURL(target)
+                }
+            } label: {
+                Text(value)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(palette.accent)
+            }
+            .buttonStyle(.plain)
+            if let suffix = suffix {
+                Text(suffix)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(palette.textSecondary)
             }
         }
     }
